@@ -1,0 +1,84 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py",
+              "read"
+            ],
+            "timeout": 10,
+            "statusMessage": "igorlm read gate"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py",
+              "bash"
+            ],
+            "timeout": 10,
+            "statusMessage": "igorlm bash gate"
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__(plugin_clew_)?clew__dossier",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py",
+              "clew"
+            ],
+            "timeout": 10,
+            "statusMessage": "igorlm clew gate"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py",
+              "subagent"
+            ],
+            "timeout": 5,
+            "statusMessage": "igorlm subagent briefing"
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py",
+              "session-start"
+            ],
+            "timeout": 5,
+            "statusMessage": "igorlm doctrine"
+          }
+        ]
+      }
+    ]
+  }
+}

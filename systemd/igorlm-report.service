@@ -1,0 +1,17 @@
+[Unit]
+Description=IgorLM Performance report refresh (keeps the HTML report current on a headless host)
+Documentation=file://__REPO__/README.md
+
+[Service]
+# One run of `igorlmctl performance --html`. --max-age 10 makes it a no-op while the report is
+# younger than that (it must stay shorter than the timer's interval, or the timer would skip
+# its own output); --no-open because there is no desktop. Exit 3 means another run held the
+# report lock (a dashboard's catch-up call, say): the report is being rebuilt, not a failure.
+Type=oneshot
+ExecStart=__REPO__/bin/igorlmctl performance --html --no-open --max-age 10
+SuccessExitStatus=3
+# The dashboard's report job gives the same run 15 minutes.
+TimeoutStartSec=15min
+Nice=10
+StandardOutput=journal
+StandardError=journal

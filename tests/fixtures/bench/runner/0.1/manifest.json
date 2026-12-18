@@ -1,0 +1,35 @@
+{
+ "files": {
+  "patches/p1/add.patch": "db064cba0648766d85d0978cab85b0ea16fdeafaa1e8acbf38f4f7b989b12d87",
+  "repos/base/hello.py": "229840439be6796dbd256ad01d4c15b2c58bd42a26d7ed675dd2b18f88270596",
+  "scripts/count.py": "ca66b76f2cf8f122316b7baf7e871633adef391a2ea2cba7d58e9e12d548738f",
+  "sources/notes.py": "9974484edaa125782f58886a593e3bde4dbb88594202162d17b51886e1e02d75",
+  "tasks/clew_digest.jsonl": "99d3d72847c168f71b8993aa1c3ec1476372dc4dfdbff25176c385c3ee158736",
+  "tasks/commit_message.jsonl": "d0e64a27ca27099632368adf255ecd635e0a02cfb58dc9a6534c1c141b4d783c",
+  "tasks/digest.jsonl": "9ee993fc867edf6d8245a6f3d6ffc6f922fee2474bc17b4d430ecc35944c061d",
+  "tasks/draft.jsonl": "e8bc53db0c71b237120cbd39019c7cd88ff84774503cba7d7bd00a5d7df26d81",
+  "tasks/locate.jsonl": "fa6529401ad134bd10cdeed849c690d01bdaaeffee51a8c3c8d3047bb9382369",
+  "tasks/run_and_digest.jsonl": "a6cedc9ebd7d250b11b22a4da2d902e4224ba5b3275429d7cc08777b1cf1a6e6"
+ },
+ "licences": {},
+ "quick": [
+  "run-loc-1",
+  "run-dig-1",
+  "run-rad-1"
+ ],
+ "reference_mix": null,
+ "rubric_version": "r1",
+ "schema": 1,
+ "seed": 1,
+ "split": "public",
+ "tasks": {
+  "clew_digest": "tasks/clew_digest.jsonl",
+  "commit_message": "tasks/commit_message.jsonl",
+  "digest": "tasks/digest.jsonl",
+  "draft": "tasks/draft.jsonl",
+  "locate": "tasks/locate.jsonl",
+  "run_and_digest": "tasks/run_and_digest.jsonl"
+ },
+ "version": "0.1",
+ "weights": null
+}

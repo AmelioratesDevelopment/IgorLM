@@ -1,0 +1,29 @@
+[Unit]
+Description=IgorLM MCP daemon (local-LLM offload for Claude Code)
+Documentation=file://__REPO__/igorlm/server.py
+# Prefers the balancer for budget discovery + all model calls; has a fallback,
+# so this is an ordering hint, not a hard dependency.
+After=igorlm-balancer.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=__REPO__/.venv/bin/python __REPO__/igorlm/server.py --transport http --host 127.0.0.1 --port 1236
+Restart=always
+RestartSec=5
+# Exit 2 is a refused command line (for example a --host other than 127.0.0.1, localhost or ::1
+# without --allow-remote-bind): restarting cannot fix it, so systemd must not loop on it.
+RestartPreventExitStatus=2
+# A tool call still in flight (a digest waiting on the LLM) held uvicorn's lifespan shutdown
+# with no bound, past this timeout, so systemd SIGKILLed the daemon (bug_daemon_slow_stop H2).
+# The daemon now bounds its own exit: os._exit at most 4 s after SIGTERM (igorlm/shutdown.py).
+# This stays as the backstop; nothing in flight is worth preserving on an explicit stop.
+# KillMode stays the default (control-group): the stop also ends the daemon's own children
+# (its CPU vision engine, run_and_digest scripts) and its own systemctl, which is why the daemon
+# stops the balancer first and its own unit last, in separate calls (service_control.py).
+TimeoutStopSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

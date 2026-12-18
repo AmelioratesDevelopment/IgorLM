@@ -1,0 +1,21 @@
+diff --git a/src/shop/cart.py b/src/shop/cart.py
+--- a/src/shop/cart.py
++++ b/src/shop/cart.py
+@@ -2,7 +2,7 @@
+ from .tax import tax_for
+ 
+ 
+-def _fmt(cents):
++def format_price(cents):
+     return f"{cents / 100:.2f}"
+ 
+ 
+@@ -20,6 +20,6 @@
+         return net + tax_for(self.region, net)
+ 
+     def receipt(self):
+-        lines = [f"{sku} x{q} {_fmt(p)}" for sku, (q, p) in sorted(self.items.items())]
+-        lines.append(f"total {_fmt(self.total_cents())}")
++        lines = [f"{sku} x{q} {format_price(p)}" for sku, (q, p) in sorted(self.items.items())]
++        lines.append(f"total {format_price(self.total_cents())}")
+         return "\n".join(lines)

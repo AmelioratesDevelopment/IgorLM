@@ -1,0 +1,52 @@
+{
+ "captured": {
+  "clew_trace": "2.1.0",
+  "doxygen": "1.9.8",
+  "date": "2026-11-25",
+  "repo": "igorlm/bench_corpus/0.1/repos/relay (a temporary git-init copy)",
+  "how": "clew-mcp --repo <copy> over stdio, after index(action='refresh'), HOME, XDG_* and CLEW_STATE_HOME in a temporary directory",
+  "scrubbed": "the copy's absolute path is replaced by {repo}"
+ },
+ "replies": [
+  {
+   "tool": "dossier",
+   "args": {
+    "subject": "checksum",
+    "depth": 1,
+    "max_body_lines": 200
+   },
+   "is_error": false,
+   "text": "{\n  \"subject\": \"checksum\",\n  \"subject_kind\": \"function\",\n  \"name\": \"checksum\",\n  \"signature\": \"relay.store.checksum(ctx)\",\n  \"file\": \"relay/store.py\",\n  \"line_start\": 29,\n  \"line_end\": 32,\n  \"brief\": \"CRC of a record body.\",\n  \"version\": \"\",\n  \"kind\": \"function\",\n  \"static\": false,\n  \"liveness\": \"live\",\n  \"detail\": \"CRC of a record body.\",\n  \"provenance\": null,\n  \"declared_at\": [],\n  \"generated_by\": null,\n  \"owners\": [],\n  \"license\": null,\n  \"same_key_sites\": [],\n  \"candidates\": [],\n  \"threads\": [],\n  \"is_terminus\": false,\n  \"termini\": [],\n  \"requirements\": [],\n  \"covering_tests\": [],\n  \"callers\": [\n    {\n      \"name\": \"read_record\",\n      \"source\": \"doxygen_sqlite\",\n      \"confidence\": \"exact\",\n      \"edge_class\": \"call\",\n      \"qualified\": \"store.read_record\",\n      \"file\": \"relay/store.py\"\n    },\n    {\n      \"name\": \"store_record\",\n      \"source\": \"doxygen_sqlite\",\n      \"confidence\": \"exact\",\n      \"edge_class\": \"call\",\n      \"qualified\": \"store.store_record\",\n      \"file\": \"relay/store.py\"\n    }\n  ],\n  \"callees\": [],\n  \"writes\": [],\n  \"reads\": [],\n  \"overrides\": [],\n  \"overridden_by\": [],\n  \"body\": {\n    \"file\": \"relay/store.py\",\n    \"start_line\": 29,\n    \"end_line\": 31,\n    \"total_lines\": 4,\n    \"truncated\": false,\n    \"lines\": [\n      \"def checksum(ctx):\",\n      \"    \\\"\\\"\\\"CRC of a record body.\\\"\\\"\\\"\",\n      \"    return ctx\"\n    ],\n    \"anchor_mismatch\": false\n  },\n  \"config_defaults\": [],\n  \"gates_unplaceable\": 0,\n  \"callers_unresolved\": 0,\n  \"context_undecidable\": 0,\n  \"target\": \"{repo}\"\n}"
+  },
+  {
+   "tool": "dossier",
+   "args": {
+    "subject": "serve",
+    "depth": 1,
+    "max_body_lines": 200
+   },
+   "is_error": false,
+   "text": "{\n  \"subject\": \"serve\",\n  \"subject_kind\": \"function\",\n  \"name\": \"serve\",\n  \"signature\": \"relay.server.serve(ctx)\",\n  \"file\": \"relay/server.py\",\n  \"line_start\": 5,\n  \"line_end\": 12,\n  \"brief\": \"Accept connections and dispatch each request.\",\n  \"version\": \"\",\n  \"kind\": \"function\",\n  \"static\": false,\n  \"liveness\": \"live\",\n  \"detail\": \"Accept connections and dispatch each request.\",\n  \"provenance\": null,\n  \"declared_at\": [],\n  \"generated_by\": null,\n  \"owners\": [],\n  \"license\": null,\n  \"same_key_sites\": [],\n  \"candidates\": [],\n  \"threads\": [],\n  \"is_terminus\": false,\n  \"termini\": [],\n  \"requirements\": [],\n  \"covering_tests\": [],\n  \"callers\": [\n    {\n      \"name\": \"main\",\n      \"source\": \"ast\",\n      \"confidence\": \"resolved\",\n      \"edge_class\": \"call\",\n      \"qualified\": \"cli.main\",\n      \"file\": \"relay/cli.py\"\n    }\n  ],\n  \"callees\": [\n    {\n      \"name\": \"accept_conn\",\n      \"source\": \"doxygen_sqlite\",\n      \"confidence\": \"exact\",\n      \"edge_class\": \"call\",\n      \"qualified\": \"server.accept_conn\",\n      \"file\": \"relay/server.py\"\n    },\n    {\n      \"name\": \"log_stats\",\n      \"source\": \"doxygen_sqlite\",\n      \"confidence\": \"exact\",\n      \"edge_class\": \"call\",\n      \"qualified\": \"server.log_stats\",\n      \"file\": \"relay/server.py\"\n    },\n    {\n      \"name\": \"route_request\",\n      \"source\": \"ast\",\n      \"confidence\": \"resolved\",\n      \"edge_class\": \"call\",\n      \"qualified\": \"handlers.route_request\",\n      \"file\": \"relay/handlers.py\"\n    }\n  ],\n  \"writes\": [],\n  \"reads\": [],\n  \"overrides\": [],\n  \"overridden_by\": [],\n  \"body\": {\n    \"file\": \"relay/server.py\",\n    \"start_line\": 5,\n    \"end_line\": 12,\n    \"total_lines\": 8,\n    \"truncated\": false,\n    \"lines\": [\n      \"def serve(ctx):\",\n      \"    \\\"\\\"\\\"Accept connections and dispatch each request.\\\"\\\"\\\"\",\n      \"    ctx = accept_conn(ctx)\",\n      \"    ctx = route_request(ctx)\",\n      \"    ctx = log_stats(ctx)\",\n      \"    return ctx\",\n      \"\",\n      \"\"\n    ],\n    \"anchor_mismatch\": false\n  },\n  \"config_defaults\": [],\n  \"gates_unplaceable\": 0,\n  \"callers_unresolved\": 0,\n  \"context_undecidable\": 0,\n  \"target\": \"{repo}\"\n}"
+  },
+  {
+   "tool": "dossier",
+   "args": {
+    "subject": "unpack_body",
+    "depth": 1,
+    "max_body_lines": 200
+   },
+   "is_error": false,
+   "text": "{\n  \"subject\": \"unpack_body\",\n  \"subject_kind\": \"function\",\n  \"name\": \"unpack_body\",\n  \"signature\": \"relay.codec.unpack_body(ctx)\",\n  \"file\": \"relay/codec.py\",\n  \"line_start\": 9,\n  \"line_end\": 12,\n  \"brief\": \"Decode a stored body.\",\n  \"version\": \"\",\n  \"kind\": \"function\",\n  \"static\": false,\n  \"liveness\": \"live\",\n  \"detail\": \"Decode a stored body.\",\n  \"provenance\": null,\n  \"declared_at\": [],\n  \"generated_by\": null,\n  \"owners\": [],\n  \"license\": null,\n  \"same_key_sites\": [],\n  \"candidates\": [],\n  \"threads\": [],\n  \"is_terminus\": false,\n  \"termini\": [],\n  \"requirements\": [],\n  \"covering_tests\": [],\n  \"callers\": [\n    {\n      \"name\": \"handle_get\",\n      \"source\": \"ast\",\n      \"confidence\": \"resolved\",\n      \"edge_class\": \"call\",\n      \"qualified\": \"handlers.handle_get\",\n      \"file\": \"relay/handlers.py\"\n    }\n  ],\n  \"callees\": [],\n  \"writes\": [],\n  \"reads\": [],\n  \"overrides\": [],\n  \"overridden_by\": [],\n  \"body\": {\n    \"file\": \"relay/codec.py\",\n    \"start_line\": 9,\n    \"end_line\": 11,\n    \"total_lines\": 4,\n    \"truncated\": false,\n    \"lines\": [\n      \"def unpack_body(ctx):\",\n      \"    \\\"\\\"\\\"Decode a stored body.\\\"\\\"\\\"\",\n      \"    return ctx\"\n    ],\n    \"anchor_mismatch\": false\n  },\n  \"config_defaults\": [],\n  \"gates_unplaceable\": 0,\n  \"callers_unresolved\": 0,\n  \"context_undecidable\": 0,\n  \"target\": \"{repo}\"\n}"
+  },
+  {
+   "tool": "search",
+   "args": {
+    "text": "checksum",
+    "corpus": "symbols",
+    "limit": 25
+   },
+   "is_error": false,
+   "text": "{\n  \"kind\": \"matching symbols\",\n  \"count\": 3,\n  \"results\": [\n    {\n      \"name\": \"checksum\",\n      \"kind\": \"function\",\n      \"file\": \"relay/store.py\",\n      \"brief\": \"CRC of a record body.\"\n    },\n    {\n      \"name\": \"read_record\",\n      \"kind\": \"function\",\n      \"file\": \"relay/store.py\",\n      \"brief\": \"Read a record under the store lock and check its checksum.\"\n    },\n    {\n      \"name\": \"store_record\",\n      \"kind\": \"function\",\n      \"file\": \"relay/store.py\",\n      \"brief\": \"Write a record under the store lock with its checksum.\"\n    }\n  ],\n  \"subject\": \"checksum\",\n  \"target\": \"{repo}\"\n}"
+  }
+ ]
+}

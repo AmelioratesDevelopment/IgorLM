@@ -1,0 +1,10 @@
+diff --git a/src/shop/tax.py b/src/shop/tax.py
+--- a/src/shop/tax.py
++++ b/src/shop/tax.py
+@@ -1,5 +1,5 @@
+ """Sales tax per region."""
+-TAX_RATES = {"south": 0.07, "east": 0.05}
++TAX_RATES = {"south": 0.07, "east": 0.05, "north": 0.06}
+ 
+ 
+ def tax_for(region, net_cents):

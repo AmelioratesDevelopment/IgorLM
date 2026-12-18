@@ -1,0 +1,7 @@
+# Maintainer-only: the IgorLM benchmark's opt-in frontier judge (igorlmctl bench judge,
+# feature_igorlm_bench D-B5). Users never need this file: igorlm/bench_judge.py imports
+# the SDK only when judging and refuses with an install message when it is absent.
+#   <repo>/.venv/bin/pip install -r requirements-bench.txt
+# The SDK reads credentials itself (ANTHROPIC_API_KEY first); IgorLM never stores a key.
+# 1.x is the SDK line whose messages.create takes output_config (structured outputs, effort).
+anthropic>=1.0,<2

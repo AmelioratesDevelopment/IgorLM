@@ -1,0 +1,54 @@
+# The public repository's allowlist (feature_open_source_release FR-8, OD-13): the ONE place that
+# decides which tracked paths the public export takes. The export reads this file AT THE TAG.
+#
+# A line is a path relative to the repository root; a trailing "/" means that directory and
+# everything under it; `*` matches within one path segment. A line starting with "-" is a path
+# that is deliberately NOT exported. Entries may be nested; when several match, the most specific
+# one decides (more segments, then a file over a directory, then more literal characters).
+# Every tracked path must be decided, or the export refuses: a new path is a decision, not an
+# accident. __pycache__ directories and *.pyc files are never exported.
+#
+# Exported content must pass tools/release/scrub.py (generic rules + the private denylist).
+igorlm/
+bin/
+lib/
+systemd/
+assets/
+claude-plugin/
+.claude-plugin/
+docs/
+tools/
+tests/
+install.sh
+requirements*.txt
+requirements.lock
+run-tests.sh
+README.md
+LICENSE
+SECURITY.md
+CONTRIBUTING.md
+.github/
+.gitignore
+.gitattributes
+
+# Private: the orchestration tree, the internal roadmap and the pilot guide.
+-.claude/
+-TODO.md
+-docs/BETA_QUICKSTART.md
+# Private: evidence spikes against the private release channel.
+-tests/release_spike_gitea.sh
+-tests/release_spike_macos.sh
+-tests/release_spike_windows.ps1
+-tests/release_spike_requirements.lock
+# Private: the maintainer's laptop test harness, the recordings made on real machines (the
+# public suites read synthetic fixtures of the same shapes) and the laptop spike checklist.
+-tests/laptop/
+-tests/laptop_*
+-tests/test_laptop_*
+-tests/fixtures/laptop_harness/
+-tests/fixtures/captured/
+-tests/test_captured_fixtures.py
+-tests/live_catalog_spike.md
+# Private: the denylist (scrub.DENYLIST_PATH) and the maintainer's pilot release config.
+-tools/release/public-denylist.txt
+-tools/release/release.pilot.json

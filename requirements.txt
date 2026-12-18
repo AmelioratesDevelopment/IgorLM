@@ -1,0 +1,10 @@
+# IgorLM daemon (igorlm/server.py) dependencies — installed into REPO/.venv by
+# install.sh (uv if present, else python -m venv + pip). Everything else in this repo
+# (backends.py, balancer.py, gates/) is stdlib-only by design (NFR-1) and runs
+# on system python3 — it does not need this venv.
+mcp==2.0.0
+uvicorn==0.52.1
+# The release client verifies signatures with it (feature_release_updates NFR-6); mcp already
+# pulls it in (pyjwt[crypto]), this makes the pin explicit. requirements.lock is generated from
+# this file: python -m tools.release.release lock
+cryptography==50.0.1

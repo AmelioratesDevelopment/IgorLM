@@ -1,0 +1,26 @@
+_source: Synthetic llama-server output for tests/test_vision_cpu_engine.py: a llama.cpp Vulkan build started WITHOUT the CPU-hold flags (the GPU hidden only from CUDA) while a chat model fills the GPU. The projector's GPU allocation fails and the process aborts with SIGABRT, printing gdb's backtrace. Line shapes are llama.cpp's; sizes, timings, thread counts and addresses are illustrative.
+0.00.060.000 I srv  llama_server: initializing ...
+0.00.060.100 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.062.000 I srv    load_model: loading model '/home/user/.lmstudio/models/lmstudio-community/Qwen3-VL-4B-Instruct-GGUF/Qwen3-VL-4B-Instruct-Q4_K_M.gguf'
+ggml_vulkan: Device memory allocation of size 180000000 failed.
+ggml_vulkan: vk::Device::allocateMemory: ErrorOutOfDeviceMemory
+0.00.230.000 E ggml_gallocr_reserve_n_impl: failed to allocate Vulkan0 buffer of size 180000000
+0.00.360.000 W common_fit_params: failed to fit params to free device memory: AutoFit memory-limit rejection for add-on reservations: Host=0 MiB; device[0]=800 MiB, effective limit=0 MiB (800 MiB over)
+0.00.410.000 W load: control-looking token: 128247 '</s>' was not control-type; this is probably a bug in the model. its type will be overridden
+0.00.900.000 I cmn          init: llama threadpool init, n_threads = 4
+0.01.040.000 W load_hparams: Qwen-VL models require at minimum 1024 image tokens to function correctly on grounding tasks
+
+ggml_vulkan: Device memory allocation of size 830000000 failed.
+ggml_vulkan: vk::Device::allocateMemory: ErrorOutOfDeviceMemory
+llm-engine/llama.cpp/ggml/src/ggml-backend.cpp:328: GGML_ASSERT(buffer) failed
+0.01.050.000 E ggml_backend_buft_alloc_buffer_n_default: failed to allocate Vulkan0 buffer of size 830000000
+[New LWP 1001]
+[New LWP 1002]
+[Thread debugging using libthread_db enabled]
+#0  __syscall_cancel_arch () at ../sysdeps/unix/sysv/linux/x86_64/syscall_cancel.S:56
+#1  0x0000700000001000 in ggml_print_backtrace () from /home/user/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-vulkan-avx2-2.73.0/libggml-base.so
+#2  0x0000700000002000 in ggml_abort () from /home/user/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-vulkan-avx2-2.73.0/libggml-base.so
+#3  0x0000700000003000 in mtmd_model_loader::load_tensors(mtmd_model&, ggml_backend_buffer_type*, bool) () from /home/user/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-vulkan-avx2-2.73.0/libmtmd.so
+#4  0x0000700000004000 in server_context_impl::load_model(common_params&) () from /home/user/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-vulkan-avx2-2.73.0/libllama-server-impl.so
+#5  0x0000700000005000 in llama_server(int, char**) () from /home/user/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-vulkan-avx2-2.73.0/libllama-server-impl.so
+[Inferior 1 (process 1000) detached]

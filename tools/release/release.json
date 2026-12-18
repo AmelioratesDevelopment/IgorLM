@@ -1,0 +1,8 @@
+{
+  "state_schema": 1,
+  "requires_python": "3.11",
+  "min_version": "0.9.0",
+  "channel": "stable",
+  "channel_source": "github",
+  "channel_url": "https://github.com/AmelioratesDevelopment/IgorLM"
+}

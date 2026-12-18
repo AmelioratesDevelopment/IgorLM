@@ -1,0 +1,403 @@
+{
+ "_source": "The home server's GET /api/v1/models, captured with one read-only request on 2026-11-14 (feature_lmstudio_model_catalog Test Environment). The only edit: this host's instance-id prefix is renamed to srv- (the de-branding rule, tests/test_repo_layout.py BANNED). Never fetched at test time.",
+ "models": [
+  {
+   "type": "llm",
+   "publisher": "google",
+   "key": "google/gemma-4-26b-a4b-qat",
+   "display_name": "Gemma 4 26B A4B QAT",
+   "architecture": "gemma4",
+   "quantization": {
+    "name": "Q4_0",
+    "bits_per_weight": 4
+   },
+   "size_bytes": 15634264392,
+   "params_string": "26B-A4B",
+   "loaded_instances": [],
+   "max_context_length": 262144,
+   "format": "gguf",
+   "capabilities": {
+    "vision": true,
+    "trained_for_tool_use": true,
+    "reasoning": {
+     "allowed_options": [
+      "off",
+      "on"
+     ],
+     "default": "on"
+    }
+   },
+   "description": null,
+   "variants": [
+    "google/gemma-4-26b-a4b-qat@q4_0"
+   ],
+   "selected_variant": "google/gemma-4-26b-a4b-qat@q4_0"
+  },
+  {
+   "type": "llm",
+   "publisher": "unsloth",
+   "key": "qwen3.6-35b-a3b",
+   "display_name": "Qwen3.6 35B A3B UD",
+   "architecture": "qwen35moe",
+   "quantization": {
+    "name": "IQ3_XXS",
+    "bits_per_weight": 3
+   },
+   "size_bytes": 13211155424,
+   "params_string": "35B-A3B",
+   "loaded_instances": [
+    {
+     "id": "srv-qwen3.6-35b-a3b",
+     "config": {
+      "context_length": 172032,
+      "eval_batch_size": 2048,
+      "physical_batch_size": 512,
+      "parallel": 1,
+      "flash_attention": true,
+      "context_checkpoints": 32,
+      "reasoning_budget_message": "",
+      "speculative_draft_mtp": false,
+      "speculative_draft_simple": false,
+      "speculative_draft_model": "",
+      "speculative_draft_max_tokens": 16,
+      "speculative_draft_min_tokens": 0,
+      "speculative_draft_min_continue_probability": 0.75,
+      "num_experts": 8,
+      "offload_kv_cache_to_gpu": true
+     }
+    }
+   ],
+   "max_context_length": 262144,
+   "format": "gguf",
+   "capabilities": {
+    "vision": false,
+    "trained_for_tool_use": true,
+    "reasoning": {
+     "allowed_options": [
+      "off",
+      "on"
+     ],
+     "default": "on"
+    }
+   },
+   "description": null
+  },
+  {
+   "type": "llm",
+   "publisher": "unsloth",
+   "key": "qwen3.8-27b@q3_k_s",
+   "display_name": "Qwen3.8 27B",
+   "architecture": "qwen35",
+   "quantization": {
+    "name": "Q3_K_S",
+    "bits_per_weight": 3
+   },
+   "size_bytes": 12574493328,
+   "params_string": "27B",
+   "loaded_instances": [],
+   "max_context_length": 262144,
+   "format": "gguf",
+   "capabilities": {
+    "vision": false,
+    "trained_for_tool_use": true,
+    "reasoning": {
+     "allowed_options": [
+      "off",
+      "on"
+     ],
+     "default": "on"
+    }
+   },
+   "description": null
+  },
+  {
+   "type": "llm",
+   "publisher": "unsloth",
+   "key": "qwen3.8-27b@iq3_xxs",
+   "display_name": "Qwen3.8 27B UD",
+   "architecture": "qwen35",
+   "quantization": {
+    "name": "IQ3_XXS",
+    "bits_per_weight": 3
+   },
+   "size_bytes": 11913562864,
+   "params_string": "27B",
+   "loaded_instances": [],
+   "max_context_length": 262144,
+   "format": "gguf",
+   "capabilities": {
+    "vision": false,
+    "trained_for_tool_use": true,
+    "reasoning": {
+     "allowed_options": [
+      "off",
+      "on"
+     ],
+     "default": "on"
+    }
+   },
+   "description": null
+  },
+  {
+   "type": "llm",
+   "publisher": "qwen",
+   "key": "qwen/qwen3.8-27b",
+   "display_name": "Qwen3.8 27B",
+   "architecture": "qwen35",
+   "quantization": {
+    "name": "Q4_K_M",
+    "bits_per_weight": 4
+   },
+   "size_bytes": 17742040464,
+   "params_string": "27B",
+   "loaded_instances": [],
+   "max_context_length": 262144,
+   "format": "gguf",
+   "capabilities": {
+    "vision": true,
+    "trained_for_tool_use": true,
+    "reasoning": {
+     "allowed_options": [
+      "off",
+      "low",
+      "medium",
+      "on"
+     ],
+     "default": "on"
+    }
+   },
+   "description": null,
+   "variants": [
+    "qwen/qwen3.8-27b@q4_k_m"
+   ],
+   "selected_variant": "qwen/qwen3.8-27b@q4_k_m"
+  },
+  {
+   "type": "llm",
+   "publisher": "Qwen",
+   "key": "qwen3-vl-8b-instruct",
+   "display_name": "Qwen3VL 8B Instruct",
+   "architecture": "qwen3vl",
+   "quantization": {
+    "name": "Q4_K_M",
+    "bits_per_weight": 4
+   },
+   "size_bytes": 5780074528,
+   "params_string": "8B",
+   "loaded_instances": [],
+   "max_context_length": 262144,
+   "format": "gguf",
+   "capabilities": {
+    "vision": true,
+    "trained_for_tool_use": true
+   },
+   "description": null
+  },
+  {
+   "type": "llm",
+   "publisher": "lmstudio-community",
+   "key": "qwen3-vl-4b-instruct",
+   "display_name": "Qwen3 VL 4B Instruct",
+   "architecture": "qwen3vl",
+   "quantization": {
+    "name": "Q4_K_M",
+    "bits_per_weight": 4
+   },
+   "size_bytes": 3333461728,
+   "params_string": "4B",
+   "loaded_instances": [],
+   "max_context_length": 262144,
+   "format": "gguf",
+   "capabilities": {
+    "vision": true,
+    "trained_for_tool_use": true
+   },
+   "description": null
+  },
+  {
+   "type": "embedding",
+   "publisher": "nomic-ai",
+   "key": "text-embedding-nomic-embed-text-v1.5",
+   "display_name": "Nomic Embed Text v1.5",
+   "quantization": {
+    "name": "Q4_K_M",
+    "bits_per_weight": 4
+   },
+   "size_bytes": 84106624,
+   "params_string": null,
+   "loaded_instances": [
+    {
+     "id": "srv-casewright-embed",
+     "config": {
+      "context_length": 2048
+     }
+    }
+   ],
+   "max_context_length": 2048,
+   "format": "gguf"
+  },
+  {
+   "type": "llm",
+   "publisher": "unsloth",
+   "key": "qwen3.6-35b-a3b",
+   "display_name": "Qwen3.6 35B A3B UD",
+   "architecture": "qwen35moe",
+   "quantization": {
+    "name": "IQ3_XXS",
+    "bits_per_weight": 3
+   },
+   "size_bytes": 13211155424,
+   "params_string": "35B-A3B",
+   "loaded_instances": [
+    {
+     "id": "qwen3.6-35b-a3b",
+     "config": {
+      "context_length": 172032,
+      "eval_batch_size": 2048,
+      "physical_batch_size": 512,
+      "parallel": 1,
+      "flash_attention": true,
+      "context_checkpoints": 32,
+      "reasoning_budget_message": "",
+      "speculative_draft_mtp": false,
+      "speculative_draft_simple": false,
+      "speculative_draft_model": "",
+      "speculative_draft_max_tokens": 16,
+      "speculative_draft_min_tokens": 0,
+      "speculative_draft_min_continue_probability": 0.75,
+      "num_experts": 8,
+      "offload_kv_cache_to_gpu": true
+     }
+    }
+   ],
+   "max_context_length": 262144,
+   "format": "gguf",
+   "capabilities": {
+    "vision": false,
+    "trained_for_tool_use": true
+   },
+   "description": null
+  },
+  {
+   "type": "llm",
+   "publisher": "lmstudio-community",
+   "key": "qwen3-vl-4b-instruct",
+   "display_name": "Qwen3 VL 4B Instruct",
+   "architecture": "qwen3vl",
+   "quantization": {
+    "name": "Q4_K_M",
+    "bits_per_weight": 4
+   },
+   "size_bytes": 3333461728,
+   "params_string": "4B",
+   "loaded_instances": [],
+   "max_context_length": 262144,
+   "format": "gguf",
+   "capabilities": {
+    "vision": true,
+    "trained_for_tool_use": true
+   },
+   "description": null
+  },
+  {
+   "type": "llm",
+   "publisher": "unsloth",
+   "key": "gemma-4-26b-a4b-it-qat@q4_k_xl",
+   "display_name": "Gemma 4 26B A4B Instruct QAT UD",
+   "architecture": "gemma4",
+   "quantization": {
+    "name": "Q4_K_XL",
+    "bits_per_weight": 4
+   },
+   "size_bytes": 16540251445,
+   "params_string": "128x2.6B",
+   "loaded_instances": [],
+   "max_context_length": 262144,
+   "format": "gguf",
+   "capabilities": {
+    "vision": true,
+    "trained_for_tool_use": true
+   },
+   "description": null
+  },
+  {
+   "type": "llm",
+   "publisher": "google",
+   "key": "google/gemma-4-26b-a4b-qat",
+   "display_name": "Gemma 4 26B A4B QAT",
+   "architecture": "gemma4",
+   "quantization": {
+    "name": "Q4_0",
+    "bits_per_weight": 4
+   },
+   "size_bytes": 15634288486,
+   "params_string": "26B-A4B",
+   "loaded_instances": [],
+   "max_context_length": 262144,
+   "format": "gguf",
+   "capabilities": {
+    "vision": true,
+    "trained_for_tool_use": true,
+    "reasoning": {
+     "allowed_options": [
+      "off",
+      "on"
+     ],
+     "default": "on"
+    }
+   },
+   "description": null,
+   "variants": [
+    "google/gemma-4-26b-a4b-qat@q4_0"
+   ],
+   "selected_variant": "google/gemma-4-26b-a4b-qat@q4_0"
+  },
+  {
+   "type": "llm",
+   "publisher": "prism-ml",
+   "key": "prism-ml/bonsai-27b",
+   "display_name": "Bonsai 27B",
+   "architecture": "qwen35",
+   "quantization": {
+    "name": "Q1_0",
+    "bits_per_weight": 1
+   },
+   "size_bytes": 4734614604,
+   "params_string": "27B",
+   "loaded_instances": [],
+   "max_context_length": 262144,
+   "format": "gguf",
+   "capabilities": {
+    "vision": true,
+    "trained_for_tool_use": true,
+    "reasoning": {
+     "allowed_options": [
+      "off",
+      "on"
+     ],
+     "default": "on"
+    }
+   },
+   "description": null,
+   "variants": [
+    "prism-ml/bonsai-27b@q1_0"
+   ],
+   "selected_variant": "prism-ml/bonsai-27b@q1_0"
+  },
+  {
+   "type": "embedding",
+   "publisher": "nomic-ai",
+   "key": "text-embedding-nomic-embed-text-v1.5",
+   "display_name": "Nomic Embed Text v1.5",
+   "quantization": {
+    "name": "Q4_K_M",
+    "bits_per_weight": 4
+   },
+   "size_bytes": 84106624,
+   "params_string": null,
+   "loaded_instances": [],
+   "max_context_length": 2048,
+   "format": "gguf"
+  }
+ ]
+}

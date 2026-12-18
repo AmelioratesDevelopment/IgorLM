@@ -1,0 +1,28 @@
+{
+ "_source": "Synthetic LM Studio 0.4 facts for feature_lmstudio_management Phase 1. backend_preferences: .internal/backend-preferences-v1.json. app_install_location: .internal/app-install-location.json of the .deb install under /opt/LM-Studio. settings_jit_excerpt: the JIT keys of settings.json; jitModelTTL sits one level below the top under a parent key named here 'parent_not_logged' (a grep of the file shows the key, not its parent). listen_before / listen_after: the `ss -ltn` address of port 1234 before and after Serve on Local Network is turned on.",
+ "backend_preferences": [
+  {
+   "model_format": "gguf",
+   "name": "llama.cpp-linux-x86_64-nvidia-cuda12-avx2",
+   "version": "2.73.0"
+  }
+ ],
+ "app_install_location": {
+  "path": "/opt/LM-Studio/lm-studio",
+  "argv": [
+   "/opt/LM-Studio/lm-studio"
+  ],
+  "cwd": "/opt/LM-Studio"
+ },
+ "settings_jit_excerpt": {
+  "parent_not_logged": {
+   "unloadPreviousJITModelOnLoad": true,
+   "jitModelTTL": {
+    "ttlSeconds": 3600
+   }
+  },
+  "autoLoadBundledLLM": true
+ },
+ "listen_before": "127.0.0.1:1234",
+ "listen_after": "0.0.0.0:1234"
+}

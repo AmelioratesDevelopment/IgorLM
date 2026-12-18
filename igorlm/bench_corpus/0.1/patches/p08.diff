@@ -1,0 +1,9 @@
+diff --git a/src/shop/inventory.py b/src/shop/inventory.py
+--- a/src/shop/inventory.py
++++ b/src/shop/inventory.py
+@@ -6,4 +6,4 @@
+ 
+ 
+ def restock_window(days):
+-    return list(range(1, days))
++    return list(range(1, days + 1))

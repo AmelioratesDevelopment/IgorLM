@@ -1,0 +1,1 @@
+{"id": "run-dra-1", "tool": "draft", "size_class": "S", "args": {"instruction": "Write a JSON object with key name set to bench.", "out_path": "out/config.json", "context_paths": ["sources/notes.py"]}, "checks": [{"kind": "file_parses", "format": "json", "keys": ["name"]}], "rubric": {"version": "r1", "reference": "{\"name\": \"bench\"}"}}

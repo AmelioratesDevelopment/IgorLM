@@ -1,0 +1,114 @@
+{
+ "_source": "Built from the multi_engine fixtures lms_ps_idle_remote.json and lms_ls_vision.json (feature_lmstudio_model_catalog Test Environment). ps: row 0 of lms_ps_idle_remote with the home server's device-unique identifier (renamed srv-qwen3.6-35b-a3b, under the de-branding rule in tests/test_repo_layout.py) (backends.toml [engine.local], /api/v1/models loaded_instances captured 2026-11-14). ls: the chat rows of lms_ps_idle_remote without their instance fields (this host's copy and an LM Link peer's) plus lms_ls_vision.json. The peer's bare-key instance is listed by /api/v1/models only, so lms proves no location for it. Never run live: no lms was run to build this file.",
+ "ps": [
+  {
+   "type": "llm",
+   "modelKey": "qwen3.6-35b-a3b",
+   "format": "gguf",
+   "displayName": "Qwen3.6 35B A3B UD",
+   "publisher": "unsloth",
+   "path": "unsloth/Qwen3.6-35B-A3B-GGUF/Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf",
+   "sizeBytes": 13211155424,
+   "indexedModelIdentifier": "unsloth/Qwen3.6-35B-A3B-GGUF/Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf",
+   "deviceIdentifier": null,
+   "paramsString": "35B-A3B",
+   "architecture": "qwen35moe",
+   "quantization": {
+    "name": "IQ3_XXS",
+    "bits": 3
+   },
+   "identifier": "srv-qwen3.6-35b-a3b",
+   "ttlMs": null,
+   "lastUsedTime": 1791819536933,
+   "vision": false,
+   "trainedForToolUse": true,
+   "maxContextLength": 262144,
+   "contextLength": 172032,
+   "status": "idle",
+   "queued": 0,
+   "parallel": 1
+  }
+ ],
+ "ls": [
+  {
+   "type": "llm",
+   "modelKey": "qwen3.6-35b-a3b",
+   "format": "gguf",
+   "displayName": "Qwen3.6 35B A3B UD",
+   "publisher": "unsloth",
+   "path": "unsloth/Qwen3.6-35B-A3B-GGUF/Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf",
+   "sizeBytes": 13211155424,
+   "indexedModelIdentifier": "unsloth/Qwen3.6-35B-A3B-GGUF/Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf",
+   "deviceIdentifier": null,
+   "paramsString": "35B-A3B",
+   "architecture": "qwen35moe",
+   "quantization": {
+    "name": "IQ3_XXS",
+    "bits": 3
+   },
+   "vision": false,
+   "trainedForToolUse": true,
+   "maxContextLength": 262144
+  },
+  {
+   "type": "llm",
+   "modelKey": "qwen3.6-35b-a3b",
+   "format": "gguf",
+   "displayName": "Qwen3.6 35B A3B UD",
+   "publisher": "unsloth",
+   "path": "unsloth/Qwen3.6-35B-A3B-GGUF/Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf",
+   "sizeBytes": 13211155424,
+   "indexedModelIdentifier": "0123456789abcdef0123456789abcdef:unsloth/Qwen3.6-35B-A3B-GGUF/Qwen3.6-35B-A3B-UD-IQ3_XXS.gguf",
+   "deviceIdentifier": "0123456789abcdef0123456789abcdef",
+   "paramsString": "35B-A3B",
+   "architecture": "qwen35moe",
+   "quantization": {
+    "name": "IQ3_XXS",
+    "bits": 3
+   },
+   "vision": false,
+   "trainedForToolUse": true,
+   "maxContextLength": 262144
+  },
+  {
+   "type": "llm",
+   "modelKey": "qwen3-vl-4b-instruct",
+   "format": "gguf",
+   "displayName": "Qwen3 VL 4B Instruct",
+   "publisher": "lmstudio-community",
+   "path": "lmstudio-community/Qwen3-VL-4B-Instruct-GGUF/Qwen3-VL-4B-Instruct-Q4_K_M.gguf",
+   "sizeBytes": 3333461728,
+   "indexedModelIdentifier": "lmstudio-community/Qwen3-VL-4B-Instruct-GGUF/Qwen3-VL-4B-Instruct-Q4_K_M.gguf",
+   "deviceIdentifier": null,
+   "paramsString": "4B",
+   "architecture": "qwen3vl",
+   "quantization": {
+    "name": "Q4_K_M",
+    "bits": 4
+   },
+   "vision": true,
+   "trainedForToolUse": true,
+   "maxContextLength": 262144
+  },
+  {
+   "type": "llm",
+   "modelKey": "qwen3-vl-4b-instruct",
+   "format": "gguf",
+   "displayName": "Qwen3 VL 4B Instruct",
+   "publisher": "lmstudio-community",
+   "path": "0123456789abcdef0123456789abcdef:lmstudio-community/Qwen3-VL-4B-Instruct-GGUF/Qwen3-VL-4B-Instruct-Q4_K_M.gguf",
+   "sizeBytes": 3333461728,
+   "indexedModelIdentifier": "0123456789abcdef0123456789abcdef:lmstudio-community/Qwen3-VL-4B-Instruct-GGUF/Qwen3-VL-4B-Instruct-Q4_K_M.gguf",
+   "deviceIdentifier": "0123456789abcdef0123456789abcdef",
+   "paramsString": "4B",
+   "architecture": "qwen3vl",
+   "quantization": {
+    "name": "Q4_K_M",
+    "bits": 4
+   },
+   "vision": true,
+   "trainedForToolUse": true,
+   "maxContextLength": 262144
+  }
+ ]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "igorlm",
+  "owner": {
+    "name": "Blake Azuela"
+  },
+  "description": "IgorLM, created by Blake Azuela — the marketplace for the IgorLM Claude Code plugin, served from an IgorLM checkout.",
+  "plugins": [
+    {
+      "name": "igorlm",
+      "source": "./claude-plugin"
+    }
+  ]
+}

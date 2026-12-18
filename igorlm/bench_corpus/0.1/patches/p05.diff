@@ -1,0 +1,14 @@
+diff --git a/tests/test_tax.py b/tests/test_tax.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_tax.py
+@@ -0,0 +1,9 @@
++from shop.tax import tax_for
++
++
++def test_tax_rounds_down():
++    assert tax_for("south", 999) == 69
++
++
++def test_unknown_region_has_no_tax():
++    assert tax_for("nowhere", 1000) == 0

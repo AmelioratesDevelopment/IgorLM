@@ -1,0 +1,1860 @@
+<section role="tabpanel" id="panel-home" aria-labelledby="tab-home" tabindex="0">
+  <h2>Home</h2>
+  <div class="summary-bar" id="home-summary" role="region" aria-label="Summary">
+    <div class="sum" id="home-sum-engines" data-hue="local">
+      <svg class="sum-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="6"
+        y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>
+      <div class="sum-text"><span class="sum-value" id="home-sum-engines-value">…</span>
+        <span class="sum-label">Engines busy</span></div>
+      <div class="sum-bar" id="home-sum-engines-bar"></div>
+    </div>
+    <div class="sum" id="home-sum-setup" data-hue="remote">
+      <svg class="sum-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle
+        cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/></svg>
+      <div class="sum-text"><span class="sum-value" id="home-sum-setup-value">…</span>
+        <span class="sum-label">Setup checks ok</span></div>
+      <div class="sum-bar" id="home-sum-setup-bar"></div>
+    </div>
+    <div class="sum" id="home-sum-savings" data-hue="accent">
+      <svg class="sum-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path
+        d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>
+      <div class="sum-text"><span class="sum-value" id="home-sum-savings-value">…</span>
+        <span class="sum-label">Tokens saved today</span></div>
+      <div class="sum-bar" id="home-sum-savings-bar"></div>
+    </div>
+    <div class="sum" id="home-sum-scan" data-hue="accent">
+      <svg class="sum-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle
+        cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      <div class="sum-text"><span class="sum-value" id="home-sum-scan-value">…</span>
+        <span class="sum-label">Last history scan</span></div>
+      <div class="sum-bar" id="home-sum-scan-bar"></div>
+    </div>
+  </div>
+  <div id="home-error" class="msg err hidden" role="alert"></div>
+  <div id="home-status" class="msg hidden" role="status" aria-live="polite"></div>
+  <div class="cards" id="home-cards">
+    <article class="card tall" id="home-daemon" aria-labelledby="home-daemon-title"
+             data-tile="local" data-drill="igorlm">
+      <div class="card-title"><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true"
+        focusable="false"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13"
+        width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
+        <h3 id="home-daemon-title">IgorLM</h3>
+        <a class="drill-hint drill-link" href="#home/igorlm"
+          aria-label="IgorLM details">Details ›</a></div>
+      <p class="big" id="home-running">…</p>
+      <dl class="facts-list" id="home-facts"></dl>
+      <div class="restart-row">
+        <button type="button" id="home-restart" aria-disabled="true"
+                aria-describedby="home-restart-why home-restart-wait">Restart IgorLM</button>
+        <span class="muted" id="home-restart-wait"></span>
+        <div class="restart-why" id="home-restart-why"></div>
+      </div>
+      <div class="update-box" id="home-update-box">
+        <div class="restart-row">
+          <button type="button" class="primary" id="home-update" hidden aria-disabled="true"
+                  aria-describedby="home-update-asof home-update-why">Update IgorLM</button>
+          <button type="button" id="home-update-check" hidden aria-disabled="true"
+                  aria-describedby="home-update-asof home-update-check-why">Check for
+            updates</button>
+          <span class="choice-why" id="home-update-asof"></span>
+          <span class="choice-why" id="home-update-why"></span>
+          <span class="choice-why" id="home-update-check-why"></span>
+        </div>
+        <p class="msg warn" id="home-update-fetchnote" role="note" hidden></p>
+        <p id="home-update-state" role="status" aria-live="polite"></p>
+        <p class="muted" id="home-update-wait"></p>
+        <div id="home-update-progress" hidden>
+          <pre class="log" id="home-update-log"></pre>
+        </div>
+        <div id="home-update-refused" hidden>
+          <p class="msg warn" id="home-update-refused-why"></p>
+          <ul class="plain mono" id="home-update-changed"
+              aria-labelledby="home-update-refused-why"></ul>
+          <p><button type="button" id="home-update-stash" aria-disabled="true"
+                  aria-describedby="home-update-refused-why home-update-stash-why">Set my changes
+            aside and update</button>
+            <span class="choice-why" id="home-update-stash-why"></span></p>
+        </div>
+        <!-- A release install (feature_release_updates FR-13): Roll back, the channel, the token. -->
+        <div class="restart-row" id="home-rollback-row" hidden>
+          <button type="button" id="home-rollback" aria-disabled="true"
+                  aria-describedby="home-rollback-why">Roll back to <span
+                  id="home-rollback-version"></span></button>
+          <span class="choice-why" id="home-rollback-why"></span>
+        </div>
+        <details id="home-release-settings" hidden>
+          <summary>Release channel and access token</summary>
+          <p><label for="home-release-channel">Channel</label>
+            <select id="home-release-channel">
+              <option value="pilot">pilot</option>
+              <option value="stable">stable</option>
+            </select></p>
+          <p><label for="home-release-token">Access token</label>
+            <input type="password" id="home-release-token" autocomplete="off"
+                   spellcheck="false" aria-describedby="home-release-token-state">
+            <button type="button" id="home-release-token-save">Save token</button>
+            <button type="button" id="home-release-token-clear">Forget token</button>
+            <span class="choice-why" id="home-release-token-state"></span></p>
+        </details>
+      </div>
+    </article>
+    <article class="card" id="home-engines" aria-labelledby="home-engines-title"
+             data-tile="local" data-drill="engines">
+      <div class="card-title"><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true"
+        focusable="false"><rect x="6" y="6" width="12" height="12" rx="2"/><path
+        d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg>
+        <h3 id="home-engines-title">Engines</h3>
+        <a class="drill-hint drill-link" href="#home/engines"
+          aria-label="Engines details">Details ›</a></div>
+      <p id="home-engines-line">…</p>
+      <p class="msg warn" id="home-bench-line" role="status" hidden></p>
+      <p class="msg mono" id="home-keeper-line" role="status" hidden></p>
+      <ul class="plain engine-rows" id="home-engine-list"></ul>
+    </article>
+    <article class="card" id="home-setup" aria-labelledby="home-setup-title"
+             data-tile="remote" data-drill="setup">
+      <div class="card-title"><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true"
+        focusable="false"><circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.5 2.5L16 9.5"/></svg>
+        <h3 id="home-setup-title">Setup</h3>
+        <a class="drill-hint drill-link" href="#lmstudio"
+          aria-label="Setup: open the LM Studio tab">LM Studio tab ›</a></div>
+      <div class="viz-row">
+        <div id="home-setup-chart"></div>
+        <p id="home-setup-line">…</p>
+      </div>
+      <a id="home-setup-link" href="#lmstudio">Open the LM Studio tab</a>
+    </article>
+    <article class="card" id="home-savings" aria-labelledby="home-savings-title"
+             data-tile="accent" data-drill="savings">
+      <div class="card-title"><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true"
+        focusable="false"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>
+        <h3 id="home-savings-title">Savings</h3>
+        <a class="drill-hint drill-link" href="#home/savings"
+          aria-label="Savings details">Details ›</a></div>
+      <div class="chart-slot" id="home-savings-chart"></div>
+      <p class="muted" id="home-savings-total" hidden></p>
+      <dl class="facts-list" id="home-savings-list"></dl>
+      <p class="muted" id="home-savings-note" hidden></p>
+    </article>
+    <article class="card" id="home-appcontrol" aria-labelledby="home-appcontrol-title"
+             data-tile="vision">
+      <div class="card-title"><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true"
+        focusable="false"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16"
+        cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+        <h3 id="home-appcontrol-title">App Control</h3></div>
+      <p class="muted">Free memory and GPU while you do not need them. Each button asks
+        first.</p>
+      <p id="home-appcontrol-state">…</p>
+      <ul class="plain app-actions">
+        <li><button type="button" id="home-unload" aria-disabled="true"
+                    aria-describedby="home-unload-why">Unload models</button>
+          <span class="choice-why" id="home-unload-why"></span></li>
+        <li><button type="button" id="home-quit" aria-disabled="true"
+                    aria-describedby="home-quit-why">Quit LM Studio</button>
+          <span class="choice-why" id="home-quit-why"></span></li>
+        <li><button type="button" id="home-stop" aria-disabled="true"
+                    aria-describedby="home-stop-why">Stop IgorLM</button>
+          <span class="choice-why" id="home-stop-why"></span></li>
+        <li><button type="button" id="home-stopall" aria-disabled="true"
+                    aria-describedby="home-stopall-why">Stop everything</button>
+          <span class="choice-why" id="home-stopall-why"></span></li>
+      </ul>
+    </article>
+    <article class="card" id="home-models" aria-labelledby="home-models-title"
+             data-tile="vision">
+      <div class="card-title"><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true"
+        focusable="false"><rect x="4" y="4" width="16" height="16" rx="2"/><path
+        d="M9 9h6v6H9zM9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/></svg>
+        <h3 id="home-models-title">Model configuration</h3></div>
+      <p class="muted">Each model's settings against its approved profile, the tested
+        configuration. Changes apply at once.</p>
+      <ul class="plain" id="home-models-list"></ul>
+      <p id="home-models-placement-label">Vision placement</p>
+      <div class="choices" id="home-models-placement" role="group"
+           aria-labelledby="home-models-placement-label"></div>
+      <p id="home-models-where">…</p>
+      <p class="msg warn" id="home-models-refusal" role="status" aria-live="polite" hidden></p>
+      <p class="msg warn" id="home-models-ram" role="status" aria-live="polite" hidden></p>
+      <p class="muted" id="home-models-note" hidden></p>
+    </article>
+    <article class="card" id="home-routing" aria-labelledby="home-routing-title" data-tile="remote">
+      <div class="card-title"><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true"
+        focusable="false"><path d="M3 12h6l4-6h8M13 18h8M9 12l4 6"/><path
+        d="M18 3l3 3-3 3M18 15l3 3-3 3"/></svg>
+        <h3 id="home-routing-title">Routing</h3></div>
+      <p id="home-routing-line">…</p>
+      <div class="choices" id="home-modes" role="group" aria-labelledby="home-routing-title"></div>
+      <p id="home-routing-saved" hidden>A model list is saved, so routing follows it.
+        <a id="home-models-link" href="#models">Open the Models tab</a></p>
+      <p class="muted" id="home-routing-note" hidden></p>
+    </article>
+    <article class="card" id="home-scan" aria-labelledby="home-scan-title"
+             data-tile="accent" data-drill="scan">
+      <div class="card-title"><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true"
+        focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        <h3 id="home-scan-title">History scan</h3>
+        <a class="drill-hint drill-link" href="#home/scan"
+          aria-label="History scan details">Details ›</a></div>
+      <p class="muted">How often IgorLM copies what Claude Code's transcripts record into its
+        cost and effectiveness history, before Claude Code deletes them.</p>
+      <p id="home-scan-line">…</p>
+      <div class="chart-slot" id="home-scan-chart"></div>
+      <div class="choices" id="home-scan-modes" role="group"
+           aria-labelledby="home-scan-title"></div>
+      <p class="msg warn" id="home-scan-warning" role="note" hidden></p>
+      <p class="muted" id="home-scan-note" hidden></p>
+    </article>
+    <article class="card" id="home-autostart" aria-labelledby="home-autostart-title"
+             data-tile="accent">
+      <div class="card-title"><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true"
+        focusable="false"><path d="M12 3v8"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></svg>
+        <h3 id="home-autostart-title">Start at login</h3></div>
+      <p class="muted" id="home-autostart-help">Whether IgorLM and its balancer start when you
+        log in. Changing this leaves the running IgorLM as it is.</p>
+      <button type="button" id="home-autostart-toggle" role="switch" aria-checked="false"
+              aria-disabled="true"
+              aria-describedby="home-autostart-state home-autostart-why">Start IgorLM at
+        login</button>
+      <p id="home-autostart-state">…</p>
+      <div class="restart-why" id="home-autostart-why"></div>
+    </article>
+    <article class="card" id="home-footer" aria-labelledby="home-footer-title" data-tile="accent">
+      <div class="card-title"><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true"
+        focusable="false"><path d="M4 5h16v11H9l-5 4z"/></svg>
+        <h3 id="home-footer-title">Answer footer</h3></div>
+      <p class="muted">The capacity line under IgorLM's answers in Claude Code.</p>
+      <div class="choices" id="home-footer-modes" role="group"
+           aria-labelledby="home-footer-title"></div>
+    </article>
+  </div>
+  <div id="home-detail" hidden>
+    <div class="detail-head">
+      <button type="button" id="home-detail-back">← Back to Home</button>
+      <h3 id="home-detail-title" tabindex="-1"></h3>
+    </div>
+    <div id="home-detail-body"></div>
+  </div>
+  <dialog id="home-confirm" aria-labelledby="home-confirm-title"
+          aria-describedby="home-confirm-text">
+    <h3 id="home-confirm-title">Restart IgorLM?</h3>
+    <p id="home-confirm-text">IgorLM stops and starts again. Calls that Claude sessions have in
+      flight now are cut off. This page reloads when IgorLM answers again.</p>
+    <p class="msg warn" id="home-confirm-build" hidden>A performance report is building: the
+      restart stops it. The last report stays, and you can press Refresh again afterwards.</p>
+    <div class="confirm-buttons">
+      <button type="button" id="home-confirm-cancel" autofocus>Cancel</button>
+      <button type="button" class="primary" id="home-confirm-run">Restart</button>
+    </div>
+  </dialog>
+  <dialog id="home-unload-confirm" aria-labelledby="home-unload-title"
+          aria-describedby="home-unload-text">
+    <h3 id="home-unload-title">Unload models?</h3>
+    <p id="home-unload-text">Unloads the models loaded on this machine (never the home
+      server's) to free GPU and memory. IgorLM loads them again when it next needs one.</p>
+    <div class="confirm-buttons">
+      <button type="button" id="home-unload-cancel" autofocus>Cancel</button>
+      <button type="button" class="primary" id="home-unload-run">Unload models</button>
+    </div>
+  </dialog>
+  <dialog id="home-quit-confirm" aria-labelledby="home-quit-title"
+          aria-describedby="home-quit-text">
+    <h3 id="home-quit-title">Quit LM Studio?</h3>
+    <p id="home-quit-text">Closes LM Studio. IgorLM starts it again when it next needs a
+      model.</p>
+    <div class="confirm-buttons">
+      <button type="button" id="home-quit-cancel" autofocus>Cancel</button>
+      <button type="button" class="primary" id="home-quit-run">Quit LM Studio</button>
+    </div>
+  </dialog>
+  <dialog id="home-stop-confirm" aria-labelledby="home-stop-title"
+          aria-describedby="home-stop-text">
+    <h3 id="home-stop-title">Stop IgorLM?</h3>
+    <p id="home-stop-text">Stops IgorLM and its balancer. Claude Code's IgorLM tools stop
+      working until you open IgorLM from the app grid.</p>
+    <p class="msg warn" id="home-stop-build" hidden>A performance report is building: stopping
+      IgorLM stops it. The last report stays.</p>
+    <div class="confirm-buttons">
+      <button type="button" id="home-stop-cancel" autofocus>Cancel</button>
+      <button type="button" class="primary" id="home-stop-run">Stop IgorLM</button>
+    </div>
+  </dialog>
+  <dialog id="home-stopall-confirm" aria-labelledby="home-stopall-title"
+          aria-describedby="home-stopall-text">
+    <h3 id="home-stopall-title">Stop everything?</h3>
+    <div id="home-stopall-text">
+      <p>This does both, in this order. First: Closes LM Studio. IgorLM starts it again when
+        it next needs a model.</p>
+      <p>Then: Stops IgorLM and its balancer. Claude Code's IgorLM tools stop working until
+        you open IgorLM from the app grid.</p>
+      <p>This takes about 10 s. If you open IgorLM meanwhile, it starts again once the stop
+        is done.</p>
+    </div>
+    <p class="msg warn" id="home-stopall-build" hidden>A performance report is building:
+      stopping IgorLM stops it. The last report stays.</p>
+    <div class="confirm-buttons">
+      <button type="button" id="home-stopall-cancel" autofocus>Cancel</button>
+      <button type="button" class="primary" id="home-stopall-run">Stop everything</button>
+    </div>
+  </dialog>
+  <dialog id="home-update-confirm" aria-labelledby="home-update-confirm-title"
+          aria-describedby="home-update-confirm-text">
+    <h3 id="home-update-confirm-title">Update IgorLM?</h3>
+    <p id="home-update-confirm-text">IgorLM pulls these commits and installs them, then
+      IgorLM restarts. Calls that Claude sessions have in flight then are cut off. This page
+      reloads when IgorLM answers again.</p>
+    <ul class="plain commits" id="home-update-pending" aria-label="Commits to pull"></ul>
+    <div class="confirm-buttons">
+      <button type="button" id="home-update-cancel" autofocus>Cancel</button>
+      <button type="button" class="primary" id="home-update-run">Update</button>
+    </div>
+  </dialog>
+  <dialog id="home-rollback-confirm" aria-labelledby="home-rollback-title"
+          aria-describedby="home-rollback-text">
+    <h3 id="home-rollback-title">Roll back IgorLM?</h3>
+    <p id="home-rollback-text">IgorLM switches back to the version it kept before the last
+      update, then restarts. Nothing is downloaded. This page reloads when IgorLM answers
+      again.</p>
+    <p><label><input type="checkbox" id="home-rollback-restore"> Also put back the settings
+      saved before that update (needed when it changed their format; changes made since then
+      are lost)</label></p>
+    <div class="confirm-buttons">
+      <button type="button" id="home-rollback-cancel" autofocus>Cancel</button>
+      <button type="button" class="primary" id="home-rollback-run">Roll back</button>
+    </div>
+  </dialog>
+  <dialog id="home-update-stash-confirm" aria-labelledby="home-update-stash-title"
+          aria-describedby="home-update-stash-text">
+    <h3 id="home-update-stash-title">Set your changes aside and update?</h3>
+    <p id="home-update-stash-text">IgorLM sets this checkout's uncommitted changes aside (git
+      stash), pulls and installs the update, then puts your changes back (git stash pop). Then
+      IgorLM restarts, and this page reloads when it answers again.</p>
+    <div class="confirm-buttons">
+      <button type="button" id="home-update-stash-cancel" autofocus>Cancel</button>
+      <button type="button" class="primary" id="home-update-stash-run">Set aside and
+        update</button>
+    </div>
+  </dialog>
+</section>
+<script nonce="{{NONCE}}">
+/* The Home panel (feature_dashboard Task 3.2; FR-1..FR-5, FR-14, FR-15, U-1): one payload,
+   GET /settings/api/home, polled every 10 s while the tab is shown (the shell's timer).
+   Cards: IgorLM (running, pid, commit, uptime, checkout) with the Restart button and its
+   notices beside it (the server's freshness notes: older code, N updates available; and
+   why Restart cannot work here: a daemon systemd does not manage, whose restart route
+   answers 409, or one serving another checkout than the launcher's); Engines; Setup (the
+   one sentence from setup_check.summary(), linking to the LM Studio tab); Routing (one
+   button per mode, or the saved list's summary and a Models link); Answer footer; Savings;
+   History scan (Phase 6: the payload's history_scan block, one button per cadence posted to
+   the cadence route, the last scan, Off's warning that history is lost after Claude Code's
+   cleanupPeriodDays, and the note when the cadence file held garbage, EC-30).
+   Nothing here restarts by itself (U-1): Restart asks first, in a dialog with Cancel
+   focused, and the dialog says when a report build would be stopped (EC-2). A control that
+   cannot be used keeps its focus (aria-disabled) and points at its reason. The poll
+   re-renders in place: buttons are updated, not rebuilt, so focus stays where it was.
+   Text only (textContent).
+   Start at login (Phase 6 FR-23): one switch over both user units, from the payload's
+   autostart block; it cannot be used off Linux or for a daemon systemd did not start, and then
+   says why. A change that fails shows systemctl's error, and the switch follows the units'
+   state again (EC-32). Setup before this daemon built a checklist is the last check's
+   sentence, with when it was made (Phase 2 M1).
+   App Control (Phase 7 FR-30..FR-33; U-10 supersedes D-4): Unload models, Quit LM Studio,
+   Stop IgorLM and Stop everything, from the payload's power block (a payload without it
+   says the buttons are not available in this IgorLM). Each asks first in its own dialog
+   with Cancel focused. Unload and Quit show the answer's text in the status region and get
+   Home again. A confirmed Stop says "Stopping…" at once, before the POST (Stop everything
+   closes LM Studio first, about 10 s). An accepted Stop (202) means IgorLM is going away:
+   Home's own poll ends, every button says IgorLM is stopping, and the shell's waitGone()
+   asks Home until the old daemon no longer answers. Only then does the page show the fixed
+   stopped message through the shell's halt(), which ends every poll; a stop that failed shows
+   its error and Home is usable again; another daemon answering reloads the page
+   (bug_stop_everything_relaunch_race Phase C). It never tries to reconnect (only Restart
+   and an update do).
+   The look (Phase 8 FR-42): a sticky summary bar (engines busy, setup checks, tokens saved
+   today, the last history scan), a load bar per engine in its hue (warn at 75 %, crit at
+   90 %), the setup ring, a 14-day savings sparkline from savings.series (an IgorLM without
+   the series shows the totals only) and the history scan's age against its cadence. The
+   charts come from the shell's S.viz (SVG built by script, each with an aria-label); the
+   numbers stay as text beside them.
+   Update (Phase 9 FR-50, FR-52): when the checkout is behind its upstream, the IgorLM card
+   offers Update IgorLM. Its confirm (Cancel focused) lists the commits it pulls, as text,
+   and says IgorLM restarts. While the update runs its log tail shows in a live region and
+   Restart and App Control wait (EC-51). A refusal for local changes lists the changed files
+   and offers "Set my changes aside and update" behind its own confirm. When IgorLM goes
+   away to restart, the shell's reconnect reloads the page on the new boot_id. An IgorLM
+   without the update route says the button is not available. */
+(function () {
+  "use strict";
+  var S = window.IgorLMSettings, $ = S.$;
+  var HOME_API = S.HOME_API, MODE_API = "/settings/api/mode";
+  var FOOTER_API = "/settings/api/footer", RESTART_API = "/settings/api/restart";
+  var SCAN_CADENCE_API = "/settings/api/history-scan/cadence";
+  /* feature_model_profiles Task 4.2: the Model configuration card. */
+  var PROFILES_SET_API = "/settings/api/profiles/set";
+  var PROFILES_RESET_API = "/settings/api/profiles/reset";
+  var CUSTOM_TEXT = "Custom configuration: not approved", RESET_LABEL = "Use approved settings";
+  var PROFILE_CLASS = { approved: "value-good", custom: "value-warn" };
+  var AUTOSTART_API = "/settings/api/autostart";
+  var STOP_API = "/settings/api/stop", STOP_ALL_API = "/settings/api/stop-all";
+  var UNLOAD_API = "/settings/api/lmstudio/unload", QUIT_API = "/settings/api/lmstudio/quit";
+  var NO_REASON = "not available in this IgorLM";
+  var STOPPED_TEXT = "IgorLM is stopped. Open IgorLM from the app grid to start it again.";
+  var STOPPED_WHY = "IgorLM is stopped.";
+  /* A confirmed stop says at once what it does, before the POST: Stop everything closes LM
+     Studio first, which takes about 10 s (bug_stop_everything_relaunch_race Phases C, E). Until
+     the old daemon has gone, the buttons say it is stopping. */
+  var STOPPING_IGORLM = "Stopping IgorLM…", STOPPING_WHY = "IgorLM is stopping.";
+  var STOPPING_TEXT = {
+    "home-stop": STOPPING_IGORLM,
+    "home-stopall": "Stopping everything… LM Studio closes first (this can take about 10 s), " +
+      "then IgorLM stops."
+  };
+  var STOP_FAILED = "IgorLM did not stop";
+  /* App Control's four actions: the button (its dialog is <id>-confirm, with <id>-cancel and
+     <id>-run), the route, the payload block that says whether it can be used, and whether an
+     accepted answer (202) means IgorLM itself is going away. */
+  var ACTIONS = [
+    { id: "home-unload", api: UNLOAD_API, block: "lmstudio", ends: false },
+    { id: "home-quit", api: QUIT_API, block: "lmstudio", ends: false },
+    { id: "home-stop", api: STOP_API, block: "stop", ends: true },
+    { id: "home-stopall", api: STOP_ALL_API, block: "stop", ends: true }
+  ];
+  var HOME_POLL_MS = 10000;
+  var UPDATE_API = "/settings/api/update", UPDATE_POLL_MS = 2000;
+  var UPDATE_UNAVAILABLE = "Cannot be used here: not available in this IgorLM.";
+  var UPDATE_RUNNING = "Wait: an update is running.";
+  /* The history scan's bar: late past 1.25 cadences, stale past 2 (the timer's own slack). */
+  var SCAN_STALE = 2;                      /* stale past 2 cadences */
+  var NOT_ANSWERING = "IgorLM is not answering";
+  var INSTALL_FIX = "igorlmctl install --force";     /* launch.INSTALL_FIX (a checkout) */
+  var ABSOLUTE = /^(\/|[A-Za-z]:[\\/])/, CONTROL = /[\u0000-\u001f\u007f]/, MAX_PATH = 4096;
+  var DOT_SEGMENT = /(^|[\\/])\.\.?([\\/]|$)/;    /* launch._DOT_SEGMENT */
+  var EXPECTED_CHECKOUT = expectedCheckout();
+  var last = null, posting = false, restarting = false, building = false, answered = false;
+  var switching = false;                   /* a start-at-login change is on its way */
+  var acting = false, stopped = false;     /* an App Control action is on its way; a stop was
+                                              accepted (stopping, then stopped) */
+  var stopWhy = STOPPING_WHY;              /* the buttons' reason once stopped is set */
+  /* Update: the last GET answer, whether one runs (or is being asked for), whether this page
+     saw it run (only then does "done" mean a restart is coming), and an IgorLM without the
+     route. */
+  var update = null, updating = false, watching = false, updateMissing = false;
+  var release = null;                     /* Home's "release" facts on a release install */
+  var updateTimer = null, checking = false, checkedBehind = null;
+
+  /* The checkout the launcher opened this page for (`?checkout=<path>`), when it says: one
+     absolute path on one line, with no `.` or `..` segment. It is shown apart from the
+     sentence, as a path (mono), so a crafted link can only name a path, never read as part of
+     the advice. */
+  function expectedCheckout() {
+    var p = new URLSearchParams(location.search).get("checkout");
+    return p && ABSOLUTE.test(p) && !CONTROL.test(p) && !DOT_SEGMENT.test(p) &&
+      p.length <= MAX_PATH ? p : null;
+  }
+
+  function since(seconds) {
+    if (seconds === null || seconds === undefined) { return null; }
+    var m = Math.floor(seconds / 60), h = Math.floor(m / 60), days = Math.floor(h / 24);
+    if (m < 1) { return "under a minute"; }
+    if (h < 1) { return m + " min"; }
+    if (days < 1) { return h + " h " + (m % 60) + " min"; }
+    return days + (days === 1 ? " day " : " days ") + (h % 24) + " h";
+  }
+  function number(n) { return Number(n || 0).toLocaleString(); }
+  /* One spelling per checkout: separators unified, no trailing one, and on a Windows path
+     (C:\...) case folded, as the file system ignores it there. */
+  function normPath(p) {
+    p = String(p || "").replace(/\\/g, "/").replace(/\/+$/, "");
+    return /^[A-Za-z]:\//.test(p) ? p.toLowerCase() : p;
+  }
+  function samePath(a, b) {
+    return normPath(a) === normPath(b);
+  }
+  /* Whether `path` lies inside `root` (a sibling sharing its prefix does not). */
+  function pathInside(path, root) {
+    var r = normPath(root);
+    return r !== "" && normPath(path).indexOf(r + "/") === 0;
+  }
+  /* FR-15: the command that makes the units serve `path`. The daemon names this host's release
+     (daemon.advice: its stable root, its versions/ dir and launch.install_fix() of it); that
+     root or one of its versions gets the release's installer, anything else INSTALL_FIX. */
+  function fixFor(path, daemon) {
+    var advice = daemon.advice || {};
+    if (advice.release && advice.release_root && (samePath(path, advice.release_root) ||
+        (advice.release_versions && pathInside(path, advice.release_versions)))) {
+      return advice.release;
+    }
+    return INSTALL_FIX;
+  }
+
+  function foreignCheckout(daemon) {
+    if (!EXPECTED_CHECKOUT || !daemon.repo) { return null; }
+    if (samePath(daemon.repo, EXPECTED_CHECKOUT)) { return null; }
+    /* What the daemon runs from, as it says (L2): an install on a release, else a checkout. */
+    var noun = (daemon.advice || {}).noun === "install" ? "install" : "checkout";
+    return [["This IgorLM serves the " + noun + " at "], [daemon.repo, "mono"],
+            [", not the one this page was opened for: "], [EXPECTED_CHECKOUT, "mono"],
+            [". To serve that one, run there: "], [fixFor(EXPECTED_CHECKOUT, daemon), "mono"]];
+  }
+
+  /* A notice is a text, or a list of [text, class] parts (a path kept apart, as mono). */
+  function notice(kind, text) {
+    var box = S.el("div", "msg " + kind);
+    if (!Array.isArray(text)) { box.textContent = text; return box; }
+    text.forEach(function (part) { box.appendChild(S.el("span", part[1] || null, part[0])); });
+    return box;
+  }
+
+  function restartNotices(d) {
+    var daemon = d.daemon || {}, freshness = d.freshness || {}, out = [];
+    if (!daemon.managed) {
+      out.push(["err", "Restart is unavailable: " + (daemon.managed_reason ||
+        "this IgorLM was not started by its systemd service") + "."]);
+    }
+    if (updating) { out.push(["warn", "An update is running: Restart waits for it."]); }
+    var foreign = foreignCheckout(daemon);
+    if (foreign) { out.push(["warn", foreign]); }
+    (freshness.notes || []).forEach(function (note) { out.push(["warn", note]); });
+    return out;
+  }
+
+  function renderDaemon(d) {
+    var daemon = d.daemon || {}, freshness = d.freshness || {};
+    $("home-running").textContent = "IgorLM is running";
+    var upstream = freshness.upstream ? freshness.upstream + ": " + freshness.behind +
+      " behind, " + freshness.ahead + " ahead (as of the last fetch)" : "none";
+    var rel = d.release || null, last = rel && rel.last_check;
+    S.facts($("home-facts"), rel ? [
+      ["Process", daemon.pid ? "pid " + daemon.pid : null],
+      ["Running for", since(daemon.uptime_s)],
+      ["Version", (rel.version || "unknown") + " (release" +
+        (rel.channel ? ", " + rel.channel + " channel" : "") + ")"],
+      ["Commit", (daemon.commit || "unknown") + (freshness.stale ? " (the installed version " +
+        "is at " + freshness.head + ")" : ""), "mono"],
+      ["Install", daemon.repo, "mono"],
+      ["Last check", last ? last.answer + " (" + last.at + ")" : "never"]
+    ] : [
+      ["Process", daemon.pid ? "pid " + daemon.pid : null],
+      ["Running for", since(daemon.uptime_s)],
+      ["Commit", (daemon.commit || "unknown") + (freshness.stale ? " (this checkout is at " +
+        freshness.head + ")" : ""), "mono"],
+      ["Checkout", daemon.repo, "mono"],
+      ["Working tree", freshness.dirty ? "has uncommitted changes" : "clean"],
+      ["Upstream", upstream]
+    ]);
+    var why = $("home-restart-why"), notices = restartNotices(d);
+    S.clear(why);
+    notices.forEach(function (n) { why.appendChild(notice(n[0], n[1])); });
+    if (!notices.length) {
+      why.appendChild(S.el("div", "muted", "IgorLM runs this checkout's current code."));
+    }
+    var btn = $("home-restart");
+    btn.setAttribute("aria-disabled", busy() || !daemon.managed ? "true" : "false");
+    renderUpdateButton(daemon, freshness);
+    renderRelease(rel, daemon);
+  }
+
+  /* A release install's extras (feature_release_updates FR-13): Roll back while a previous
+     version is kept, and the channel and token settings. The token is never shown: the server
+     says only "set", "built in" (shipped in the release), "not set" or "not used (public
+     channel)" (a github channel is anonymous). */
+  function renderRelease(rel, daemon) {
+    release = rel;
+    $("home-rollback-row").hidden = !(rel && rel.previous);
+    $("home-release-settings").hidden = !rel;
+    if (!rel) { return; }
+    if (rel.previous) {
+      var why = updateWhy(daemon);
+      $("home-rollback-version").textContent = rel.previous;
+      $("home-rollback").setAttribute("aria-disabled", why ? "true" : "false");
+      $("home-rollback-why").textContent = why;
+    }
+    var sel = $("home-release-channel"), names = rel.channels || [];
+    if (names.length && names.join() !== Array.prototype.map.call(sel.options,
+        function (o) { return o.value; }).join()) {
+      S.clear(sel);                        /* the server's list of channels, once it differs */
+      names.forEach(function (n) { var o = S.el("option", null, n); o.value = n;
+                                   sel.appendChild(o); });
+    }
+    if (document.activeElement !== sel && rel.channel) { sel.value = rel.channel; }
+    $("home-release-token-state").textContent = "Token: " + rel.token +
+      (rel.config_error ? ". " + rel.config_error : "") + ".";
+  }
+
+  /* Restart, an App Control action or an update is on its way, or IgorLM is stopped: none
+     of the buttons that act on IgorLM can be used then (EC-51). */
+  function busy() { return restarting || acting || stopped || updating; }
+
+  function plural(n, noun) { return n + " " + noun + (n === 1 ? "" : "s"); }
+
+  function cannotHere(reason) {
+    return "Cannot be used here: " + String(reason || NO_REASON).replace(/\.$/, "") + ".";
+  }
+
+  /* Why Update (and the stash update) cannot be used now, or "". */
+  function updateWhy(daemon) {
+    if (stopped) { return stopWhy; }
+    if (updateMissing) { return UPDATE_UNAVAILABLE; }
+    if (!daemon.managed) {
+      return cannotHere(daemon.managed_reason ||
+        "this IgorLM was not started by its systemd service");
+    }
+    if (updating) { return "An update is running."; }
+    return busy() ? "Wait: IgorLM is busy." : "";
+  }
+
+  /* A time of day today, else a date and time. */
+  function clock(epoch) {
+    var when = new Date(epoch * 1000), now = new Date();
+    return when.toDateString() === now.toDateString() ?
+      when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : when.toLocaleString();
+  }
+
+  /* The updates line: "N updates available" (or up to date), as of the last fetch; while
+     the last fetch failed, that instead, never "Up to date" (bug_update_fetch_failure FR-9). */
+  function updatesLine(freshness) {
+    var fetched = update && update.fetched_at, failed = update && update.fetch_error;
+    if (!freshness.upstream) { return ""; }
+    if (failed) {
+      return "Could not check for updates: " + String(failed).replace(/\.$/, "") + ".";
+    }
+    return (freshness.behind > 0 ? plural(freshness.behind, "update") + " available" :
+      "Up to date") + (fetched ? ", as of " + clock(fetched) : "") + ".";
+  }
+
+  /* FR-50: Update shows while the checkout is behind its upstream, Check for updates while
+     there is an upstream; the updates line says as of when, then why either cannot be used. */
+  function renderUpdateButton(daemon, freshness) {
+    if (checkedBehind !== null) {          /* a check's answer, until Home says it itself */
+      freshness = Object.assign({}, freshness, { behind: checkedBehind });
+    }
+    var why = updateWhy(daemon), checkWhy = stopped ? stopWhy : updateMissing ?
+      UPDATE_UNAVAILABLE : checking ? "Checking now." : updating ? "An update is running." :
+      restarting || acting ? "Wait: IgorLM is busy." : "";
+    $("home-update").hidden = !(freshness.behind > 0);
+    $("home-update").setAttribute("aria-disabled", why ? "true" : "false");
+    $("home-update-check").hidden = !freshness.upstream;
+    $("home-update-check").setAttribute("aria-disabled", checkWhy ? "true" : "false");
+    $("home-update-asof").textContent = updatesLine(freshness);
+    $("home-update-why").textContent = freshness.behind > 0 ? why : "";
+    $("home-update-check-why").textContent = checkWhy;
+    $("home-update-stash").setAttribute("aria-disabled", why ? "true" : "false");
+    $("home-update-stash-why").textContent = why;
+  }
+
+  function lockActions() {
+    var ids = ["home-restart", "home-update", "home-update-stash", "home-update-check",
+               "home-rollback"];
+    ids.forEach(function (id) {
+      $(id).setAttribute("aria-disabled", "true");
+    });
+    ACTIONS.forEach(function (a) { $(a.id).setAttribute("aria-disabled", "true"); });
+  }
+
+  /* One block of the payload's power field; an IgorLM without that field has none. */
+  function actionBlock(power, name) {
+    return (power && power[name]) || { available: false, reason: NO_REASON };
+  }
+
+  function lmstudioState(lms) {
+    var kind = lms.kind ? " (" + lms.kind + ")" : "";
+    if (lms.running === true) { return "LM Studio" + kind + " is running."; }
+    if (lms.running === false) { return "LM Studio" + kind + " is not running."; }
+    return "Whether LM Studio is running is not known.";
+  }
+
+  function renderAppControl(power) {
+    $("home-appcontrol-state").textContent = lmstudioState(actionBlock(power, "lmstudio"));
+    ACTIONS.forEach(function (a) {
+      var block = actionBlock(power, a.block);
+      $(a.id).setAttribute("aria-disabled", block.available && !busy() ? "false" : "true");
+      $(a.id + "-why").textContent = block.available ? (updating ? UPDATE_RUNNING : "") :
+        "Cannot be used here: " + String(block.reason || NO_REASON).replace(/\.$/, "") + ".";
+    });
+  }
+
+  /* An engine's identity hue: vision orange, the local engine aqua, an LM Link peer purple
+     (its location names the peer), blue while the location is not known. */
+  function hueOf(row) {
+    if (/vision/i.test(row.name || "")) { return "vision"; }
+    if (row.location === "local") { return "local"; }
+    return row.location && row.location !== "unknown" ? "remote" : "accent";
+  }
+
+  function load01(inflight, limit) { return limit > 0 ? (inflight || 0) / limit : 0; }
+
+  /* warn/crit mean "filling up": for an engine with 2 or more slots (75 %, 90 %), or one
+     with calls waiting. A one-slot engine at 1 of 1 is simply busy and keeps its hue. */
+  function engineLevel(row, f) {
+    if (row.limit >= 2) { return S.viz.level(f); }
+    return row.waiting > 0 ? "crit" : "ok";
+  }
+
+  /* An engine's health as [text, class]: the balancer's probe found it refused
+     (reachable false), or the balancer marked it down after a failed call, or answering. */
+  function engineHealth(row) {
+    if (row.reachable === false) { return ["unreachable", "value-crit"]; }
+    if (row.healthy === false) { return ["marked down", "value-crit"]; }
+    return ["answering", "value-good"];
+  }
+
+  function renderEngines(engines) {
+    var line = $("home-engines-line"), list = $("home-engine-list");
+    line.textContent = engines.line || "";
+    line.className = engines.balancer === "down" ? "msg warn" : "";
+    S.clear(list);
+    (engines.rows || []).forEach(function (row) {
+      var li = S.el("li"), head = S.el("div", "engine-head"), meta = S.el("div", "engine-meta");
+      var busyText = (row.inflight || 0) + " of " + (row.limit || "?") + " busy";
+      var f = load01(row.inflight, row.limit), health = engineHealth(row);
+      head.appendChild(S.el("strong", null, row.name));
+      head.appendChild(S.el("span", "mono", " " + (row.model || "")));
+      meta.appendChild(S.el("span", health[1], health[0]));
+      meta.appendChild(S.el("span", "muted", " · " + busyText +
+        (row.location ? " · " + row.location : "")));
+      li.appendChild(head);
+      li.appendChild(meta);
+      li.appendChild(S.viz.bar(f, row.name + ": " + busyText + " (" + Math.round(f * 100) +
+        " %)", hueOf(row), engineLevel(row, f)));
+      list.appendChild(li);
+    });
+  }
+
+  function renderBench(bench) {          /* FR-C16: the daemon's benchmark session, if any */
+    var el = $("home-bench-line"), on = Boolean(bench && bench.line);
+    el.textContent = on ? bench.line + ": every IgorLM tool call on this machine fails " +
+      "loud until it ends (igorlmctl bench session end stops it early)" +
+      (bench.others ? ". " + bench.others : "") : "";  /* FR-K20: a shared host's other callers */
+    el.hidden = !on;
+  }
+
+  function renderKeeper(keeper) {        /* the model keeper's lines (shared-host keeper FR-K16) */
+    var el = $("home-keeper-line"), lines = (keeper && keeper.lines) || [];
+    S.clear(el);
+    lines.forEach(function (line, i) {
+      if (i) { el.appendChild(S.el("br")); }
+      el.appendChild(S.el("span", null, line));
+    });
+    el.hidden = lines.length === 0;
+  }
+
+  function renderSetup(setup) {          /* the sentence carries a view-only host's note */
+    if (!setup) {
+      $("home-setup-line").textContent = "Setup has not been checked yet.";
+      S.place($("home-setup-chart"), null);
+      return;
+    }
+    $("home-setup-line").textContent = S.setupSentence(setup) + (setup.cached ?
+      " (from the last check, at " + (setup.time || "an unknown time") + ")" : "");
+    S.place($("home-setup-chart"), counted(setup) ? S.viz.ring(setup.ok, setup.applicable,
+      setup.text, setup.ready ? "good" : "warn") : null);
+  }
+
+  function counted(setup) {
+    return Boolean(setup) && typeof setup.ok === "number" && setup.applicable > 0;
+  }
+
+  function renderAutostart(autostart) {
+    var btn = $("home-autostart-toggle"), why = $("home-autostart-why");
+    var units = (autostart.units || []).map(function (u) {
+      return u.unit + ": " + (u.state || "unknown");
+    }).join(", ");
+    var state = autostart.enabled === true ? "On: IgorLM starts when you log in." :
+      autostart.enabled === false ? "Off: IgorLM does not start by itself when you log in." :
+      "Unknown: the units' state could not be read.";
+    $("home-autostart-state").textContent = state + (units ? " (" + units + ")" : "");
+    btn.setAttribute("aria-checked", autostart.enabled === true ? "true" : "false");
+    btn.setAttribute("aria-disabled", !autostart.available || switching || stopped ? "true" :
+      "false");
+    S.clear(why);
+    if (!autostart.available) {
+      why.appendChild(notice("err", "This cannot be changed here: " + (autostart.reason ||
+        "IgorLM did not say why") + "."));
+    }
+  }
+
+  function toggleAutostart() {
+    var btn = $("home-autostart-toggle");
+    if (btn.getAttribute("aria-disabled") === "true") { return; }
+    var on = btn.getAttribute("aria-checked") !== "true";
+    switching = true;
+    btn.setAttribute("aria-disabled", "true");
+    S.show($("home-status"), false);
+    S.api(AUTOSTART_API, { enabled: on }).then(function (r) {
+      switching = false;
+      if (r.status === 200) {
+        say("ok", on ? "IgorLM now starts when you log in." :
+          "IgorLM no longer starts by itself when you log in.");
+      } else {
+        say("err", r.data.error || ("HTTP " + r.status));
+      }
+      if (r.status === 200 && r.data.boot_id) { render(r.data); return; }
+      load();                              /* EC-32: the switch follows the units again */
+    }, function (e) {
+      switching = false;
+      say("err", "IgorLM did not answer: " + e);
+      load();
+    });
+  }
+
+  /* One button per mode in `box`, built once per list of modes and then only updated: the
+     pressed one is the mode in force, an unavailable one is aria-disabled and described by
+     its reason, shown below it. */
+  function choice(box, modes, labels, mode, reasons, onPick) {
+    var key = modes.join(" ");
+    if (box.getAttribute("data-modes") !== key) {
+      S.clear(box);
+      box.setAttribute("data-modes", key);
+      modes.forEach(function (m) {
+        var wrap = S.el("span"), btn = S.el("button", null, labels[m] || m);
+        btn.type = "button";
+        btn.setAttribute("data-mode", m);
+        btn.addEventListener("click", function () {
+          if (btn.getAttribute("aria-disabled") === "true") { return; }
+          if (btn.getAttribute("aria-pressed") !== "true") { onPick(m, labels[m] || m); }
+        });
+        wrap.appendChild(btn);
+        wrap.appendChild(S.el("span", "choice-why"));
+        box.appendChild(wrap);
+      });
+    }
+    [].forEach.call(box.querySelectorAll("button[data-mode]"), function (btn, i) {
+      var m = btn.getAttribute("data-mode"), why = btn.nextSibling;
+      var reason = stopped ? stopWhy : reasons[m];
+      why.id = box.id + "-why-" + i;
+      why.textContent = reason || "";
+      btn.setAttribute("aria-pressed", m === mode ? "true" : "false");
+      btn.setAttribute("aria-disabled", reason || posting || stopped ? "true" : "false");
+      if (reason) { btn.setAttribute("aria-describedby", why.id); }
+      else { btn.removeAttribute("aria-describedby"); }
+    });
+  }
+
+  function renderRouting(routing) {
+    var saved = routing.source === "saved";
+    $("home-routing-line").textContent = saved ? "Routing follows the saved model list: " +
+      routing.summary : "Routing: " + routing.summary;
+    $("home-routing-saved").hidden = !saved;
+    $("home-modes").hidden = saved;
+    var note = $("home-routing-note");
+    note.hidden = !routing.note;
+    note.textContent = routing.note || "";
+    if (saved) { S.clear($("home-modes")); $("home-modes").removeAttribute("data-modes"); return; }
+    var modes = Object.keys(routing.available || {});
+    choice($("home-modes"), modes, routing.labels || {}, routing.mode, routing.available,
+           function (m, label) { post(MODE_API, m, "Routing is now " + label + "."); });
+  }
+
+  function renderFooter(footer) {
+    choice($("home-footer-modes"), footer.modes || [], footer.labels || {}, footer.mode, {},
+           function (m, label) { post(FOOTER_API, m, "The answer footer is now " + label + "."); });
+  }
+
+  function renderSavings(savings) {
+    var today = savings.today || [0, 0], alltime = savings.alltime || [0, 0];
+    S.facts($("home-savings-list"), [
+      ["Today", number(today[0]) + " calls · ~" + number(today[1]) + " tokens saved"],
+      ["All time", number(alltime[0]) + " calls · ~" + number(alltime[1]) + " tokens saved"]
+    ]);
+    var note = $("home-savings-note");
+    var text = savings.error ? "The ledger could not be read: " + savings.error :
+      (alltime[0] ? "" : "No calls recorded yet");
+    note.hidden = !text;
+    note.textContent = text;
+    /* FR-42(c): tokens saved per day, oldest first. No series (an older IgorLM): no chart,
+       the totals above stay. */
+    var series = Array.isArray(savings.series) ? savings.series : [];
+    var total = $("home-savings-total");
+    if (!series.length) {
+      S.place($("home-savings-chart"), null);
+      shownIf(total, "");
+      return;
+    }
+    var tokens = series.map(function (d) { return Math.max(0, Number(d.tokens) || 0); });
+    var all = sum(tokens);
+    var peak = Math.max.apply(null, tokens), peakDay = series[tokens.indexOf(peak)].day;
+    var days = plural(series.length, "day");
+    S.place($("home-savings-chart"), S.viz.spark(tokens, "Tokens saved per day over the last " +
+      days + ": ~" + number(all) + " in all; the most, ~" + number(peak) + ", on " + peakDay +
+      ".", "accent", { width: 320, height: 72 }));
+    shownIf(total, "~" + number(all) + " tokens saved in the last " + days + "; best day " +
+      peakDay + ": ~" + number(peak) + ".");
+  }
+
+  /* A cadence's period in seconds ("4" is every 4 hours), or null for Off. */
+  function cadenceSeconds(value) {
+    return /^\d+$/.test(String(value)) && Number(value) > 0 ? Number(value) * 3600 : null;
+  }
+
+  function scanAge(scan) {
+    return scan.last_scan ? Math.max(0, Date.now() / 1000 - scan.last_scan) : null;
+  }
+
+  /* The last attempt failed: an error newer than the last scan that worked. */
+  function scanFailed(scan) {
+    return Boolean(scan.last_error) && Boolean(scan.last_attempt) &&
+      (!scan.last_scan || scan.last_attempt > scan.last_scan);
+  }
+
+  /* On schedule (age within one cadence) keeps the scan's hue; overdue is warn; stale (past
+     two cadences) or a failed last attempt is crit. */
+  function scanLevel(scan, age, period) {
+    if (scanFailed(scan) || age > SCAN_STALE * period) { return "crit"; }
+    return age > period ? "warn" : "ok";
+  }
+
+  /* The judgement in words beside its colour (WCAG 1.4.1). */
+  function scanWord(scan) {
+    var age = scanAge(scan), period = cadenceSeconds(scan.cadence);
+    if (age === null || !period) { return ""; }
+    if (scanFailed(scan)) { return " (last attempt failed)"; }
+    return { warn: " (overdue)", crit: " (stale)" }[scanLevel(scan, age, period)] || "";
+  }
+
+  /* The scan's age against its cadence as a bar, or nothing when Off or never run. */
+  function scanBar(scan) {
+    var age = scanAge(scan), period = cadenceSeconds(scan.cadence);
+    if (age === null || !period) { return null; }
+    return S.viz.bar(age / period, "History scan: last scan " + since(age) + " ago" +
+      scanWord(scan) + "; " + String(scan.label || "").toLowerCase() + ".", "accent",
+      scanLevel(scan, age, period));
+  }
+
+  function shownIf(node, text) {
+    node.hidden = !text;
+    node.textContent = text || "";
+  }
+
+  function renderHistory(scan) {
+    if (!scan.choices) { return; }
+    var labels = {}, values = scan.choices.map(function (c) {
+      labels[c.value] = c.label;
+      return c.value;
+    });
+    var ago = scan.last_scan ? since(Date.now() / 1000 - scan.last_scan) : null;
+    $("home-scan-line").textContent = (scan.running ? "A scan is running now. " : "") +
+      scan.label + (scan.cadence === scan["default"] ? " (the default)" : "") + ". " +
+      (ago ? "Last scan " + ago + " ago" + scanWord(scan) + "." : "No scan has finished yet.");
+    S.place($("home-scan-chart"), scanBar(scan));
+    choice($("home-scan-modes"), values, labels, scan.cadence, {}, function (v, label) {
+      post(SCAN_CADENCE_API, v, "The history scan is now: " + label + ".");
+    });
+    shownIf($("home-scan-warning"), scan.warning);
+    shownIf($("home-scan-note"), [scan.note, scan.retention_note,
+      scan.last_error ? "The last scan failed: " + scan.last_error : ""]
+      .filter(Boolean).join(" "));
+  }
+
+  /* The Model configuration card (feature_model_profiles FR-9, FR-16): one row per model in
+     use with its status word, the differences and "Use approved settings"; the vision
+     placement selector; where vision runs and, when GPU was refused, why. The rows are
+     rebuilt only when what they show changes, so a focused button survives a poll. */
+  var profilesKey = null;
+
+  function profileWord(row) {
+    if (row.status === "custom") { return CUSTOM_TEXT; }
+    if (row.status === "approved") { return row.status_word + " " + (row.gpu_class || ""); }
+    return row.status_word;
+  }
+
+  function diffText(d) {
+    return d.label + ": " + d.effective_display + " (" + d.source + "), approved " +
+      d.approved_display;
+  }
+
+  function profileRow(row) {
+    var li = S.el("li"), head = S.el("p");
+    head.appendChild(document.createTextNode((row.display_name || row.model || row.entry) +
+      " (" + row.role + "): "));
+    head.appendChild(S.el("span", PROFILE_CLASS[row.status] || "", profileWord(row)));
+    li.appendChild(head);
+    if ((row.diffs || []).length) {
+      var ul = S.el("ul", "plain facts");
+      row.diffs.forEach(function (d) { ul.appendChild(S.el("li", null, diffText(d))); });
+      li.appendChild(ul);
+    }
+    if (row.reset) {
+      var btn = S.el("button", null, RESET_LABEL);
+      btn.type = "button";
+      btn.setAttribute("aria-label", RESET_LABEL + ": " + (row.display_name || row.entry));
+      btn.addEventListener("click", function () {
+        if (posting || stopped) { return; }
+        profilePost(PROFILES_RESET_API, { entry: row.entry }, (row.display_name || row.entry) +
+          " uses its approved settings again.");
+      });
+      li.appendChild(btn);
+    }
+    return li;
+  }
+
+  function renderProfileRows(block) {
+    var rows = (block.models || []).filter(function (r) { return r.in_use; })
+      .concat(block.unlisted || []);
+    var key = JSON.stringify(rows.map(function (r) {
+      return [r.entry, r.model, r.status, r.gpu_class, r.diffs, Boolean(r.reset)];
+    }));
+    if (key === profilesKey) { return; }
+    profilesKey = key;
+    var list = $("home-models-list");
+    S.clear(list);
+    rows.forEach(function (r) { list.appendChild(profileRow(r)); });
+    if (!rows.length) { list.appendChild(S.el("li", "muted", "No model is in use yet.")); }
+  }
+
+  function whereText(rec) {
+    if (!rec) { return "Where vision runs is decided at its next request."; }
+    return "Vision runs on the " + rec.target_label + " now (placement " +
+      rec.placement_label + ", " + rec.source + ").";
+  }
+
+  function renderProfiles(block) {
+    if (!block || !block.models) { $("home-models").hidden = true; return; }
+    $("home-models").hidden = false;
+    renderProfileRows(block);
+    var vision = block.models.filter(function (r) { return r.in_use === "vision"; })[0];
+    var item = vision && vision.settings.vision_placement, rec = block.placement;
+    var labels = {}, values = block.placements.map(function (c) {
+      labels[c.value] = c.label;
+      return c.value;
+    });
+    $("home-models-placement").hidden = !item;
+    $("home-models-placement-label").hidden = !item;
+    if (item) {
+      choice($("home-models-placement"), values, labels, item.value, {}, function (v, label) {
+        var now = ((last && last.profiles) || block).models.filter(function (r) {
+          return r.in_use === "vision";
+        })[0] || vision;                   /* the entry as of now, not as of the first build */
+        profilePost(PROFILES_SET_API, { entry: now.entry, setting: "vision_placement",
+          value: v }, "Vision placement is now " + label + ".");
+      });
+    }
+    $("home-models-where").textContent = item ? whereText(rec) :
+      "Placement applies to IgorLM's own vision model (vision: auto in the Models tab).";
+    shownIf($("home-models-refusal"), item && rec && rec.refused ?
+      rec.placement_label + " chosen, not placed: " + rec.reason + ". Vision answers on the " +
+      rec.target_label + "." : "");
+    /* the CPU vision engine's host-RAM refusal while it stands (bug_vision_cpu_host_ram FR-8) */
+    shownIf($("home-models-ram"), block.vision_ram ? block.vision_ram.text : "");
+    shownIf($("home-models-note"), (block.notes || []).concat(item && item.note ? [item.note] :
+      []).join(" "));
+  }
+
+  function profilePost(path, body, done) {
+    if (posting) { return; }
+    posting = true;
+    S.show($("home-status"), false);
+    renderChoices();
+    S.api(path, body).then(function (r) {
+      posting = false;
+      if (r.status === 200) { say("ok", done); } else {
+        say("err", r.data.error || ("HTTP " + r.status));
+      }
+      renderChoices();
+      load();
+    }, function (e) {
+      posting = false;
+      renderChoices();
+      say("err", "IgorLM did not answer: " + e);
+    });
+  }
+
+  /* One item of the summary bar: its value as text (with a status class) and its bar. */
+  function summaryItem(part, value, cls, chart) {
+    var v = $("home-sum-" + part + "-value");
+    v.textContent = value;
+    v.className = "sum-value" + (cls ? " " + cls : "");
+    S.place($("home-sum-" + part + "-bar"), chart);
+  }
+
+  function compact(n) {
+    n = Number(n) || 0;
+    if (n >= 1e6) { return (n / 1e6).toFixed(n >= 1e7 ? 0 : 1) + "M"; }
+    if (n >= 1e3) { return (n / 1e3).toFixed(n >= 1e4 ? 0 : 1) + "k"; }
+    return String(Math.round(n));
+  }
+
+  /* FR-42(e): the sticky summary bar, from the same payload as the cards. */
+  function renderSummary(d) {
+    var engines = d.engines || {}, rows = engines.rows || [], setup = d.setup;
+    var savings = d.savings || {}, scan = d.history_scan || {};
+    var inflight = 0, limit = 0;
+    rows.forEach(function (r) { inflight += r.inflight || 0; limit += r.limit || 0; });
+    var f = load01(inflight, limit);
+    if (engines.balancer === "down") {
+      summaryItem("engines", "Down", "value-crit", null);
+    } else {
+      summaryItem("engines", inflight + " / " + limit, "", S.viz.bar(f, "Engines: " + inflight +
+        " of " + limit + " busy", "local", S.viz.level(f)));
+    }
+    if (counted(setup)) {
+      summaryItem("setup", setup.ok + " / " + setup.applicable, setup.ready ? "" :
+        "value-warn", S.viz.bar(setup.ok / setup.applicable, setup.text, "remote",
+        setup.ready ? "good" : "warn"));
+    } else {
+      summaryItem("setup", "—", "", null);
+    }
+    var today = (savings.today || [0, 0])[1] || 0, series = savings.series || [];
+    var peak = Math.max.apply(null, [today].concat(series.map(function (x) {
+      return Number(x.tokens) || 0;
+    })));
+    summaryItem("savings", "~" + compact(today), "", series.length ? S.viz.bar(
+      peak ? today / peak : 0, "Tokens saved today: ~" + number(today) +
+      ", against the best day of the last " + plural(series.length, "day") + ": ~" +
+      number(peak), "accent", "ok") : null);
+    var age = scanAge(scan), period = cadenceSeconds(scan.cadence);
+    summaryItem("scan", scan.cadence === "off" ? "Off" : age === null ? "Never" :
+      since(age) + " ago" + scanWord(scan), age !== null && period ? {"warn": "value-warn",
+      "crit": "value-crit"}[scanLevel(scan, age, period)] || "" : "", scanBar(scan));
+  }
+
+  function render(d) {
+    if (stopped) { return; }           /* a late answer must not undo the stopped reasons */
+    if (!S.sameDaemon(d.boot_id)) { return; }        /* restarted elsewhere: reloading */
+    checkedBehind = null;                 /* this answer says behind itself */
+    answered = true;
+    last = d;
+    building = Boolean(d.job) && d.job.state === "running";
+    S.show($("home-error"), false);
+    renderDaemon(d);
+    renderEngines(d.engines || {});
+    renderBench(d.bench || null);
+    renderKeeper(d.keeper || null);
+    renderSetup(d.setup);
+    renderAutostart(d.autostart || {});
+    renderAppControl(d.power);
+    renderRouting(d.routing || {});
+    renderFooter(d.footer || {});
+    renderSavings(d.savings || {});
+    renderHistory(d.history_scan || {});
+    renderProfiles(d.profiles || null);
+    renderSummary(d);
+    if (wantUpdate(d.freshness || {})) { checkUpdate(); }
+    renderDetail();
+  }
+
+  function say(kind, text) {
+    S.message($("home-status"), kind, text);
+  }
+
+  function renderChoices() {             /* the buttons alone: posting, or done posting */
+    if (!last) { return; }
+    renderRouting(last.routing || {});
+    renderFooter(last.footer || {});
+    renderHistory(last.history_scan || {});
+    renderProfiles(last.profiles || null);
+  }
+
+  function post(path, mode, done) {
+    if (posting) { return; }
+    posting = true;
+    S.show($("home-status"), false);       /* the same answer twice is announced twice */
+    renderChoices();                       /* unavailable while the change is on its way */
+    S.api(path, { mode: mode }).then(function (r) {
+      var home = r.data.home || r.data;
+      posting = false;
+      if (r.status === 200) { say("ok", done); } else {
+        say("err", r.data.error || ("HTTP " + r.status));
+      }
+      if (r.status === 200 && home.boot_id) { render(home); return; }
+      renderChoices();                     /* usable again even if the refetch fails */
+      load();
+    }, function (e) {
+      posting = false;
+      renderChoices();
+      say("err", "IgorLM did not answer: " + e);
+    });
+  }
+
+  function askRestart() {
+    if ($("home-restart").getAttribute("aria-disabled") === "true") { return; }
+    $("home-confirm-build").hidden = !building;
+    $("home-confirm").setAttribute("aria-describedby", building ?
+      "home-confirm-text home-confirm-build" : "home-confirm-text");
+    $("home-confirm-run").disabled = false;
+    $("home-confirm").showModal();
+    $("home-confirm-cancel").focus();     /* Cancel is the default: Enter does not restart */
+  }
+
+  function restartConfirmed() {
+    var btn = $("home-restart"), oldBoot = last && last.boot_id;
+    $("home-confirm-run").disabled = true;
+    $("home-confirm").close();
+    if (busy()) { return; }                /* an update began meanwhile (EC-51) */
+    restarting = true;                     /* no second restart while this one is asked */
+    btn.setAttribute("aria-disabled", "true");
+    lockActions();                         /* nor an App Control action */
+    S.api(RESTART_API, {}).then(function (r) {
+      if (r.status !== 202) {
+        restartFailed(r.data.error || ("HTTP " + r.status));
+        return;
+      }
+      btn.textContent = "Restarting…";
+      say("warn", "Restarting IgorLM. This page reloads when it answers again.");
+      S.reconnect(r.data.boot_id || oldBoot, function (waited) {
+        $("home-restart-wait").textContent = "waiting " + waited + " s";   /* not live */
+      });
+    }, function (e) { restartFailed("IgorLM did not answer: " + e); });
+  }
+
+  function restartFailed(text) {
+    restarting = false;
+    say("err", text);
+    load();                                /* the button follows the daemon's facts again */
+  }
+
+  function askAction(a) {
+    if ($(a.id).getAttribute("aria-disabled") === "true") { return; }
+    var build = $(a.id + "-build");         /* the stop confirms: EC-2, as on Restart's */
+    if (build) {
+      build.hidden = !building;
+      $(a.id + "-confirm").setAttribute("aria-describedby", building ?
+        a.id + "-text " + a.id + "-build" : a.id + "-text");
+    }
+    $(a.id + "-run").disabled = false;
+    $(a.id + "-confirm").showModal();
+    $(a.id + "-cancel").focus();            /* Cancel is the default: Enter does nothing */
+  }
+
+  function actionConfirmed(a) {
+    $(a.id + "-run").disabled = true;
+    $(a.id + "-confirm").close();
+    if (busy()) { return; }                /* an update began meanwhile (EC-51) */
+    acting = true;                         /* no second action while this one is asked */
+    lockActions();
+    if (a.ends) {                          /* at once: Stop everything takes about 10 s */
+      say("warn", STOPPING_TEXT[a.id]);
+    } else {
+      S.show($("home-status"), false);     /* the same answer twice is announced twice */
+    }
+    S.api(a.api, {}).then(function (r) {
+      acting = false;
+      if (a.ends && r.status === 202) { igorLmStopped(r.data); return; }
+      actionAnswered(r);
+    }, function (e) {
+      acting = false;
+      actionFailed("IgorLM did not answer: " + e);
+    });
+  }
+
+  /* Unload or Quit answered (or a Stop was refused): its text in the status region, and
+     Home again so the buttons follow the facts. */
+  function actionAnswered(r) {
+    if (r.status === 200) {
+      say(answerKind(r.data), r.data.text || "Done.");
+      relock();
+      load();
+      return;
+    }
+    actionFailed(r.data.error || ("HTTP " + r.status));
+  }
+
+  function actionFailed(text) {
+    say("err", text);
+    relock();
+    load();
+  }
+
+  /* A quit that ended in the SIGKILL after the 3 s wait ("killed") is how every LM Studio
+     0.4.x quit ends (bug_stop_everything_relaunch_race Phase E), so it is a plain answer.
+     A warning is kept for what went wrong: an error, an unload that failed or could not run,
+     or LM Studio processes still running after the SIGKILL (EC-42). */
+  function answerKind(data) {
+    var failed = data.failed && data.failed.length;
+    return data.error || data.unload_error || failed || data.state === "still-running" ?
+      "warn" : "ok";
+  }
+
+  /* The buttons follow the last Home answer again, even if the refetch fails. */
+  function relock() {
+    if (!last) { return; }
+    renderDaemon(last);
+    renderAppControl(last.power);
+  }
+
+  /* A Stop was accepted (FR-30, FR-33): IgorLM is going away, but the old daemon answers
+     until its units have stopped. Home's own poll ends (load() returns while stopped), every
+     button says IgorLM is stopping, and the shell's waitGone() decides the rest: stopped
+     only once nothing answers, a reload when IgorLM was opened again meanwhile, the error
+     when the stop failed, a warning while it is slow (bug_stop_everything_relaunch_race
+     Phase C). Nothing reconnects. */
+  function igorLmStopped(data) {
+    var kind = answerKind(data.lmstudio || {}), said = data.text ? [data.text] : [];
+    stopped = true;
+    if (updateTimer) { clearTimeout(updateTimer); updateTimer = null; }
+    lockActions();
+    explainStopped(STOPPING_WHY);
+    say("warn", said.concat(STOPPING_IGORLM));
+    S.waitGone(data.boot_id || (last && last.boot_id), function () {
+      explainStopped(STOPPED_WHY);
+      S.halt(STOPPED_TEXT);
+      say(kind, said.concat(STOPPED_WHY));
+    }, stopFailed, function (waited, gaveUp) {
+      say("warn", said.concat(gaveUp ?
+        "IgorLM had still not stopped after " + waited + " s. Reload this page to see " +
+        "where it is." : "IgorLM has not stopped yet (" + waited + " s). This page says " +
+        "when it has."));
+    });
+  }
+
+  /* Every button on Home says why it cannot be used now: IgorLM is stopping, or stopped. */
+  function explainStopped(why) {
+    stopWhy = why;
+    if (last) { renderUpdateButton(last.daemon || {}, last.freshness || {}); }
+    renderChoices();
+    if (last) { renderAutostart(last.autostart || {}); }
+    ACTIONS.forEach(function (a) { $(a.id + "-why").textContent = stopWhy; });
+    ["home-restart-why", "home-autostart-why"].forEach(function (id) {
+      S.clear($(id));
+      $(id).appendChild(notice("warn", stopWhy));
+    });
+  }
+
+  /* The old daemon says its stop failed (systemctl's error): it keeps running, so Home
+     shows the error and follows its facts again, and the stop can be tried again. */
+  function stopFailed(error) {
+    stopped = false;
+    say("err", STOP_FAILED + (error ? ": " + error : "."));
+    relock();
+    renderChoices();
+    if (last) { renderAutostart(last.autostart || {}); }
+    load();
+  }
+
+  /* ---- Update (Phase 9) ---------------------------------------------------------------- */
+  /* GET /settings/api/update answers {state: "idle"|"running"|"done"|"refused"|"failed",
+     log_tail, refused_reason, changed_files, unit, pending, fetched_at, fetch_note,
+     failed_reason (git's reason when the run's fetch failed), fetch_error}. The
+     server keeps the last run's state, so while this page waits for the run it asked for, an
+     answer is taken only when it is that run's: its unit (from the 202) when both are known,
+     else one this page has seen running. Only that run's "done" waits for the restart, so a
+     stale "done" never reconnects, and nothing loops across reloads. A run never seen within
+     UPDATE_START_MS stops being awaited. */
+  var UPDATE_CHECK_API = "/settings/api/update/check";
+  var ROLLBACK_API = "/settings/api/update/rollback";
+  var CHANNEL_API = "/settings/api/release/channel", TOKEN_API = "/settings/api/release/token";
+
+  /* A release setting (channel or token): said, then Home again. The answer never holds the
+     token (only "set" / "built in" / "not set" / "not used (public channel)"). */
+  function releaseSetting(api, body, done) {
+    S.show($("home-status"), false);
+    S.api(api, body).then(function (r) {
+      if (r.status !== 200) { say("err", r.data.error || ("HTTP " + r.status)); return; }
+      say("ok", done);
+      updateAsked = 0;
+      load();
+    }, function (e) { say("err", "IgorLM did not answer: " + e); });
+  }
+  var UPDATE_START_MS = 30000;
+  var UPDATE_TEXT = {
+    starting: "Starting the update.",
+    running: "Updating IgorLM. IgorLM restarts when the update is installed.",
+    done: "The update is installed. IgorLM restarts; this page reloads when it answers again.",
+    failed: "The update failed, and IgorLM keeps running the code it had. The end of its " +
+      "log is below."
+  };
+  var watchFrom = 0, sawRunning = false, startedUnit = null;
+
+  /* Ask the update route on the first Home answer, then at most once a minute while there is
+     an upstream or an outcome to show (the updates line's "as of", an update started
+     elsewhere). A watched update has its own 2 s timer, and a Check asks at once. Never twice
+     at once, and never again once the route is missing. */
+  var UPDATE_REFRESH_MS = 60000, updateAsked = 0;
+
+  function wantUpdate(freshness) {
+    if (updateMissing || updateTimer || stopped || restarting) { return false; }
+    if (update === null) { return true; }
+    return Date.now() - updateAsked >= UPDATE_REFRESH_MS &&
+      (Boolean(freshness.upstream) || (update.state || "idle") !== "idle");
+  }
+
+  function checkUpdate() {
+    updateAsked = Date.now();
+    return S.api(UPDATE_API).then(function (r) {
+      if (stopped || restarting) { return; }
+      if (r.status === 404) {              /* an IgorLM from before the update route */
+        updateMissing = true;
+        watching = updating = false;
+        relock();
+        renderDetail();
+        return;
+      }
+      if (r.status === 200) { renderUpdate(r.data); return; }
+      if (watching) { watchAgain(); }      /* a passing refusal: look again */
+    }, function () {
+      if (watching) { awaitUpdateRestart(); } /* gone mid-update: it is restarting */
+    });
+  }
+
+  function watchAgain() {
+    if (updateTimer) { clearTimeout(updateTimer); }
+    updateTimer = setTimeout(function () { updateTimer = null; checkUpdate(); }, UPDATE_POLL_MS);
+  }
+
+  /* Whether an answer is about the run this page is waiting for. */
+  function ours(u) {
+    if (startedUnit && u.unit) { return u.unit === startedUnit; }
+    return sawRunning || u.state === "running";
+  }
+
+  function startWatching(unit) {
+    watching = true;
+    sawRunning = false;
+    startedUnit = unit || null;
+    watchFrom = Date.now();
+  }
+
+  /* The state change one answer makes: "reconnect" (our run is done: IgorLM restarts),
+     "watch" (look again soon), "nostart" (asked for, never seen) or "" (nothing to wait for). */
+  function updateTransition(u) {
+    var state = u.state || "idle";
+    if (!watching) {
+      if (state !== "running") { return ""; }
+      startWatching(u.unit);               /* one started elsewhere, or before a reload */
+    }
+    if (!ours(u)) {                        /* the last run's state, or ours not started yet */
+      if (Date.now() - watchFrom <= UPDATE_START_MS) { return "watch"; }
+      watching = false;
+      return "nostart";
+    }
+    if (state === "running") { sawRunning = true; return "watch"; }
+    if (state === "done") { return "reconnect"; }
+    watching = false;                      /* refused or failed: the outcome is shown */
+    return "";
+  }
+
+  function renderUpdate(u) {
+    update = u;
+    var next = updateTransition(u);
+    updating = watching;
+    if (next === "nostart") {
+      say("err", "The update did not start: IgorLM reports no update running.");
+    }
+    renderUpdateView(u);
+    relock();
+    renderDetail();                        /* IgorLM's detail shows the update state too */
+    if (next === "reconnect") { awaitUpdateRestart(); return; }
+    if (watching) { watchAgain(); }
+  }
+
+  function setText(node, text) {
+    if (node.textContent !== text) { node.textContent = text; }  /* announced once per change */
+  }
+
+  /* The card's update part: the state line (the live region), the log tail, a refusal with
+     its changed files, and the last fetch's note. */
+  function renderUpdateView(u) {
+    var mine = watching ? ours(u) : true, state = mine ? u.state || "idle" : "starting";
+    var files = mine ? u.changed_files || [] : [];
+    var text = watching && state === "idle" ? UPDATE_TEXT.starting :
+      state === "done" && !watching ? "" : UPDATE_TEXT[state] || "";  /* an old run's done */
+    if (state === "failed" && u.failed_reason && u.release) {  /* the release updater's why */
+      text = "The update failed: " + String(u.failed_reason).replace(/\.$/, "") + ". " + text;
+    } else if (state === "failed" && u.failed_reason) {  /* its fetch failed: nothing pulled */
+      text = "The update could not fetch from origin: " +
+        String(u.failed_reason).replace(/\.$/, "") + ". " + text;
+    }
+    setText($("home-update-state"), text + (u.unit && state === "running" ? " (" + u.unit +
+      ")" : ""));
+    $("home-update-progress").hidden = !(state === "running" || state === "failed" ||
+      (state === "done" && watching));
+    setText($("home-update-log"), mine ? u.log_tail || "" : "");
+    $("home-update-refused").hidden = state !== "refused";
+    $("home-update-stash").hidden = !files.length;     /* only local changes can be set aside */
+    if (state === "refused") {
+      $("home-update-refused-why").textContent = "The update was refused: " +
+        String(u.refused_reason || "IgorLM did not say why").replace(/\.$/, "") + "." +
+        (files.length ? " These files have uncommitted changes:" : "");
+      var ul = $("home-update-changed");
+      S.clear(ul);
+      files.forEach(function (f) { ul.appendChild(S.el("li", null, f)); });
+    }
+    shownIf($("home-update-fetchnote"), u.fetch_note || "");
+  }
+
+  /* IgorLM is restarting with the update (our run is done, or IgorLM stopped answering
+     mid-update): the shell's reconnect reloads the page on the new boot_id, as after a
+     Restart. Never after a Stop. */
+  function awaitUpdateRestart() {
+    if (stopped || restarting) { return; }
+    restarting = true;
+    if (updateTimer) { clearTimeout(updateTimer); updateTimer = null; }
+    lockActions();
+    $("home-update-progress").hidden = false;
+    say("warn", "IgorLM is restarting with the update. This page reloads when it answers " +
+      "again.");
+    S.reconnect(last && last.boot_id, function (waited) {
+      $("home-update-wait").textContent = "Waiting " + waited + " s."; /* not live */
+    });
+  }
+
+  /* Check for updates: the server fetches its upstream; the card then follows the answer. */
+  function checkForUpdates() {
+    if ($("home-update-check").getAttribute("aria-disabled") === "true") { return; }
+    checking = true;
+    relock();
+    S.show($("home-status"), false);       /* the same answer twice is announced twice */
+    S.api(UPDATE_CHECK_API, {}).then(function (r) {
+      checking = false;
+      if (r.status !== 200) {              /* 409 (an update or a check is running) or 503 */
+        say("err", r.data.error || ("HTTP " + r.status));
+        if (r.status === 503) {            /* the fetch failed: the updates line says so now */
+          update = Object.assign({}, update || {}, { fetch_error: r.data.error ||
+                                                     "the fetch failed" });
+          if (last) { renderDaemon(last); }
+        }
+        relock();
+        return;
+      }
+      checkedBehind = r.data.behind;      /* until the next Home answer says it itself */
+      update = Object.assign({}, update || {}, { pending: r.data.pending || [],
+                                                 fetched_at: r.data.fetched_at || null,
+                                                 fetch_error: null });
+      say("ok", r.data.behind > 0 ? plural(r.data.behind, "update") + " available." :
+        "IgorLM is up to date.");
+      if (last) { renderDaemon(last); }
+      updateAsked = 0;                     /* the update route again at once: as of now */
+      load();
+    }, function (e) {
+      checking = false;
+      say("err", "IgorLM did not answer: " + e);
+      relock();
+    });
+  }
+
+  function renderPending(list) {
+    var ul = $("home-update-pending");
+    S.clear(ul);
+    if (!list || !list.length) {
+      ul.appendChild(S.el("li", "muted", "The list of commits could not be read."));
+      return;
+    }
+    list.forEach(function (c) { ul.appendChild(commitItem(c)); });
+  }
+
+  function commitItem(c) {
+    var li = S.el("li");
+    li.appendChild(S.el("span", "mono", String(c.sha || "").slice(0, 12)));
+    li.appendChild(S.el("span", null, " " + (c.subject || "")));
+    return li;
+  }
+
+  var GIT_CONFIRM = $("home-update-confirm-text").textContent;
+  var RELEASE_CONFIRM = "IgorLM downloads this version, checks its signature, installs it " +
+    "beside the one it runs now and restarts. If the new version does not come up, IgorLM " +
+    "goes back to the current one by itself. This page reloads when IgorLM answers again.";
+
+  function askUpdate() {
+    if ($("home-update").getAttribute("aria-disabled") === "true") { return; }
+    $("home-update-confirm-text").textContent = release ? RELEASE_CONFIRM : GIT_CONFIRM;
+    $("home-update-pending").setAttribute("aria-label", release ? "Version to install" :
+                                          "Commits to pull");
+    renderPending(update && update.pending);
+    $("home-update-run").disabled = false;
+    $("home-update-confirm").showModal();
+    $("home-update-cancel").focus();      /* Cancel is the default: Enter does not update */
+    S.api(UPDATE_API).then(function (r) {  /* the list as it stands now */
+      if (r.status === 200 && $("home-update-confirm").open) { renderPending(r.data.pending); }
+    }, function () { return null; });
+  }
+
+  function askStash() {
+    if ($("home-update-stash").getAttribute("aria-disabled") === "true") { return; }
+    $("home-update-stash-run").disabled = false;
+    $("home-update-stash-confirm").showModal();
+    $("home-update-stash-cancel").focus(); /* Cancel is the default */
+  }
+
+  function askRollback() {
+    if ($("home-rollback").getAttribute("aria-disabled") === "true") { return; }
+    $("home-rollback-run").disabled = false;
+    $("home-rollback-restore").checked = false;
+    $("home-rollback-confirm").showModal();
+    $("home-rollback-cancel").focus();      /* Cancel is the default */
+  }
+
+  /* An update, a stash update, or (`rollback`) a release install's Roll back: each is one run,
+     followed the same way (one transient unit, one log, one outcome). */
+  function startUpdate(stash, rollback) {
+    var id = rollback ? "home-rollback" : stash ? "home-update-stash" : "home-update";
+    $(id + "-run").disabled = true;
+    $(id + "-confirm").close();
+    if (busy()) { return; }
+    startWatching(null);                   /* no Restart or App Control meanwhile (EC-51) */
+    updating = true;
+    lockActions();
+    relock();
+    S.show($("home-status"), false);       /* the same answer twice is announced twice */
+    var asked = rollback ?
+      S.api(ROLLBACK_API, { restore_state: $("home-rollback-restore").checked }) :
+      S.api(UPDATE_API, { stash: stash });
+    asked.then(function (r) {
+      if (r.status !== 202) {              /* 400 (a bad body), 409 (not unit-managed, running,
+                                              not behind) or 503: an error, said as it is */
+        updateFailed(r.data.error || ("HTTP " + r.status));
+        return;
+      }
+      startedUnit = r.data.unit || null;
+      say("warn", rollback ? "Rolling IgorLM back. It restarts on the kept version, and " +
+        "this page reloads then." : "Updating IgorLM. It restarts when the update is " +
+        "installed, and this page reloads then.");
+      renderUpdateView({ state: "idle", unit: startedUnit });
+      watchAgain();
+    }, function (e) { updateFailed("IgorLM did not answer: " + e); });
+  }
+
+  function updateFailed(text) {
+    watching = updating = false;
+    say("err", text);
+    relock();
+    load();
+  }
+
+  /* ---- Drill-downs (Phase 10 FR-44) ------------------------------------------------------ */
+  /* A card with data opens its detail view, through the shell's S.drilldown (the same code
+     as Performance's: the Details link or a click on the card, the #home/<drill> hash route,
+     Back, Esc from anywhere in the page, the browser's Back and the focus return are all
+     there). Setup's card opens the LM Studio tab, where its checklist is: its Details link
+     goes there. Home keeps its details, their titles and one thing of its own: the detail
+     renders from the last Home answer and follows each poll, but a part of the answer that
+     did not change is not rebuilt, so a screen reader's place in it is kept between polls.
+     Every chart there has its numbers as text or as a table. */
+  var DRILL_TITLES = { igorlm: "IgorLM", engines: "Engines", savings: "Savings",
+                       scan: "History scan" };
+  var drillKey = null;                     /* what the open detail was drawn from */
+
+  /* The drill-down's title for `sub`, or null: no such detail, the cards show. */
+  function titleOf(sub) {
+    return Object.prototype.hasOwnProperty.call(DETAILS, sub) ? DRILL_TITLES[sub] : null;
+  }
+
+  /* The part of the answer `sub`'s detail shows. */
+  function detailData(d, sub) {
+    var daemon = Object.assign({}, d.daemon, { uptime_s: null });   /* not rebuilt per poll */
+    return { igorlm: [daemon, d.freshness, update, updateMissing], engines: d.engines,
+             savings: d.savings, scan: d.history_scan }[sub];
+  }
+
+  function keyOf(sub) { return last ? JSON.stringify(detailData(last, sub)) : ""; }
+
+  /* S.drilldown's render: draws `sub`'s detail into `body` and notes what it was drawn from. */
+  function drawDetail(sub, body) {
+    drillKey = keyOf(sub);
+    if (!last) {
+      body.appendChild(S.el("p", "muted", "Waiting for IgorLM to answer…"));
+      return;
+    }
+    DETAILS[sub](body, last);
+  }
+
+  /* After each answer: the open detail again, only when its part of the answer changed. */
+  function renderDetail() {
+    var sub = drills.current();
+    if (!sub || keyOf(sub) === drillKey) { return; }
+    drills.refresh();
+  }
+
+  /* One block of a detail: a card in `tile`'s hue with a heading and label/value rows. */
+  function factsBlock(parent, title, tile, pairs) {
+    var box = S.el("section", "card"), dl = S.el("dl", "facts-list");
+    box.setAttribute("data-tile", tile);
+    box.appendChild(S.el("h4", null, title));
+    S.facts(dl, pairs);
+    box.appendChild(dl);
+    parent.appendChild(box);
+    return box;
+  }
+
+  function at(epoch) {
+    if (!epoch) { return null; }
+    return new Date(epoch * 1000).toLocaleString() + " (" +
+      since(Math.max(0, Date.now() / 1000 - epoch)) + " ago)";
+  }
+
+  function sum(values) { return values.reduce(function (a, b) { return a + b; }, 0); }
+
+  function igorlmDetail(body, d) {
+    var daemon = d.daemon || {}, freshness = d.freshness || {}, grid = S.el("div", "detail-grid");
+    factsBlock(grid, "Process", "local", [
+      ["Process", daemon.pid ? "pid " + daemon.pid : null],
+      ["Running for", since(daemon.uptime_s)],
+      ["Started", typeof daemon.started === "number" ? at(daemon.started) : daemon.started],
+      ["Commit", daemon.commit || "unknown", "mono"],
+      ["Checkout", daemon.repo, "mono"],
+      ["Started by systemd", daemon.managed ? "yes" : "no" + (daemon.managed_reason ? ": " +
+        daemon.managed_reason : "")]
+    ]);
+    factsBlock(grid, "Freshness", "accent", [
+      ["Upstream", freshness.upstream || "none"],
+      ["Behind", String(freshness.behind || 0), freshness.behind > 0 ? "value-warn" : null],
+      ["Ahead", String(freshness.ahead || 0)],
+      ["Working tree", freshness.dirty ? "has uncommitted changes" : "clean"],
+      ["This checkout is at", freshness.head, "mono"],
+      ["Running code", freshness.stale ? "older than this checkout" : "this checkout's"],
+      ["Notes", (freshness.notes || []).join(" ") || "none"]
+    ]);
+    var u = update || {}, box = factsBlock(grid, "Update", "vision", updateMissing ?
+      [["Update", "not available in this IgorLM"]] : [
+        ["State", update ? u.state || "idle" : "not checked yet"],
+        ["Unit", u.unit, "mono"],
+        ["Refused because", u.refused_reason],
+        ["Changed files", (u.changed_files || []).join(", ") || null, "mono"],
+        ["Commits to pull", u.pending ? String(u.pending.length) : null]]);
+    if (u.pending && u.pending.length) {
+      var list = S.el("ul", "plain mono");
+      u.pending.forEach(function (c) { list.appendChild(commitItem(c)); });
+      box.appendChild(list);
+    }
+    if (u.log_tail) { box.appendChild(S.el("pre", "log", u.log_tail)); }
+    body.appendChild(grid);
+  }
+
+  function enginesDetail(body, d) {
+    var engines = d.engines || {}, rows = engines.rows || [], grid = S.el("div", "detail-grid");
+    if (engines.line) {
+      body.appendChild(S.el("p", engines.balancer === "down" ? "msg warn" : null, engines.line));
+    }
+    rows.forEach(function (row) {
+      var f = load01(row.inflight, row.limit), busyText = (row.inflight || 0) + " of " +
+        (row.limit || "?") + " busy (" + Math.round(f * 100) + " %)", health = engineHealth(row);
+      var box = factsBlock(grid, row.name, hueOf(row), [
+        ["Model", row.model, "mono"],
+        ["Location", row.location || "unknown"],
+        ["Load", busyText],
+        ["Health", health[0], health[1]]
+      ]);
+      box.appendChild(S.viz.bar(f, row.name + ": " + busyText, hueOf(row), engineLevel(row, f)));
+    });
+    if (!rows.length) { grid.appendChild(S.el("p", "muted", "The balancer reports no engine.")); }
+    body.appendChild(grid);
+  }
+
+  function savingsDetail(body, d) {
+    var s = d.savings || {}, today = s.today || [0, 0], all = s.alltime || [0, 0];
+    var series = Array.isArray(s.series) ? s.series : [], grid = S.el("div", "detail-grid");
+    var tokens = series.map(function (x) { return Math.max(0, Number(x.tokens) || 0); });
+    var calls = series.map(function (x) { return Math.max(0, Number(x.calls) || 0); });
+    var days = plural(series.length, "day");
+    factsBlock(grid, "Totals", "accent", [
+      ["Today", number(today[0]) + " calls · ~" + number(today[1]) + " tokens saved"],
+      ["Last " + days, series.length ? number(sum(calls)) + " calls · ~" + number(sum(tokens)) +
+        " tokens saved" : undefined],
+      ["All time", number(all[0]) + " calls · ~" + number(all[1]) + " tokens saved"]
+    ]);
+    body.appendChild(grid);
+    if (!series.length) {
+      body.appendChild(S.el("p", "muted", "This IgorLM does not report savings per day; the " +
+        "totals are above."));
+      return;
+    }
+    var box = S.el("section", "card"), table = S.el("table", "data"), head = S.el("tr");
+    box.setAttribute("data-tile", "accent");
+    box.appendChild(S.el("h4", null, "Tokens saved per day"));
+    box.appendChild(S.viz.columns(tokens, series.map(function (x) { return x.day; }),
+      "Tokens saved per day over the last " + days + ", oldest first: ~" + number(sum(tokens)) +
+      " in all, ~" + number(Math.max.apply(null, tokens)) + " on the best day. The table " +
+      "below has every day.", "accent", "~" + number(Math.max.apply(null, tokens))));
+    table.appendChild(S.el("caption", null, "Per day, oldest first"));
+    head.appendChild(S.el("th", null, "Day"));
+    head.appendChild(S.el("th", "num", "Calls"));
+    head.appendChild(S.el("th", "num", "Tokens saved"));
+    table.appendChild(S.el("thead")).appendChild(head);
+    var rows = table.appendChild(S.el("tbody"));
+    series.forEach(function (x, i) {
+      var tr = S.el("tr");
+      tr.appendChild(S.el("td", "mono", x.day));
+      tr.appendChild(S.el("td", "num", number(calls[i])));
+      tr.appendChild(S.el("td", "num", "~" + number(tokens[i])));
+      rows.appendChild(tr);
+    });
+    box.appendChild(table);
+    body.appendChild(box);
+  }
+
+  function scanDetail(body, d) {
+    var scan = d.history_scan || {}, job = scan.job || {}, grid = S.el("div", "detail-grid");
+    var box = factsBlock(grid, "History scan", "vision", [
+      ["Cadence", (scan.label || scan.cadence || "unknown") +
+        (scan.cadence === scan["default"] ? " (the default)" : "")],
+      ["Last scan", at(scan.last_scan) || "none has finished yet"],
+      ["Last attempt", at(scan.last_attempt) || "none yet"],
+      ["Last error", scan.last_error || "none", scan.last_error ? "value-crit" : null],
+      ["Running now", scan.running ? "yes" : "no"],
+      ["Last scan asked for here", job.outcome ? job.outcome + (job.line ? ": " + job.line : "") :
+        undefined],
+      ["Claude Code keeps transcripts", scan.retention_days ? scan.retention_days + " days" :
+        undefined]
+    ]);
+    var chart = scanBar(scan);
+    if (chart) { box.appendChild(chart); }
+    [scan.warning, scan.note, scan.retention_note].filter(Boolean).forEach(function (text) {
+      box.appendChild(S.el("p", "muted", text));
+    });
+    body.appendChild(grid);
+  }
+
+  var DETAILS = { igorlm: igorlmDetail, engines: enginesDetail, savings: savingsDetail,
+                  scan: scanDetail };
+
+  function load() {
+    if (restarting || stopped) { return null; } /* reconnect() owns the page, or no one */
+    if (watching) {                        /* gone mid-update is the restart, not an error */
+      return S.api(HOME_API).then(function (r) {
+        if (r.status === 200) { render(r.data); }
+      }, awaitUpdateRestart);
+    }
+    answered = false;
+    return S.fetchInto(HOME_API, $("home-error"), render).then(function () {
+      if (!answered && !stopped) { $("home-running").textContent = NOT_ANSWERING; }
+    });
+  }
+
+  $("home-restart").addEventListener("click", askRestart);
+  $("home-autostart-toggle").addEventListener("click", toggleAutostart);
+  $("home-confirm-cancel").addEventListener("click", function () { $("home-confirm").close(); });
+  $("home-confirm-run").addEventListener("click", restartConfirmed);
+  $("home-update").addEventListener("click", askUpdate);
+  $("home-update-stash").addEventListener("click", askStash);
+  $("home-update-cancel").addEventListener("click", function () {
+    $("home-update-confirm").close();
+  });
+  $("home-update-stash-cancel").addEventListener("click", function () {
+    $("home-update-stash-confirm").close();
+  });
+  $("home-update-run").addEventListener("click", function () { startUpdate(false); });
+  $("home-update-stash-run").addEventListener("click", function () { startUpdate(true); });
+  ACTIONS.forEach(function (a) {
+    $(a.id).addEventListener("click", function () { askAction(a); });
+    $(a.id + "-cancel").addEventListener("click", function () {
+      $(a.id + "-confirm").close();
+    });
+    $(a.id + "-run").addEventListener("click", function () { actionConfirmed(a); });
+  });
+
+  $("home-update-check").addEventListener("click", checkForUpdates);
+  $("home-rollback").addEventListener("click", askRollback);
+  $("home-rollback-cancel").addEventListener("click", function () {
+    $("home-rollback-confirm").close();
+  });
+  $("home-rollback-run").addEventListener("click", function () { startUpdate(false, true); });
+  $("home-release-channel").addEventListener("change", function () {
+    releaseSetting(CHANNEL_API, { channel: $("home-release-channel").value },
+                   "The channel is now " + $("home-release-channel").value + ".");
+  });
+  $("home-release-token-save").addEventListener("click", function () {
+    var field = $("home-release-token"), token = field.value.trim();
+    field.value = "";                      /* never kept in the page */
+    if (!token) { say("err", "Type or paste the token first."); return; }
+    releaseSetting(TOKEN_API, { token: token }, "The token is saved.");
+  });
+  $("home-release-token-clear").addEventListener("click", function () {
+    releaseSetting(TOKEN_API, { clear: true }, "The token is forgotten.");
+  });
+
+  var drills = S.drilldown({ panel: "home", cards: "home-cards", detail: "home-detail",
+                             title: "home-detail-title", body: "home-detail-body",
+                             back: "home-detail-back", home: "Home", titleOf: titleOf,
+                             render: drawDetail });
+
+  S.panels.register("home", { load: load, poll: load, every: HOME_POLL_MS,
+                              route: drills.route });
+})();
+</script>

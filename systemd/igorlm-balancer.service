@@ -1,0 +1,17 @@
+[Unit]
+Description=IgorLM balancer (token-budget admission across configured LM Studio engines)
+Documentation=file://__REPO__/igorlm/balancer.py
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 __REPO__/igorlm/balancer.py --port 1235
+Restart=always
+RestartSec=10
+# It has no SIGTERM handler and exits at once; this only bounds a stop as igorlm.service's does.
+TimeoutStopSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

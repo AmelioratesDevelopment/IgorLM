@@ -1,0 +1,660 @@
+{
+ "clew_digest": {
+  "_meta": null,
+  "annotations": null,
+  "description": "Ask a STRUCTURAL question through the clew code index SERVER-SIDE — who calls\nX, what X calls, where it is defined, which thread/locks/requirements — and get\nonly the distilled answer; the dossier JSON (10-40 KB per symbol) never enters\nyour context. `subject`: a symbol name, or a list of up to 8 (dossier; `depth` 2-6\nadds a causal chain). A name the index lacks is searched for, and the answer says\nwhat it answered for. A name several symbols share is answered for all of them (up\nto 3, or the ones the question names), else their signatures come back: re-ask with\n`qualified=` set to one; `kind` narrows by kind. The subject's direct callees and\nthe symbols the question names are read too. `search`: free text to find names\n(corpus symbols|prose|files|config|locks|threads); several words that match nothing\ntogether are retried one by one. Give one or both. `target`: any path inside the\nrepo (root is derived). The repo must already be indexed by the clew plugin;\notherwise this fails loud BEFORE starting clew — IgorLM never builds an index —\nand you should use clew directly (or build the index explicitly with clew).\nevidence: append the cited lines, read verbatim by the server from the repo (default\non; pass false when you need only locations).",
+  "execution": null,
+  "icons": null,
+  "inputSchema": {
+   "properties": {
+    "corpus": {
+     "default": "symbols",
+     "title": "Corpus",
+     "type": "string"
+    },
+    "depth": {
+     "default": 1,
+     "title": "Depth",
+     "type": "integer"
+    },
+    "evidence": {
+     "default": true,
+     "title": "Evidence",
+     "type": "boolean"
+    },
+    "kind": {
+     "default": "",
+     "title": "Kind",
+     "type": "string"
+    },
+    "max_answer_tokens": {
+     "default": 1500,
+     "title": "Max Answer Tokens",
+     "type": "integer"
+    },
+    "model": {
+     "default": "fast",
+     "title": "Model",
+     "type": "string"
+    },
+    "qualified": {
+     "default": "",
+     "title": "Qualified",
+     "type": "string"
+    },
+    "question": {
+     "title": "Question",
+     "type": "string"
+    },
+    "search": {
+     "default": "",
+     "title": "Search",
+     "type": "string"
+    },
+    "subject": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      }
+     ],
+     "default": "",
+     "title": "Subject"
+    },
+    "target": {
+     "title": "Target",
+     "type": "string"
+    }
+   },
+   "required": [
+    "question",
+    "target"
+   ],
+   "title": "clew_digestArguments",
+   "type": "object"
+  },
+  "name": "clew_digest",
+  "outputSchema": {
+   "properties": {
+    "result": {
+     "title": "Result",
+     "type": "string"
+    }
+   },
+   "required": [
+    "result"
+   ],
+   "title": "clew_digestOutput",
+   "type": "object"
+  },
+  "title": null
+ },
+ "clew_explore": {
+  "_meta": null,
+  "annotations": null,
+  "description": "Answer a MULTI-HOP structural question by letting the LOCAL model drive the clew\ncode index SERVER-SIDE — it searches for names, pulls dossiers and walks callers\n(upstream) or callees (downstream) itself, in one clew session — and get back one\ncited answer plus the path of a full transcript; no clew JSON enters your context.\nUse it for chains and unknown names ('trace the path from X to where Y happens',\n'who ultimately calls Z'); use clew_digest when you already know the one symbol.\n`target`: any path inside the repo (root is derived). The repo must already be\nindexed by clew; otherwise this fails loud BEFORE starting clew — IgorLM never\nbuilds an index. Bounded by max_steps (1-16), an evidence budget and a deadline; a\nbound forces an answer from what was found and says so. max_answer_tokens (100-6000)\ncaps every model turn, the final answer included. Answers citing files absent from\nthe evidence are withheld, unless your question named them. model: 'fast' (default)\nor 'smart'. evidence: append the cited lines, read verbatim by the server from the\nrepo (default on; pass false when you need only locations).",
+  "execution": null,
+  "icons": null,
+  "inputSchema": {
+   "properties": {
+    "evidence": {
+     "default": true,
+     "title": "Evidence",
+     "type": "boolean"
+    },
+    "max_answer_tokens": {
+     "default": 3000,
+     "title": "Max Answer Tokens",
+     "type": "integer"
+    },
+    "max_steps": {
+     "default": 8,
+     "title": "Max Steps",
+     "type": "integer"
+    },
+    "model": {
+     "default": "fast",
+     "title": "Model",
+     "type": "string"
+    },
+    "question": {
+     "title": "Question",
+     "type": "string"
+    },
+    "target": {
+     "title": "Target",
+     "type": "string"
+    }
+   },
+   "required": [
+    "question",
+    "target"
+   ],
+   "title": "clew_exploreArguments",
+   "type": "object"
+  },
+  "name": "clew_explore",
+  "outputSchema": {
+   "properties": {
+    "result": {
+     "title": "Result",
+     "type": "string"
+    }
+   },
+   "required": [
+    "result"
+   ],
+   "title": "clew_exploreOutput",
+   "type": "object"
+  },
+  "title": null
+ },
+ "commit_message": {
+  "_meta": null,
+  "annotations": null,
+  "description": "Draft a Conventional-Commits message SERVER-SIDE from the staged diff (or the\nworking-tree diff with staged=false) — the diff never enters your context.\nRefuses loudly if the diff exceeds the local window: then summarize with\n`git diff --stat` and write it yourself. `hint` adds intent the diff can't show.\nPass repo_path as an absolute path: the shared daemon refuses a relative one, the\ndefault \".\" included.",
+  "execution": null,
+  "icons": null,
+  "inputSchema": {
+   "properties": {
+    "hint": {
+     "default": "",
+     "title": "Hint",
+     "type": "string"
+    },
+    "model": {
+     "default": "fast",
+     "title": "Model",
+     "type": "string"
+    },
+    "repo_path": {
+     "default": ".",
+     "title": "Repo Path",
+     "type": "string"
+    },
+    "staged": {
+     "default": true,
+     "title": "Staged",
+     "type": "boolean"
+    }
+   },
+   "title": "commit_messageArguments",
+   "type": "object"
+  },
+  "name": "commit_message",
+  "outputSchema": {
+   "properties": {
+    "result": {
+     "title": "Result",
+     "type": "string"
+    }
+   },
+   "required": [
+    "result"
+   ],
+   "title": "commit_messageOutput",
+   "type": "object"
+  },
+  "title": null
+ },
+ "cost_report": {
+  "_meta": null,
+  "annotations": null,
+  "description": "What Claude usage actually COST and how much of it IgorLM offset, in USD.\nClaude's side is measured from its own transcripts (cache-aware, per model); the\noffset is the ledger's avoided tokens times the re-read amplification MEASURED on\nthis host; IgorLM's own energy cost is subtracted. On a subscription the figures\nare labelled API-equivalent value, never savings. Rates come from\n~/.config/igorlm/pricing.toml and the report states the date they were captured.\ndays=0 for all time. The first run indexes the whole transcript history (a minute\nor two on a large one); later runs read only new bytes.",
+  "execution": null,
+  "icons": null,
+  "inputSchema": {
+   "properties": {
+    "days": {
+     "default": 30,
+     "title": "Days",
+     "type": "integer"
+    }
+   },
+   "title": "cost_reportArguments",
+   "type": "object"
+  },
+  "name": "cost_report",
+  "outputSchema": {
+   "properties": {
+    "result": {
+     "title": "Result",
+     "type": "string"
+    }
+   },
+   "required": [
+    "result"
+   ],
+   "title": "cost_reportOutput",
+   "type": "object"
+  },
+  "title": null
+ },
+ "describe_image": {
+  "_meta": null,
+  "annotations": null,
+  "description": "Analyze an image file SERVER-SIDE with a local vision model — the image bytes\nnever enter your context. Use for screenshots saved to disk (error dialogs, UI\nstates, plots) instead of Reading the image. One pasted screenshot costs ~100x\nmore context than this tool's text answer.",
+  "execution": null,
+  "icons": null,
+  "inputSchema": {
+   "properties": {
+    "max_answer_tokens": {
+     "default": 1200,
+     "title": "Max Answer Tokens",
+     "type": "integer"
+    },
+    "path": {
+     "title": "Path",
+     "type": "string"
+    },
+    "question": {
+     "default": "Describe this image precisely, including any visible text, error messages, and UI state.",
+     "title": "Question",
+     "type": "string"
+    }
+   },
+   "required": [
+    "path"
+   ],
+   "title": "describe_imageArguments",
+   "type": "object"
+  },
+  "name": "describe_image",
+  "outputSchema": {
+   "properties": {
+    "result": {
+     "title": "Result",
+     "type": "string"
+    }
+   },
+   "required": [
+    "result"
+   ],
+   "title": "describe_imageOutput",
+   "type": "object"
+  },
+  "title": null
+ },
+ "digest": {
+  "_meta": null,
+  "annotations": null,
+  "description": "Read files/globs SERVER-SIDE and answer a question about them — the content\nnever enters your context. Use instead of Read whenever you need understanding\nrather than exact text to edit (orientation reads, 'how does X work', 'where is\nY handled', log/doc analysis). Returns a compact answer with citations.\nmodel: 'fast' (no reasoning, default) or 'smart' (reasoning, for judgment calls).\nevidence: append the cited lines, read verbatim by the server (default on; pass\nfalse when you need only locations). Pass absolute paths: the shared daemon refuses\nrelative ones (`~/x` is fine).",
+  "execution": null,
+  "icons": null,
+  "inputSchema": {
+   "properties": {
+    "evidence": {
+     "default": true,
+     "title": "Evidence",
+     "type": "boolean"
+    },
+    "line_numbers": {
+     "default": true,
+     "title": "Line Numbers",
+     "type": "boolean"
+    },
+    "max_answer_tokens": {
+     "default": 2000,
+     "title": "Max Answer Tokens",
+     "type": "integer"
+    },
+    "model": {
+     "default": "fast",
+     "title": "Model",
+     "type": "string"
+    },
+    "paths": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Paths",
+     "type": "array"
+    },
+    "question": {
+     "title": "Question",
+     "type": "string"
+    }
+   },
+   "required": [
+    "paths",
+    "question"
+   ],
+   "title": "digestArguments",
+   "type": "object"
+  },
+  "name": "digest",
+  "outputSchema": {
+   "properties": {
+    "result": {
+     "title": "Result",
+     "type": "string"
+    }
+   },
+   "required": [
+    "result"
+   ],
+   "title": "digestOutput",
+   "type": "object"
+  },
+  "title": null
+ },
+ "doctor": {
+  "_meta": null,
+  "annotations": null,
+  "description": "Check IgorLM's own requirements (balancer, LM Studio, vision model) and — by\ndefault — repair what it can: LM Studio is started when it is down (one attempt, even\nwhile backing off), the chat model is loaded before vision takes any GPU, and the\nvision model is auto-downloaded and auto-loaded with settings that fit current GPU\nmemory. Repairs run in the background; call again to see progress. Pass fix=false for\na read-only report.",
+  "execution": null,
+  "icons": null,
+  "inputSchema": {
+   "properties": {
+    "fix": {
+     "default": true,
+     "title": "Fix",
+     "type": "boolean"
+    }
+   },
+   "title": "doctorArguments",
+   "type": "object"
+  },
+  "name": "doctor",
+  "outputSchema": {
+   "properties": {
+    "result": {
+     "title": "Result",
+     "type": "string"
+    }
+   },
+   "required": [
+    "result"
+   ],
+   "title": "doctorOutput",
+   "type": "object"
+  },
+  "title": null
+ },
+ "draft": {
+  "_meta": null,
+  "annotations": null,
+  "description": "Generate a file from a decided spec SERVER-SIDE and write it to disk — the\ncontent never enters your context; review it afterwards with targeted reads or\na diff. Use for boilerplate, scaffolds, configs, docstrings, repetitive code.\nDo NOT use for novel core logic — the local model needs review there and you\nwould pay to read it all anyway. Refuses to overwrite unless overwrite=true. Pass\nabsolute paths: the shared daemon refuses relative ones (`~/x` is fine).",
+  "execution": null,
+  "icons": null,
+  "inputSchema": {
+   "properties": {
+    "context_paths": {
+     "default": [],
+     "items": {
+      "type": "string"
+     },
+     "title": "Context Paths",
+     "type": "array"
+    },
+    "instruction": {
+     "title": "Instruction",
+     "type": "string"
+    },
+    "max_tokens": {
+     "default": 8000,
+     "title": "Max Tokens",
+     "type": "integer"
+    },
+    "model": {
+     "default": "fast",
+     "title": "Model",
+     "type": "string"
+    },
+    "out_path": {
+     "title": "Out Path",
+     "type": "string"
+    },
+    "overwrite": {
+     "default": false,
+     "title": "Overwrite",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "instruction",
+    "out_path"
+   ],
+   "title": "draftArguments",
+   "type": "object"
+  },
+  "name": "draft",
+  "outputSchema": {
+   "properties": {
+    "result": {
+     "title": "Result",
+     "type": "string"
+    }
+   },
+   "required": [
+    "result"
+   ],
+   "title": "draftOutput",
+   "type": "object"
+  },
+  "title": null
+ },
+ "locate": {
+  "_meta": null,
+  "annotations": null,
+  "description": "WHERE is something: returns only verified `path:START-END  label` ranges (a few words\neach, absolute paths, no prose), so you Read just those lines with offset/limit instead\nof a whole file or region. Every range is checked against the lines the model was given;\nanything it cannot verify is dropped. excerpt=True also returns the located lines'\ntext, verbatim from the file (up to 40 lines / 2,400 chars): use it for \"show me the\nlines\" instead of a follow-up Read. Fast model, a 60 s budget and a 200 KB input cap; a\nlarger input is narrowed to the lines around the question's keywords. For HOW something\nworks use digest. Pass absolute paths: the shared daemon refuses relative ones (`~/x`\nis fine).",
+  "execution": null,
+  "icons": null,
+  "inputSchema": {
+   "properties": {
+    "excerpt": {
+     "default": false,
+     "title": "Excerpt",
+     "type": "boolean"
+    },
+    "max_hits": {
+     "default": 8,
+     "title": "Max Hits",
+     "type": "integer"
+    },
+    "paths": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Paths",
+     "type": "array"
+    },
+    "question": {
+     "title": "Question",
+     "type": "string"
+    }
+   },
+   "required": [
+    "paths",
+    "question"
+   ],
+   "title": "locateArguments",
+   "type": "object"
+  },
+  "name": "locate",
+  "outputSchema": {
+   "properties": {
+    "result": {
+     "title": "Result",
+     "type": "string"
+    }
+   },
+   "required": [
+    "result"
+   ],
+   "title": "locateOutput",
+   "type": "object"
+  },
+  "title": null
+ },
+ "run_and_digest": {
+  "_meta": null,
+  "annotations": null,
+  "description": "Run a bash script SERVER-SIDE and answer a question about its output — the\nraw output never enters your context. Use instead of Bash whenever the output\nwill be large and you only need conclusions (test runs, log greps, build output,\ndiagnostic sweeps). Multi-line scripts are fine. Returns exit code + distilled\nanswer (with verbatim quotes as evidence) + the path to the full raw output.",
+  "execution": null,
+  "icons": null,
+  "inputSchema": {
+   "properties": {
+    "max_answer_tokens": {
+     "default": 2000,
+     "title": "Max Answer Tokens",
+     "type": "integer"
+    },
+    "model": {
+     "default": "fast",
+     "title": "Model",
+     "type": "string"
+    },
+    "question": {
+     "title": "Question",
+     "type": "string"
+    },
+    "script": {
+     "title": "Script",
+     "type": "string"
+    },
+    "timeout_s": {
+     "default": 120,
+     "title": "Timeout S",
+     "type": "integer"
+    }
+   },
+   "required": [
+    "script",
+    "question"
+   ],
+   "title": "run_and_digestArguments",
+   "type": "object"
+  },
+  "name": "run_and_digest",
+  "outputSchema": {
+   "properties": {
+    "result": {
+     "title": "Result",
+     "type": "string"
+    }
+   },
+   "required": [
+    "result"
+   ],
+   "title": "run_and_digestOutput",
+   "type": "object"
+  },
+  "title": null
+ },
+ "savings_report": {
+  "_meta": null,
+  "annotations": null,
+  "description": "Report measured token savings from the IgorLM ledger: calls per tool, MB\nprocessed locally, and estimated Claude tokens kept out of context — with\ntoday / last-7-days / all-time summaries (signed — calls that returned more\nthan they read count against the total).",
+  "execution": null,
+  "icons": null,
+  "inputSchema": {
+   "properties": {},
+   "title": "savings_reportArguments",
+   "type": "object"
+  },
+  "name": "savings_report",
+  "outputSchema": {
+   "properties": {
+    "result": {
+     "title": "Result",
+     "type": "string"
+    }
+   },
+   "required": [
+    "result"
+   ],
+   "title": "savings_reportOutput",
+   "type": "object"
+  },
+  "title": null
+ },
+ "search": {
+  "_meta": null,
+  "annotations": null,
+  "description": "Grep SERVER-SIDE (ripgrep) across files/dirs/globs and answer a question about\nthe hits — raw matches never enter your context. Use instead of `grep -rn` /\nGrep for 'where is X handled / used / defined' sweeps. Returns a short answer over\na grep-like listing the server builds from EVERY hit: each file with its hit count,\nline numbers and verbatim hit lines (capped, loudly), and `no hits:` for searched\npaths that matched nothing; when nothing matches, it says exactly what was searched.\nregex=false treats the pattern as a fixed string.\nignore_case=true matches regardless of case, like `grep -i` — use it whenever an\nidentifier might be spelled pyWidget / pywidget / PyWidget.\nall_files=true (default) gives `grep -rn` parity: hidden files and files listed in\n.gitignore ARE searched. Set false to honour ripgrep's own ignore rules.\nevidence: show the hit lines' text (default on; pass false when you need only files,\ncounts and line numbers). Pass absolute paths: the shared daemon refuses relative ones\n(`~/x` is fine), and a path that does not exist is named on a NOT SEARCHED line.",
+  "execution": null,
+  "icons": null,
+  "inputSchema": {
+   "properties": {
+    "all_files": {
+     "default": true,
+     "title": "All Files",
+     "type": "boolean"
+    },
+    "context": {
+     "default": 2,
+     "title": "Context",
+     "type": "integer"
+    },
+    "evidence": {
+     "default": true,
+     "title": "Evidence",
+     "type": "boolean"
+    },
+    "ignore_case": {
+     "default": false,
+     "title": "Ignore Case",
+     "type": "boolean"
+    },
+    "max_answer_tokens": {
+     "default": 1500,
+     "title": "Max Answer Tokens",
+     "type": "integer"
+    },
+    "model": {
+     "default": "fast",
+     "title": "Model",
+     "type": "string"
+    },
+    "paths": {
+     "items": {
+      "type": "string"
+     },
+     "title": "Paths",
+     "type": "array"
+    },
+    "pattern": {
+     "title": "Pattern",
+     "type": "string"
+    },
+    "question": {
+     "title": "Question",
+     "type": "string"
+    },
+    "regex": {
+     "default": true,
+     "title": "Regex",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "pattern",
+    "paths",
+    "question"
+   ],
+   "title": "searchArguments",
+   "type": "object"
+  },
+  "name": "search",
+  "outputSchema": {
+   "properties": {
+    "result": {
+     "title": "Result",
+     "type": "string"
+    }
+   },
+   "required": [
+    "result"
+   ],
+   "title": "searchOutput",
+   "type": "object"
+  },
+  "title": null
+ }
+}

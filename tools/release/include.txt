@@ -1,0 +1,31 @@
+# The release archive's allowlist (feature_release_updates Task 1.2): the ONE place that decides
+# what a release ships. tools/release/release.py reads this file AT THE TAG being built.
+#
+# A line is a top-level path; a trailing "/" means that directory and everything under it.
+# A line starting with "-" is a top-level path that is deliberately NOT shipped. Every top-level
+# path tracked at the tag must be on one side or the other, or the build refuses: a new top-level
+# path is a decision, not an accident. __pycache__ directories and *.pyc files are never shipped.
+igorlm/
+bin/
+lib/
+systemd/
+assets/
+claude-plugin/
+docs/
+install.sh
+requirements.txt
+requirements.lock
+README.md
+LICENSE
+SECURITY.md
+CONTRIBUTING.md
+-.claude/
+-.claude-plugin/
+-.github/
+-.gitattributes
+-.gitignore
+-tests/
+-tools/
+-run-tests.sh
+-TODO.md
+-requirements-bench.txt

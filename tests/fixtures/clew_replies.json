@@ -1,0 +1,2760 @@
+{
+ "_about": "clew-trace 1.0.39 replies recorded 2026-10-19 through IgorLM's _ClewSession against this repository's own index (read-only queries, index current). Keyed by reply SHAPE; `target` replaced by /repo. Used as TM-B1's recorded clew replies (approved 2026-10-19). Added 2026-11-06 (feature_offset_gaps_round2 Phase 3, TM-3B, same recording method, clew index current): search_rows_contains_tie and the probe_* dossiers (max_body_lines 3); search_rows_tie_five and dossier_ambiguous_five are derived.",
+ "shapes": {
+  "dossier_found_callees": {
+   "request": {
+    "tool": "dossier",
+    "args": {
+     "subject": "_clew_ensure_fresh",
+     "depth": 1,
+     "max_body_lines": 3
+    }
+   },
+   "reply": {
+    "subject": "_clew_ensure_fresh",
+    "subject_kind": "function",
+    "name": "_clew_ensure_fresh",
+    "signature": "igorlm.server._clew_ensure_fresh(root, wait)",
+    "file": "igorlm/server.py",
+    "line_start": 3784,
+    "line_end": 3816,
+    "brief": "",
+    "version": "",
+    "kind": "function",
+    "static": false,
+    "liveness": "live",
+    "detail": "Refresh a fixable stale index in the background (one job per repo) with clew_state.refresh_args, and wait up to `wait` s. Returns the note for the caller to surface — clew_state.freshness_note, '' only when the index is current.",
+    "provenance": null,
+    "candidates": [],
+    "threads": [],
+    "is_terminus": false,
+    "termini": [],
+    "requirements": [],
+    "covering_tests": [],
+    "callers": [
+     {
+      "name": "_clew_enrich",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "clew_digest",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "clew_explore",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     }
+    ],
+    "callees": [
+     {
+      "name": "_clew_call",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "_clew_status",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     }
+    ],
+    "writes": [],
+    "reads": [],
+    "overrides": [],
+    "overridden_by": [],
+    "body": {
+     "file": "igorlm/server.py",
+     "start_line": 3784,
+     "end_line": 3786,
+     "total_lines": 33,
+     "truncated": true,
+     "lines": [
+      "def _clew_ensure_fresh(root, wait):",
+      "    \"\"\"Refresh a fixable stale index in the background (one job per repo) with",
+      "    clew_state.refresh_args, and wait up to `wait` s. Returns the note for the caller"
+     ],
+     "anchor_mismatch": false
+    },
+    "gates_unplaceable": 0,
+    "callers_unresolved": 1,
+    "context_undecidable": 0,
+    "target": "/repo"
+   }
+  },
+  "dossiers_both_found": {
+   "request": {
+    "tool": "dossier",
+    "args": {
+     "subject": [
+      "_clew_status",
+      "refresh_args"
+     ],
+     "depth": 1,
+     "max_body_lines": 3
+    }
+   },
+   "reply": {
+    "kind": "dossiers",
+    "count": 2,
+    "found": 2,
+    "subject": [
+     "_clew_status",
+     "refresh_args"
+    ],
+    "results": [
+     {
+      "subject": "_clew_status",
+      "subject_kind": "function",
+      "name": "_clew_status",
+      "signature": "igorlm.server._clew_status(root)",
+      "file": "igorlm/server.py",
+      "line_start": 3772,
+      "line_end": 3783,
+      "brief": "",
+      "version": "",
+      "kind": "function",
+      "static": false,
+      "liveness": "live",
+      "detail": "(state, detail) from index(action='status'), state one of clew_state.STATES; 'unknown' when the status call itself fails.",
+      "provenance": null,
+      "candidates": [],
+      "threads": [],
+      "is_terminus": false,
+      "termini": [],
+      "requirements": [],
+      "covering_tests": [],
+      "callers": [
+       {
+        "name": "_clew_ensure_fresh",
+        "source": "doxygen_sqlite",
+        "confidence": "exact",
+        "edge_class": "call"
+       }
+      ],
+      "callees": [
+       {
+        "name": "_clew_call",
+        "source": "doxygen_sqlite",
+        "confidence": "exact",
+        "edge_class": "call"
+       }
+      ],
+      "writes": [],
+      "reads": [],
+      "overrides": [],
+      "overridden_by": [],
+      "body": {
+       "file": "igorlm/server.py",
+       "start_line": 3772,
+       "end_line": 3774,
+       "total_lines": 12,
+       "truncated": true,
+       "lines": [
+        "def _clew_status(root):",
+        "    \"\"\"(state, detail) from index(action='status'), state one of clew_state.STATES;",
+        "    'unknown' when the status call itself fails.\"\"\""
+       ],
+       "anchor_mismatch": false
+      },
+      "gates_unplaceable": 0,
+      "callers_unresolved": 1,
+      "context_undecidable": 0
+     },
+     {
+      "subject": "refresh_args",
+      "subject_kind": "function",
+      "name": "refresh_args",
+      "signature": "igorlm.clew_state.refresh_args(state)",
+      "file": "igorlm/clew_state.py",
+      "line_start": 164,
+      "line_end": 172,
+      "brief": "",
+      "version": "",
+      "kind": "function",
+      "static": false,
+      "liveness": "live",
+      "detail": "index() arguments that fix `state`, or None when no refresh can (or should).",
+      "provenance": null,
+      "candidates": [],
+      "threads": [],
+      "is_terminus": false,
+      "termini": [],
+      "requirements": [],
+      "covering_tests": [],
+      "callers": [],
+      "callees": [],
+      "writes": [],
+      "reads": [],
+      "overrides": [],
+      "overridden_by": [],
+      "body": {
+       "file": "igorlm/clew_state.py",
+       "start_line": 164,
+       "end_line": 166,
+       "total_lines": 9,
+       "truncated": true,
+       "lines": [
+        "def refresh_args(state):",
+        "    \"\"\"index() arguments that fix `state`, or None when no refresh can (or should).\"\"\"",
+        "    if state == \"data\":"
+       ],
+       "anchor_mismatch": false
+      },
+      "gates_unplaceable": 0,
+      "callers_unresolved": 9,
+      "context_undecidable": 0,
+      "callers_note": "`callers` is EMPTY but this is NOT a measured negative: 9 call site(s) in this index named a function this one could be and did not resolve to a specific one, so callers may exist that no edge records. A member call reached through a pointer or reference receiver resolves only when the receiver's declared type pins the class. Read the body at the reported line range, or `search` the name, before concluding nothing calls this."
+     }
+    ],
+    "target": "/repo"
+   }
+  },
+  "dossier_ambiguous_many": {
+   "request": {
+    "tool": "dossier",
+    "args": {
+     "subject": "main",
+     "depth": 1,
+     "max_body_lines": 5
+    }
+   },
+   "reply": {
+    "subject": "main",
+    "subject_kind": "function",
+    "name": "main",
+    "signature": "igorlm.balancer.main()",
+    "file": "igorlm/balancer.py",
+    "line_start": 700,
+    "line_end": 730,
+    "brief": "",
+    "version": "",
+    "kind": "function",
+    "static": false,
+    "liveness": "live",
+    "detail": "",
+    "provenance": null,
+    "candidates": [
+     {
+      "signature": "igorlm.balancer.main",
+      "file": "igorlm/balancer.py",
+      "line_start": 700,
+      "has_body": true,
+      "qualified": "igorlm.balancer.main"
+     },
+     {
+      "signature": "igorlm.effectiveness.main",
+      "file": "igorlm/effectiveness.py",
+      "line_start": 2041,
+      "has_body": true,
+      "qualified": "igorlm.effectiveness.main"
+     },
+     {
+      "signature": "igorlm.routing_mode.main",
+      "file": "igorlm/routing_mode.py",
+      "line_start": 198,
+      "has_body": true,
+      "qualified": "igorlm.routing_mode.main"
+     },
+     {
+      "signature": "subagent_brief.main",
+      "file": "igorlm/gates/subagent_brief.py",
+      "line_start": 123,
+      "has_body": true,
+      "qualified": "subagent_brief.main"
+     },
+     {
+      "signature": "igorlm.ledger_stats.main",
+      "file": "igorlm/ledger_stats.py",
+      "line_start": 310,
+      "has_body": true,
+      "qualified": "igorlm.ledger_stats.main"
+     },
+     {
+      "signature": "igorlm.performance.main",
+      "file": "igorlm/performance.py",
+      "line_start": 417,
+      "has_body": true,
+      "qualified": "igorlm.performance.main"
+     },
+     {
+      "signature": "main",
+      "file": "igorlm/cost.py",
+      "line_start": 1685,
+      "has_body": true,
+      "provenance": "ast",
+      "qualified": "main"
+     },
+     {
+      "signature": "live_overflow.main",
+      "file": "tests/live_overflow.py",
+      "line_start": 467,
+      "has_body": true,
+      "qualified": "live_overflow.main"
+     }
+    ],
+    "threads": [],
+    "is_terminus": false,
+    "termini": [],
+    "requirements": [],
+    "covering_tests": [],
+    "callers": [],
+    "callees": [
+     {
+      "name": "_refresh_budgets",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "probe",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     }
+    ],
+    "writes": [],
+    "reads": [],
+    "overrides": [],
+    "overridden_by": [],
+    "body": {
+     "file": "igorlm/balancer.py",
+     "start_line": 700,
+     "end_line": 704,
+     "total_lines": 31,
+     "truncated": true,
+     "lines": [
+      "def main():",
+      "    ap = argparse.ArgumentParser()",
+      "    ap.add_argument(\"--port\", type=int, default=1235)",
+      "    ap.add_argument(\"--status\", action=\"store_true\")",
+      "    a = ap.parse_args()"
+     ],
+     "anchor_mismatch": false
+    },
+    "external_callees": [
+     {
+      "name": "ThreadingHTTPServer",
+      "call_lines": [
+       722
+      ]
+     }
+    ],
+    "gates_unplaceable": 0,
+    "callers_unresolved": 0,
+    "context_undecidable": 0,
+    "candidates_limited": {
+     "reason": "`candidates` is capped at 8 identities by policy, not by response size",
+     "adjusted": {
+      "candidates": "9 -> 8"
+     },
+     "total_available": 9,
+     "how_to_narrow": "The listed rows are a SAMPLE, not the identity set. Narrow by file or re-ask with `qualified=` set to the signature you mean; `search` can enumerate the rest."
+    },
+    "target": "/repo"
+   }
+  },
+  "dossier_ambiguous_two": {
+   "request": {
+    "tool": "dossier",
+    "args": {
+     "subject": "call",
+     "depth": 1,
+     "max_body_lines": 3
+    }
+   },
+   "reply": {
+    "subject": "call",
+    "subject_kind": "function",
+    "name": "call",
+    "signature": "igorlm.server._ClewSession.call(self, tool, args, timeout=120)",
+    "file": "igorlm/server.py",
+    "line_start": 4052,
+    "line_end": 4080,
+    "brief": "",
+    "version": "",
+    "kind": "function",
+    "static": false,
+    "liveness": "live",
+    "detail": "(tool, text, is_error) for one clew tool call; ClewSessionDead if the session is (or on timeout becomes) dead.",
+    "provenance": null,
+    "candidates": [
+     {
+      "signature": "igorlm.server._ClewSession.call",
+      "file": "igorlm/server.py",
+      "line_start": 4052,
+      "has_body": true,
+      "qualified": "igorlm.server._ClewSession.call"
+     },
+     {
+      "signature": "test_clew_explore.D2.call",
+      "file": "tests/test_clew_explore.py",
+      "line_start": 146,
+      "has_body": true,
+      "qualified": "test_clew_explore.D2.call"
+     }
+    ],
+    "threads": [],
+    "is_terminus": false,
+    "termini": [],
+    "requirements": [],
+    "covering_tests": [],
+    "callers": [],
+    "callees": [
+     {
+      "name": "_detach",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "_flock_holders",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "_timeout_action",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "close",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "close",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     }
+    ],
+    "writes": [],
+    "reads": [],
+    "overrides": [],
+    "overridden_by": [],
+    "body": {
+     "file": "igorlm/server.py",
+     "start_line": 4052,
+     "end_line": 4054,
+     "total_lines": 29,
+     "truncated": true,
+     "lines": [
+      "    def call(self, tool, args, timeout=120):",
+      "        \"\"\"(tool, text, is_error) for one clew tool call; ClewSessionDead if the session",
+      "        is (or on timeout becomes) dead.\"\"\""
+     ],
+     "anchor_mismatch": false
+    },
+    "external_callees": [
+     {
+      "name": "ClewSessionDead",
+      "call_lines": [
+       4056,
+       4064
+      ]
+     },
+     {
+      "name": "ClewCallTimeout",
+      "call_lines": [
+       4076
+      ]
+     }
+    ],
+    "gates_unplaceable": 0,
+    "callers_unresolved": 0,
+    "context_undecidable": 0,
+    "also": [
+     "thread"
+    ],
+    "target": "/repo"
+   }
+  },
+  "dossier_class_similar": {
+   "request": {
+    "tool": "dossier",
+    "args": {
+     "subject": "_clewsession",
+     "depth": 1,
+     "max_body_lines": 3
+    }
+   },
+   "reply": {
+    "subject": "_clewsession",
+    "subject_kind": "class",
+    "name": "igorlm::server::_ClewSession",
+    "kind": "class",
+    "file": "igorlm/server.py",
+    "line": 3925,
+    "brief": "",
+    "members": [
+     {
+      "name": "CLOSE_GRACE",
+      "kind": "variable",
+      "signature": "int CLOSE_GRACE",
+      "line": 3938
+     },
+     {
+      "name": "__init__",
+      "kind": "function",
+      "signature": "__init__(self, root, open_timeout=60)",
+      "line": 3940
+     },
+     {
+      "name": "open_timeout",
+      "kind": "variable",
+      "signature": "open_timeout",
+      "line": 3941
+     },
+     {
+      "name": "root",
+      "kind": "variable",
+      "signature": "root",
+      "line": 3941
+     },
+     {
+      "name": "dead",
+      "kind": "variable",
+      "signature": "str dead",
+      "line": 3942
+     },
+     {
+      "name": "_ready",
+      "kind": "variable",
+      "signature": "_ready",
+      "line": 3943
+     },
+     {
+      "name": "_open_error",
+      "kind": "variable",
+      "signature": "_open_error",
+      "line": 3944
+     },
+     {
+      "name": "_loop",
+      "kind": "variable",
+      "signature": "_loop",
+      "line": 3945
+     },
+     {
+      "name": "_pending",
+      "kind": "variable",
+      "signature": "_pending",
+      "line": 3946
+     },
+     {
+      "name": "_plock",
+      "kind": "variable",
+      "signature": "_plock",
+      "line": 3947
+     },
+     {
+      "name": "_closed",
+      "kind": "variable",
+      "signature": "bool _closed",
+      "line": 3948
+     },
+     {
+      "name": "detached",
+      "kind": "variable",
+      "signature": "bool detached",
+      "line": 3949
+     },
+     {
+      "name": "_token",
+      "kind": "variable",
+      "signature": "_token",
+      "line": 3950
+     },
+     {
+      "name": "_pid",
+      "kind": "variable",
+      "signature": "_pid",
+      "line": 3951
+     },
+     {
+      "name": "_cap_timer",
+      "kind": "variable",
+      "signature": "_cap_timer",
+      "line": 3952
+     },
+     {
+      "name": "__enter__",
+      "kind": "function",
+      "signature": "__enter__(self)",
+      "line": 3954
+     },
+     {
+      "name": "_t0",
+      "kind": "variable",
+      "signature": "_t0",
+      "line": 3958
+     },
+     {
+      "name": "_thread",
+      "kind": "variable",
+      "signature": "_thread",
+      "line": 3959
+     },
+     {
+      "name": "__exit__",
+      "kind": "function",
+      "signature": "__exit__(self, *exc)",
+      "line": 3972
+     },
+     {
+      "name": "_thread_main",
+      "kind": "function",
+      "signature": "_thread_main(self)",
+      "line": 3976
+     },
+     {
+      "name": "_main",
+      "kind": "function",
+      "signature": "_main(self)",
+      "line": 3994
+     },
+     {
+      "name": "_task",
+      "kind": "variable",
+      "signature": "_task",
+      "line": 3999
+     },
+     {
+      "name": "_queue",
+      "kind": "variable",
+      "signature": "_queue",
+      "line": 4000
+     },
+     {
+      "name": "_serve_one",
+      "kind": "function",
+      "signature": "_serve_one(self, sess, item)",
+      "line": 4021,
+      "detail": "Serve one queued request; False ends the session (the close sentinel, or a dead child)."
+     },
+     {
+      "name": "call",
+      "kind": "function",
+      "signature": "call(self, tool, args, timeout=120)",
+      "line": 4052,
+      "detail": "(tool, text, is_error) for one clew tool call; ClewSessionDead if the session is (or on timeout becomes) dead."
+     },
+     {
+      "name": "close",
+      "kind": "function",
+      "signature": "close(self, cancel=False)",
+      "line": 4081,
+      "detail": "Idempotent and bounded: ask the owner task to leave (or cancel it when a request is stuck in flight), then join. Leaving stdio_client ends the child."
+     },
+     {
+      "name": "_detach",
+      "kind": "function",
+      "signature": "_detach(self, life_left=None)",
+      "line": 4108,
+      "detail": "Close WITHOUT killing a child that is mid-build: queue the close sentinel behind the in-flight request, so the child finishes it (the build) and then exits through the normal stdio_client teardown. The caller does not wait. A timer cancels the owner task when the child's lifetime (CLEW_CHILD_MAX_LIFETIME from spawn) runs out, in case the build never ends."
+     }
+    ],
+    "bases": [],
+    "derived": [],
+    "candidates": [
+     {
+      "qualified": "igorlm::server::_ClewSession",
+      "kind": "class",
+      "file": "igorlm/server.py",
+      "line": 3925
+     },
+     {
+      "qualified": "igorlm::server::ClewSessionDead",
+      "kind": "class",
+      "file": "igorlm/server.py",
+      "line": 3840
+     }
+    ],
+    "target": "/repo"
+   }
+  },
+  "dossier_qualified_pick": {
+   "request": {
+    "tool": "dossier",
+    "args": {
+     "subject": "main",
+     "qualified": "igorlm.effectiveness.main",
+     "depth": 1,
+     "max_body_lines": 3
+    }
+   },
+   "reply": {
+    "subject": "main",
+    "subject_kind": "function",
+    "name": "main",
+    "signature": "igorlm.effectiveness.main(argv)",
+    "file": "igorlm/effectiveness.py",
+    "line_start": 2041,
+    "line_end": 2056,
+    "brief": "",
+    "version": "",
+    "kind": "function",
+    "static": false,
+    "liveness": "live",
+    "detail": "`igorlmctl effectiveness` / `python3 igorlm/effectiveness.py`. Exit code.",
+    "provenance": null,
+    "candidates": [
+     {
+      "signature": "igorlm.balancer.main",
+      "file": "igorlm/balancer.py",
+      "line_start": 700,
+      "has_body": true,
+      "qualified": "igorlm.balancer.main"
+     },
+     {
+      "signature": "igorlm.effectiveness.main",
+      "file": "igorlm/effectiveness.py",
+      "line_start": 2041,
+      "has_body": true,
+      "qualified": "igorlm.effectiveness.main"
+     },
+     {
+      "signature": "igorlm.routing_mode.main",
+      "file": "igorlm/routing_mode.py",
+      "line_start": 198,
+      "has_body": true,
+      "qualified": "igorlm.routing_mode.main"
+     },
+     {
+      "signature": "subagent_brief.main",
+      "file": "igorlm/gates/subagent_brief.py",
+      "line_start": 123,
+      "has_body": true,
+      "qualified": "subagent_brief.main"
+     },
+     {
+      "signature": "igorlm.ledger_stats.main",
+      "file": "igorlm/ledger_stats.py",
+      "line_start": 310,
+      "has_body": true,
+      "qualified": "igorlm.ledger_stats.main"
+     },
+     {
+      "signature": "igorlm.performance.main",
+      "file": "igorlm/performance.py",
+      "line_start": 417,
+      "has_body": true,
+      "qualified": "igorlm.performance.main"
+     },
+     {
+      "signature": "main",
+      "file": "igorlm/cost.py",
+      "line_start": 1685,
+      "has_body": true,
+      "provenance": "ast",
+      "qualified": "main"
+     },
+     {
+      "signature": "live_overflow.main",
+      "file": "tests/live_overflow.py",
+      "line_start": 467,
+      "has_body": true,
+      "qualified": "live_overflow.main"
+     }
+    ],
+    "threads": [],
+    "is_terminus": false,
+    "termini": [],
+    "requirements": [],
+    "covering_tests": [],
+    "callers": [],
+    "callees": [
+     {
+      "name": "_parse",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "colour_wanted",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "report_data",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "terminal_lines",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     }
+    ],
+    "writes": [],
+    "reads": [],
+    "overrides": [],
+    "overridden_by": [],
+    "body": {
+     "file": "igorlm/effectiveness.py",
+     "start_line": 2041,
+     "end_line": 2043,
+     "total_lines": 16,
+     "truncated": true,
+     "lines": [
+      "def main(argv):",
+      "    \"\"\"`igorlmctl effectiveness` / `python3 igorlm/effectiveness.py`. Exit code.\"\"\"",
+      "    opts = _parse(argv)"
+     ],
+     "anchor_mismatch": false
+    },
+    "gates_unplaceable": 0,
+    "callers_unresolved": 0,
+    "context_undecidable": 0,
+    "candidates_limited": {
+     "reason": "`candidates` is capped at 8 identities by policy, not by response size",
+     "adjusted": {
+      "candidates": "9 -> 8"
+     },
+     "total_available": 9,
+     "how_to_narrow": "The listed rows are a SAMPLE, not the identity set. Narrow by file or re-ask with `qualified=` set to the signature you mean; `search` can enumerate the rest."
+    },
+    "target": "/repo"
+   }
+  },
+  "dossier_not_found": {
+   "request": {
+    "tool": "dossier",
+    "args": {
+     "subject": "clew_digset",
+     "depth": 1,
+     "max_body_lines": 5
+    }
+   },
+   "reply": {
+    "kind": "dossier",
+    "subject": "clew_digset",
+    "found": false,
+    "note": "No dossier for 'clew_digset' in this index. This is a definitive negative from the database, NOT an error and NOT a malformed call. Before concluding the symbol does not exist, check `target` below names the repository you meant, and call status to see whether the index is stale.",
+    "target": "/repo"
+   }
+  },
+  "dossier_qualified_not_found": {
+   "request": {
+    "tool": "dossier",
+    "args": {
+     "subject": "main",
+     "qualified": "nonexistent.main",
+     "depth": 1,
+     "max_body_lines": 3
+    }
+   },
+   "reply": {
+    "kind": "dossier",
+    "subject": "main",
+    "found": false,
+    "note": "No dossier for 'main' in this index. This is a definitive negative from the database, NOT an error and NOT a malformed call. Before concluding the symbol does not exist, check `target` below names the repository you meant, and call status to see whether the index is stale.",
+    "target": "/repo"
+   }
+  },
+  "dossiers_partial": {
+   "request": {
+    "tool": "dossier",
+    "args": {
+     "subject": [
+      "_clew_call",
+      "no_such_fn_xyz"
+     ],
+     "depth": 1,
+     "max_body_lines": 5
+    }
+   },
+   "reply": {
+    "kind": "dossiers",
+    "count": 2,
+    "found": 1,
+    "subject": [
+     "_clew_call",
+     "no_such_fn_xyz"
+    ],
+    "results": [
+     {
+      "subject": "_clew_call",
+      "subject_kind": "function",
+      "name": "_clew_call",
+      "signature": "igorlm.server._clew_call(root, calls, timeout=120)",
+      "file": "igorlm/server.py",
+      "line_start": 4141,
+      "line_end": 4153,
+      "brief": "",
+      "version": "",
+      "kind": "function",
+      "static": false,
+      "liveness": "live",
+      "detail": "Run [(tool, args), ...] against a fresh clew-mcp for `root` (one _ClewSession) and return [(tool, text, is_error), ...]. `timeout` bounds the whole batch, spawn included. Raises ClewNotIndexed (before any spawn) for a root clew has not built — defence in depth behind the entry checks — and ClewSessionDead on timeout/death.",
+      "provenance": null,
+      "candidates": [],
+      "threads": [],
+      "is_terminus": false,
+      "termini": [],
+      "requirements": [],
+      "covering_tests": [],
+      "callers": [
+       {
+        "name": "_clew_enrich",
+        "source": "doxygen_sqlite",
+        "confidence": "exact",
+        "edge_class": "call"
+       },
+       {
+        "name": "_clew_ensure_fresh",
+        "source": "doxygen_sqlite",
+        "confidence": "exact",
+        "edge_class": "call"
+       },
+       {
+        "name": "_clew_status",
+        "source": "doxygen_sqlite",
+        "confidence": "exact",
+        "edge_class": "call"
+       },
+       {
+        "name": "clew_digest",
+        "source": "doxygen_sqlite",
+        "confidence": "exact",
+        "edge_class": "call"
+       }
+      ],
+      "callees": [],
+      "writes": [],
+      "reads": [],
+      "overrides": [],
+      "overridden_by": [],
+      "body": {
+       "file": "igorlm/server.py",
+       "start_line": 4141,
+       "end_line": 4145,
+       "total_lines": 13,
+       "truncated": true,
+       "lines": [
+        "def _clew_call(root, calls, timeout=120):",
+        "    \"\"\"Run [(tool, args), ...] against a fresh clew-mcp for `root` (one _ClewSession) and",
+        "    return [(tool, text, is_error), ...]. `timeout` bounds the whole batch, spawn",
+        "    included. Raises ClewNotIndexed (before any spawn) for a root clew has not built —",
+        "    defence in depth behind the entry checks — and ClewSessionDead on timeout/death.\"\"\""
+       ],
+       "anchor_mismatch": false
+      },
+      "external_callees": [
+       {
+        "name": "_ClewSession",
+        "call_lines": [
+         4147
+        ]
+       }
+      ],
+      "gates_unplaceable": 0,
+      "callers_unresolved": 1,
+      "context_undecidable": 0
+     },
+     {
+      "name": "no_such_fn_xyz",
+      "found": false,
+      "note": "Not indexed in this repository. A definitive negative from the database, not an error — check the envelope's `target` before concluding it does not exist."
+     }
+    ],
+    "target": "/repo"
+   }
+  },
+  "search_rows_name": {
+   "request": {
+    "tool": "search",
+    "args": {
+     "text": "main",
+     "corpus": "symbols",
+     "limit": 25
+    }
+   },
+   "reply": {
+    "kind": "matching symbols",
+    "count": 18,
+    "results": [
+     {
+      "name": "main",
+      "kind": "function",
+      "file": "igorlm/balancer.py",
+      "also_in": [
+       "igorlm/cost.py"
+      ]
+     },
+     {
+      "name": "_is_main_process",
+      "kind": "function",
+      "file": "igorlm/lmstudio.py"
+     },
+     {
+      "name": "_main",
+      "kind": "function",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "_thread_main",
+      "kind": "function",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "client_main",
+      "kind": "function",
+      "file": "tests/live_overflow.py"
+     },
+     {
+      "name": "remaining",
+      "kind": "function",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "tm01_the_kill_switch_restores_mains_prose_answer",
+      "kind": "function",
+      "file": "tests/test_search_output.py"
+     },
+     {
+      "name": "MAIN_AGENT",
+      "kind": "variable",
+      "file": "igorlm/transcripts.py"
+     },
+     {
+      "name": "remaining",
+      "kind": "variable",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "igorlm/balancer.py",
+      "kind": "file",
+      "file": "igorlm/balancer.py",
+      "brief": "balancer.py — load balancer in front of one or more configured LM Studio engines, with selectable routing policy. WHY LM Studio has no load balancing. `lms link set-preferred-device` only SWITCHES which device resolves a model id; it does …",
+      "provenance": "file_doc"
+     },
+     {
+      "name": "igorlm/cost.py",
+      "kind": "file",
+      "file": "igorlm/cost.py",
+      "brief": "Measured Claude spend vs measured IgorLM offset, in dollars. WHY THIS IS SHAPED THE WAY IT IS. The first hand-computed pass on the author's own workstation (2026-09-21) found something that decides the whole design: of ~$22.4k of Claude …",
+      "provenance": "file_doc"
+     },
+     {
+      "name": "igorlm/gates/subagent_brief.py",
+      "kind": "file",
+      "file": "igorlm/gates/subagent_brief.py",
+      "brief": "subagent_brief.py — SubagentStart hook (user-scope ~/.claude/settings.json, all agents). WHY THIS EXISTS. Measured 2026-10-13 over a month of transcripts: subagents make 5.1 IgorLM calls per 100 direct reads against 8.9 in main sessions, …",
+      "provenance": "file_doc"
+     },
+     {
+      "name": "igorlm/ledger_stats.py",
+      "kind": "file",
+      "file": "igorlm/ledger_stats.py",
+      "brief": "Pure aggregations over IgorLM's ledger rows (feature_performance_report, Task 3.1). One home for the ledger figures the performance report shows and the savings windows that used to exist in three copies that disagreed (D-7): the MCP …",
+      "provenance": "file_doc"
+     },
+     {
+      "name": "igorlm/transcripts.py",
+      "kind": "file",
+      "file": "igorlm/transcripts.py",
+      "brief": "One walker over Claude Code's transcripts, for every consumer that reads them. WHY THIS EXISTS. The cost report's own glob (`<root>/*/*.jsonl`) reached only main session files. Subagent and workflow transcripts sit deeper, and on the …",
+      "provenance": "file_doc"
+     },
+     {
+      "name": "tests/test_gdk_backend.py",
+      "kind": "file",
+      "file": "tests/test_gdk_backend.py",
+      "brief": "Tests for igorlm/gdk_backend.py and its call in igorlm/tray.py (bug_tray_gtk_wayland, Phase 1). On GNOME 50, GTK3's Wayland backend reads the key `antialiasing` from the schema org.gnome.settings-daemon.plugins.xsettings, which no …",
+      "provenance": "file_doc"
+     },
+     {
+      "name": "tests/test_igorlm_bash_gate.py",
+      "kind": "file",
+      "file": "tests/test_igorlm_bash_gate.py",
+      "brief": "Tests for igorlm/gates/bash_gate.py — the PreToolUse Bash redirect hook. CWD/BIG in the original pointed at a real developer firmware checkout under a company-specific path that has no business shipping in a redistributable repo. Here a …",
+      "provenance": "file_doc"
+     },
+     {
+      "name": "tests/test_search_output.py",
+      "kind": "file",
+      "file": "tests/test_search_output.py",
+      "brief": "Tests for search's listing in the server (feature_search_output, Phase 2). search returns a short model synthesis over a grep-like hits block that the server builds from the full raw output (search_hits.py), reports what it searched when …",
+      "provenance": "file_doc"
+     },
+     {
+      "name": "tests/test_subagent_brief.py",
+      "kind": "file",
+      "file": "tests/test_subagent_brief.py",
+      "brief": "Tests for the SubagentStart briefing hook and its firing log (feature_subagent_briefing, Phase 1). Subagents use IgorLM at about half the main-session rate, and they do about 90% of all direct reads. igorlm/gates/subagent_brief.py …",
+      "provenance": "file_doc"
+     }
+    ],
+    "subject": "main",
+    "target": "/repo"
+   }
+  },
+  "search_rows_qualified_class": {
+   "request": {
+    "tool": "search",
+    "args": {
+     "text": "ClewSession",
+     "corpus": "symbols",
+     "limit": 25
+    }
+   },
+   "reply": {
+    "kind": "matching symbols",
+    "count": 3,
+    "results": [
+     {
+      "name": "igorlm::server::ClewSessionDead",
+      "kind": "class",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "igorlm::server::_ClewSession",
+      "kind": "class",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "tests/test_clew_explore.py",
+      "kind": "file",
+      "file": "tests/test_clew_explore.py",
+      "brief": "Tests for clew_explore — the local model drives clew (search / dossier / walk callers and callees) in a bounded loop over ONE clew-mcp session and returns one grounded answer. Pinned here: the tool-aware single turn (_chat_body / …",
+      "provenance": "file_doc"
+     }
+    ],
+    "subject": "ClewSession",
+    "target": "/repo"
+   }
+  },
+  "search_rows_exact_and_files": {
+   "request": {
+    "tool": "search",
+    "args": {
+     "text": "clew_digest",
+     "corpus": "symbols",
+     "limit": 25
+    }
+   },
+   "reply": {
+    "kind": "matching symbols",
+    "count": 10,
+    "results": [
+     {
+      "name": "clew_digest",
+      "kind": "function",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "tests/test_clew_digest.py",
+      "kind": "file",
+      "file": "tests/test_clew_digest.py",
+      "brief": "Tests for clew_digest's grounding guarantees (2026-08-31). Measured failure that motivated these: asked about a symbol the index did not hold, clew_digest fed the model a 2.1 KB found:false stub and the model invented two source files with …",
+      "provenance": "file_doc"
+     },
+     {
+      "name": "test_clew_digest::_Ctx",
+      "kind": "class",
+      "file": "tests/test_clew_digest.py"
+     },
+     {
+      "name": "test_clew_digest::_registry",
+      "kind": "class",
+      "file": "tests/test_clew_digest.py"
+     },
+     {
+      "name": "tm02_clew_digest_attaches_evidence_after_its_grounding_gate",
+      "kind": "function",
+      "file": "tests/test_evidence_wiring.py"
+     },
+     {
+      "name": "igorlm/clew_state.py",
+      "kind": "file",
+      "file": "igorlm/clew_state.py",
+      "brief": "clew_state — the ONE interpretation of clew's on-disk registry and reply state. Shared by the daemon (server.py), the bash gate (a hook on system python3) and the test suites, so \"is this repo indexed\", \"how stale is it\" and \"did this call …",
+      "provenance": "file_doc"
+     },
+     {
+      "name": "igorlm/evidence.py",
+      "kind": "file",
+      "file": "igorlm/evidence.py",
+      "brief": "The evidence pack: the lines an answer cites, read verbatim by the server, not the model. WHY THIS EXISTS. After 34.3% of IgorLM answers Claude read the cited file anyway, and 83% of those reads landed on the cited lines …",
+      "provenance": "file_doc"
+     },
+     {
+      "name": "tests/test_clew_state.py",
+      "kind": "file",
+      "file": "tests/test_clew_state.py",
+      "brief": "Tests for igorlm/clew_state.py — the ONE interpretation of clew's on-disk registry and status/query replies, shared by the daemon, the bash gate and these tests. Two defects motivated it (2026-10-07/09). Defect A: clew_digest on a …",
+      "provenance": "file_doc"
+     },
+     {
+      "name": "tests/test_evidence.py",
+      "kind": "file",
+      "file": "tests/test_evidence.py",
+      "brief": "Tests for igorlm/evidence.py — the cited lines, read by the server and appended verbatim. feature_evidence_pack: after the model answers, digest, search, clew_digest and clew_explore append the lines the answer cites, read mechanically …",
+      "provenance": "file_doc"
+     },
+     {
+      "name": "tests/test_evidence_wiring.py",
+      "kind": "file",
+      "file": "tests/test_evidence_wiring.py",
+      "brief": "Tests for the evidence pack's server wiring (feature_evidence_pack, Phase 3). digest, search, clew_digest and clew_explore end through ONE success tail, server._answer_tail: the evidence block is built from the model's own text, then the …",
+      "provenance": "file_doc"
+     }
+    ],
+    "subject": "clew_digest",
+    "target": "/repo"
+   }
+  },
+  "search_zero_multiword": {
+   "request": {
+    "tool": "search",
+    "args": {
+     "text": "clew session spawn timeout widget",
+     "corpus": "symbols",
+     "limit": 25
+    }
+   },
+   "reply": {
+    "kind": "matching symbols",
+    "count": 0,
+    "results": [],
+    "subject": "clew session spawn timeout widget",
+    "note": "No matching symbols for 'clew session spawn timeout widget'. This is NOT an error and NOT a malformed call, and it is NOT a definitive negative either. Matching is a CONJUNCTION: every token must appear in one searchable unit. Per-token hits: clew=66, session=29, spawn=9, timeout=22, widget=1. Every token matches alone but no one symbol or file carries all of them. RETRY WITH FEWER TOKENS — the two most distinctive — or use search(corpus='prose'), which ranks rather than requiring all. Searched: names + @brief of function, variable, macro definition, typedef, enumeration, enumvalue; macro expansions; class/struct/union; the config symbols this repo gates on; file docs. NOT searched: markdown or Kconfig prose — that is search(corpus='prose'), where a conceptual phrase often lands. Scope: 79 indexed file(s), whole-repo — see the `scope` key for the covered shape, or status for how it was derived.",
+    "scope": {
+     "source": "whole-repo",
+     "file_count": 79,
+     "top_levels": [
+      "docs",
+      "igorlm",
+      "tests"
+     ],
+     "extensions": [
+      ".md",
+      ".py"
+     ]
+    },
+    "token_hits": {
+     "clew": 66,
+     "session": 29,
+     "spawn": 9,
+     "timeout": 22,
+     "widget": 1
+    },
+    "target": "/repo"
+   }
+  },
+  "search_zero": {
+   "request": {
+    "tool": "search",
+    "args": {
+     "text": "digset",
+     "corpus": "symbols",
+     "limit": 25
+    }
+   },
+   "reply": {
+    "kind": "matching symbols",
+    "count": 0,
+    "results": [],
+    "subject": "digset",
+    "note": "No matching symbols for 'digset'. This IS a definitive empty result from the database, NOT an error and NOT a malformed call. Do not retry this query or fall back to guessing. Searched: names + @brief of function, variable, macro definition, typedef, enumeration, enumvalue; macro expansions; class/struct/union; the config symbols this repo gates on; file docs. NOT searched: markdown or Kconfig prose — that is search(corpus='prose'), where a conceptual phrase often lands. Scope: 79 indexed file(s), whole-repo — see the `scope` key for the covered shape, or status for how it was derived.",
+    "scope": {
+     "source": "whole-repo",
+     "file_count": 79,
+     "top_levels": [
+      "docs",
+      "igorlm",
+      "tests"
+     ],
+     "extensions": [
+      ".md",
+      ".py"
+     ]
+    },
+    "target": "/repo"
+   }
+  },
+  "search_files_only": {
+   "request": {
+    "tool": "search",
+    "args": {
+     "text": "clew",
+     "corpus": "symbols",
+     "limit": 25
+    }
+   },
+   "reply": {
+    "kind": "matching symbols",
+    "count": 5,
+    "results": [
+     {
+      "name": "igorlm/clew_state.py",
+      "kind": "file",
+      "file": "igorlm/clew_state.py",
+      "brief": "clew_state — the ONE interpretation of clew's on-disk registry and reply state. Shared by the daemon (server.py), the bash gate (a hook on system python3) and the test suites, so \"is this repo indexed\", \"how stale is it\" and \"did this call …",
+      "provenance": "file_doc"
+     },
+     {
+      "name": "tests/live_clew.py",
+      "kind": "file",
+      "file": "tests/live_clew.py",
+      "brief": "Manual integration tests for the clew bridge against the REAL stack: the local LLM behind the balancer (:1235) and the real clew index of THIS repository. Deliberately NOT named test_*.py — run-tests.sh must stay deterministic and …",
+      "provenance": "file_doc"
+     },
+     {
+      "name": "tests/test_clew_digest.py",
+      "kind": "file",
+      "file": "tests/test_clew_digest.py",
+      "brief": "Tests for clew_digest's grounding guarantees (2026-08-31). Measured failure that motivated these: asked about a symbol the index did not hold, clew_digest fed the model a 2.1 KB found:false stub and the model invented two source files with …",
+      "provenance": "file_doc"
+     },
+     {
+      "name": "tests/test_clew_explore.py",
+      "kind": "file",
+      "file": "tests/test_clew_explore.py",
+      "brief": "Tests for clew_explore — the local model drives clew (search / dossier / walk callers and callees) in a bounded loop over ONE clew-mcp session and returns one grounded answer. Pinned here: the tool-aware single turn (_chat_body / …",
+      "provenance": "file_doc"
+     },
+     {
+      "name": "tests/test_clew_state.py",
+      "kind": "file",
+      "file": "tests/test_clew_state.py",
+      "brief": "Tests for igorlm/clew_state.py — the ONE interpretation of clew's on-disk registry and status/query replies, shared by the daemon, the bash gate and these tests. Two defects motivated it (2026-10-07/09). Defect A: clew_digest on a …",
+      "provenance": "file_doc"
+     }
+    ],
+    "subject": "clew",
+    "target": "/repo"
+   },
+   "derived": "the recorded `clew` search, filtered to its file rows"
+  },
+  "dossier_dotted_not_found": {
+   "request": {
+    "tool": "dossier",
+    "args": {
+     "subject": "_ClewSession.call",
+     "depth": 1,
+     "max_body_lines": 5
+    }
+   },
+   "reply": {
+    "kind": "dossier",
+    "subject": "_ClewSession.call",
+    "found": false,
+    "note": "No dossier for '_ClewSession.call' in this index. This is a definitive negative from the database, NOT an error and NOT a malformed call. Before concluding the symbol does not exist, check `target` below names the repository you meant, and call status to see whether the index is stale.",
+    "target": "/repo"
+   }
+  },
+  "search_rows_call": {
+   "request": {
+    "tool": "search",
+    "args": {
+     "text": "call",
+     "corpus": "symbols",
+     "limit": 25
+    }
+   },
+   "reply": {
+    "kind": "matching symbols",
+    "count": 25,
+    "results": [
+     {
+      "name": "call",
+      "kind": "function",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "__call__",
+      "kind": "function",
+      "file": "tests/test_clew_explore.py"
+     },
+     {
+      "name": "_ab_calls",
+      "kind": "function",
+      "file": "tests/test_effectiveness.py",
+      "provenance": "ast"
+     },
+     {
+      "name": "_call_counters",
+      "kind": "function",
+      "file": "igorlm/eff_classify.py",
+      "provenance": "ast"
+     },
+     {
+      "name": "_call_facts",
+      "kind": "function",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "_call_increments",
+      "kind": "function",
+      "file": "igorlm/eff_classify.py",
+      "provenance": "ast"
+     },
+     {
+      "name": "_call_key",
+      "kind": "function",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "_call_metrics",
+      "kind": "function",
+      "file": "igorlm/eff_classify.py",
+      "provenance": "ast"
+     },
+     {
+      "name": "_call_record",
+      "kind": "function",
+      "file": "igorlm/eff_classify.py",
+      "provenance": "ast"
+     },
+     {
+      "name": "_call_row",
+      "kind": "function",
+      "file": "igorlm/effectiveness.py"
+     },
+     {
+      "name": "_calls",
+      "kind": "function",
+      "file": "igorlm/eff_classify.py",
+      "provenance": "ast"
+     },
+     {
+      "name": "_clew_call",
+      "kind": "function",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "_finish_call",
+      "kind": "function",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "_is_call",
+      "kind": "function",
+      "file": "igorlm/eff_classify.py",
+      "provenance": "ast"
+     },
+     {
+      "name": "_synthetic_call",
+      "kind": "function",
+      "file": "tests/test_eff_classify.py"
+     },
+     {
+      "name": "_vision_loaded_locally",
+      "kind": "function",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "a_month_with_calls_but_nothing_avoided_is_a_real_zero",
+      "kind": "function",
+      "file": "tests/test_cost_render.py"
+     },
+     {
+      "name": "ab03_the_evidence_arm_is_a_call_dimension_from_the_joined_row",
+      "kind": "function",
+      "file": "tests/test_eff_classify.py"
+     },
+     {
+      "name": "ab04_evidence_ab_splits_eligible_calls_by_their_ledger_arm",
+      "kind": "function",
+      "file": "tests/test_effectiveness.py",
+      "provenance": "ast"
+     },
+     {
+      "name": "both_views_call_the_offset_an_upper_bound",
+      "kind": "function",
+      "file": "tests/test_cost_render.py"
+     },
+     {
+      "name": "calls",
+      "kind": "function",
+      "file": "tests/test_eff_classify.py"
+     },
+     {
+      "name": "calls_of",
+      "kind": "function",
+      "file": "tests/test_effectiveness.py"
+     },
+     {
+      "name": "discover_classifies_every_shape_deterministically",
+      "kind": "function",
+      "file": "tests/test_transcripts.py"
+     },
+     {
+      "name": "ep_h03_about_one_call_in_five_is_held_out",
+      "kind": "function",
+      "file": "tests/test_evidence.py"
+     },
+     {
+      "name": "ep_h05_out_of_range_knobs_never_break_a_call",
+      "kind": "function",
+      "file": "tests/test_evidence.py"
+     }
+    ],
+    "subject": "call",
+    "target": "/repo"
+   }
+  },
+  "search_rows_contains_tie": {
+   "request": {
+    "tool": "search",
+    "args": {
+     "text": "_budget",
+     "corpus": "symbols",
+     "limit": 25
+    }
+   },
+   "reply": {
+    "kind": "matching symbols",
+    "count": 25,
+    "results": [
+     {
+      "name": "_budget_chars",
+      "kind": "function",
+      "file": "igorlm/gates/read_gate.py"
+     },
+     {
+      "name": "_budget_error",
+      "kind": "function",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "_budget_left",
+      "kind": "function",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "_explore_budget",
+      "kind": "function",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "_fetch_budget",
+      "kind": "function",
+      "file": "igorlm/view_policy.py"
+     },
+     {
+      "name": "_kept_by_byte_budget",
+      "kind": "function",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "_locate_budget",
+      "kind": "function",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "_refresh_budgets",
+      "kind": "function",
+      "file": "igorlm/balancer.py"
+     },
+     {
+      "name": "_vision_budget_s",
+      "kind": "function",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "ec_a17_a_blown_budget_fails_loud_and_grants_the_paths",
+      "kind": "function",
+      "file": "tests/test_locate_tool.py"
+     },
+     {
+      "name": "fast_call_sends_the_modes_fast_policy_without_think_budget",
+      "kind": "function",
+      "file": "tests/test_routing_mode.py"
+     },
+     {
+      "name": "m2_capped_command_is_killed_at_the_budget",
+      "kind": "function",
+      "file": "tests/test_vision_resolution.py"
+     },
+     {
+      "name": "m2_lms_timeout_is_the_smaller_of_its_own_and_the_budget",
+      "kind": "function",
+      "file": "tests/test_vision_resolution.py"
+     },
+     {
+      "name": "out_of_budget",
+      "kind": "function",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "rt06_budget_closes_the_request",
+      "kind": "function",
+      "file": "tests/live_vision.py"
+     },
+     {
+      "name": "smart_call_sends_the_modes_smart_policy_with_think_budget",
+      "kind": "function",
+      "file": "tests/test_routing_mode.py"
+     },
+     {
+      "name": "so_t21_one_verbatim_budget_for_the_block",
+      "kind": "function",
+      "file": "tests/test_search_hits.py"
+     },
+     {
+      "name": "t04_read_capped_takes_a_budget_and_is_unchanged_without_one",
+      "kind": "function",
+      "file": "tests/test_context_overflow.py"
+     },
+     {
+      "name": "t05_gather_takes_a_budget_and_is_unchanged_without_one",
+      "kind": "function",
+      "file": "tests/test_context_overflow.py"
+     },
+     {
+      "name": "t09_retention_keeps_total_raw_bytes_under_the_budget",
+      "kind": "function",
+      "file": "tests/test_context_overflow.py"
+     },
+     {
+      "name": "t09b_a_total_at_the_budget_is_kept_and_past_it_every_older_file_goes",
+      "kind": "function",
+      "file": "tests/test_context_overflow.py"
+     },
+     {
+      "name": "t18_only_a_prefill_engine_that_reasoned_gets_the_think_budget",
+      "kind": "function",
+      "file": "tests/test_served_engine.py"
+     },
+     {
+      "name": "t1_engine_argv_and_budget_honour_their_env_knobs",
+      "kind": "function",
+      "file": "tests/test_vision_resolution.py"
+     },
+     {
+      "name": "t31_evidence_cap_found_and_budget",
+      "kind": "function",
+      "file": "tests/test_clew_explore.py"
+     },
+     {
+      "name": "t32_evidence_budget_from_window",
+      "kind": "function",
+      "file": "tests/test_clew_explore.py"
+     }
+    ],
+    "subject": "_budget",
+    "target": "/repo"
+   }
+  },
+  "probe_budget_chars": {
+   "request": {
+    "tool": "dossier",
+    "args": {
+     "subject": "_budget_chars",
+     "kind": "function",
+     "depth": 1,
+     "max_body_lines": 3
+    }
+   },
+   "reply": {
+    "subject": "_budget_chars",
+    "subject_kind": "function",
+    "name": "_budget_chars",
+    "signature": "read_gate._budget_chars(health)",
+    "file": "igorlm/gates/read_gate.py",
+    "line_start": 65,
+    "line_end": 71,
+    "brief": "",
+    "version": "",
+    "kind": "function",
+    "static": false,
+    "liveness": "live",
+    "detail": "The local window in chars (the shell gate's integer formula), None when the daemon or the balancer does not answer.",
+    "provenance": null,
+    "candidates": [],
+    "threads": [],
+    "is_terminus": false,
+    "termini": [],
+    "requirements": [],
+    "covering_tests": [],
+    "callers": [
+     {
+      "name": "whole_file_reason",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     }
+    ],
+    "callees": [],
+    "writes": [],
+    "reads": [],
+    "overrides": [],
+    "overridden_by": [],
+    "body": {
+     "file": "igorlm/gates/read_gate.py",
+     "start_line": 65,
+     "end_line": 67,
+     "total_lines": 7,
+     "truncated": true,
+     "lines": [
+      "def _budget_chars(health):",
+      "    \"\"\"The local window in chars (the shell gate's integer formula), None when the daemon or",
+      "    the balancer does not answer.\"\"\""
+     ],
+     "anchor_mismatch": false
+    },
+    "gates_unplaceable": 0,
+    "callers_unresolved": 0,
+    "context_undecidable": 0,
+    "target": "/repo"
+   }
+  },
+  "probe_budget_error": {
+   "request": {
+    "tool": "dossier",
+    "args": {
+     "subject": "_budget_error",
+     "kind": "function",
+     "depth": 1,
+     "max_body_lines": 3
+    }
+   },
+   "reply": {
+    "subject": "_budget_error",
+    "subject_kind": "function",
+    "name": "_budget_error",
+    "signature": "igorlm.server._budget_error(stage, elapsed, budget)",
+    "file": "igorlm/server.py",
+    "line_start": 3218,
+    "line_end": 3224,
+    "brief": "",
+    "version": "",
+    "kind": "function",
+    "static": false,
+    "liveness": "live",
+    "detail": "FR-6's loud error: the stage the budget ran out in, and after how long.",
+    "provenance": null,
+    "candidates": [],
+    "threads": [],
+    "is_terminus": false,
+    "termini": [],
+    "requirements": [],
+    "covering_tests": [],
+    "callers": [
+     {
+      "name": "out_of_budget",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     }
+    ],
+    "callees": [],
+    "writes": [],
+    "reads": [],
+    "overrides": [],
+    "overridden_by": [],
+    "body": {
+     "file": "igorlm/server.py",
+     "start_line": 3218,
+     "end_line": 3220,
+     "total_lines": 7,
+     "truncated": true,
+     "lines": [
+      "def _budget_error(stage, elapsed, budget):",
+      "    \"\"\"FR-6's loud error: the stage the budget ran out in, and after how long.\"\"\"",
+      "    return (f\"IGORLM ERROR: describe_image ran out of its {budget:.0f} s budget at stage \""
+     ],
+     "anchor_mismatch": false
+    },
+    "gates_unplaceable": 0,
+    "callers_unresolved": 1,
+    "context_undecidable": 0,
+    "target": "/repo"
+   }
+  },
+  "probe_budget_left": {
+   "request": {
+    "tool": "dossier",
+    "args": {
+     "subject": "_budget_left",
+     "kind": "function",
+     "depth": 1,
+     "max_body_lines": 3
+    }
+   },
+   "reply": {
+    "subject": "_budget_left",
+    "subject_kind": "function",
+    "name": "_budget_left",
+    "signature": "igorlm.server._budget_left(t0, budget, now=None)",
+    "file": "igorlm/server.py",
+    "line_start": 3212,
+    "line_end": 3217,
+    "brief": "",
+    "version": "",
+    "kind": "function",
+    "static": false,
+    "liveness": "live",
+    "detail": "Seconds left of a budget that started at monotonic time t0; never negative.",
+    "provenance": null,
+    "candidates": [],
+    "threads": [
+     {
+      "id": 3,
+      "name": "igorlm-stack-resolve",
+      "kind": "pthread",
+      "entry": "_resolve_stack",
+      "source": "ast_spawn",
+      "confidence": "medium",
+      "member_count": 104,
+      "spawn_file": "igorlm/server.py",
+      "spawn_line": 2474,
+      "spawn_function": "_kick_stack_resolution"
+     },
+     {
+      "id": 4,
+      "name": "igorlm-vision-resolve",
+      "kind": "pthread",
+      "entry": "_resolve_vision",
+      "source": "ast_spawn",
+      "confidence": "medium",
+      "member_count": 59,
+      "spawn_file": "igorlm/server.py",
+      "spawn_line": 2043,
+      "spawn_function": "_kick_vision_resolution"
+     }
+    ],
+    "is_terminus": false,
+    "termini": [],
+    "requirements": [],
+    "covering_tests": [],
+    "callers": [
+     {
+      "name": "left",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     }
+    ],
+    "callees": [],
+    "writes": [],
+    "reads": [],
+    "overrides": [],
+    "overridden_by": [],
+    "body": {
+     "file": "igorlm/server.py",
+     "start_line": 3212,
+     "end_line": 3214,
+     "total_lines": 6,
+     "truncated": true,
+     "lines": [
+      "def _budget_left(t0, budget, now=None):",
+      "    \"\"\"Seconds left of a budget that started at monotonic time t0; never negative.\"\"\"",
+      "    now = time.monotonic() if now is None else now"
+     ],
+     "anchor_mismatch": false
+    },
+    "gates_unplaceable": 0,
+    "callers_unresolved": 2,
+    "context_undecidable": 0,
+    "target": "/repo"
+   }
+  },
+  "probe_explore_budget": {
+   "request": {
+    "tool": "dossier",
+    "args": {
+     "subject": "_explore_budget",
+     "kind": "function",
+     "depth": 1,
+     "max_body_lines": 3
+    }
+   },
+   "reply": {
+    "subject": "_explore_budget",
+    "subject_kind": "function",
+    "name": "_explore_budget",
+    "signature": "igorlm.server._explore_budget(question, max_steps)",
+    "file": "igorlm/server.py",
+    "line_start": 4946,
+    "line_end": 4952,
+    "brief": "",
+    "version": "",
+    "kind": "function",
+    "static": false,
+    "liveness": "live",
+    "detail": "Total evidence chars one exploration may feed: the configured cap, never more than the local window leaves after the reserve, never negative.",
+    "provenance": null,
+    "candidates": [],
+    "threads": [],
+    "is_terminus": false,
+    "termini": [],
+    "requirements": [],
+    "covering_tests": [],
+    "callers": [
+     {
+      "name": "__init__",
+      "source": "ast",
+      "confidence": "resolved",
+      "edge_class": "call"
+     }
+    ],
+    "callees": [
+     {
+      "name": "_env_int",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "_explore_reserve",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "_max_input_chars",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     }
+    ],
+    "writes": [],
+    "reads": [],
+    "overrides": [],
+    "overridden_by": [],
+    "body": {
+     "file": "igorlm/server.py",
+     "start_line": 4946,
+     "end_line": 4948,
+     "total_lines": 7,
+     "truncated": true,
+     "lines": [
+      "def _explore_budget(question, max_steps):",
+      "    \"\"\"Total evidence chars one exploration may feed: the configured cap, never more than",
+      "    the local window leaves after the reserve, never negative.\"\"\""
+     ],
+     "anchor_mismatch": false
+    },
+    "gates_unplaceable": 0,
+    "callers_unresolved": 4,
+    "context_undecidable": 0,
+    "target": "/repo"
+   }
+  },
+  "probe_fetch_budget": {
+   "request": {
+    "tool": "dossier",
+    "args": {
+     "subject": "_fetch_budget",
+     "kind": "function",
+     "depth": 1,
+     "max_body_lines": 3
+    }
+   },
+   "reply": {
+    "subject": "_fetch_budget",
+    "subject_kind": "function",
+    "name": "_fetch_budget",
+    "signature": "igorlm.view_policy.Health._fetch_budget(self)",
+    "file": "igorlm/view_policy.py",
+    "line_start": 509,
+    "line_end": 520,
+    "brief": "",
+    "version": "",
+    "kind": "function",
+    "static": false,
+    "liveness": "live",
+    "detail": "",
+    "provenance": null,
+    "candidates": [],
+    "threads": [],
+    "is_terminus": false,
+    "termini": [],
+    "requirements": [],
+    "covering_tests": [],
+    "callers": [
+     {
+      "name": "budget_tokens",
+      "source": "ast_member",
+      "confidence": "resolved",
+      "edge_class": "call"
+     }
+    ],
+    "callees": [],
+    "writes": [],
+    "reads": [],
+    "overrides": [],
+    "overridden_by": [],
+    "body": {
+     "file": "igorlm/view_policy.py",
+     "start_line": 509,
+     "end_line": 511,
+     "total_lines": 12,
+     "truncated": true,
+     "lines": [
+      "    def _fetch_budget(self):",
+      "        import http.client                      # deny paths only: keeps the allow path fast",
+      "        import urllib.request"
+     ],
+     "anchor_mismatch": false
+    },
+    "gates_unplaceable": 0,
+    "callers_unresolved": 0,
+    "context_undecidable": 0,
+    "target": "/repo"
+   }
+  },
+  "probe_igorlm_balancer_main": {
+   "request": {
+    "tool": "dossier",
+    "args": {
+     "subject": "main",
+     "qualified": "igorlm.balancer.main",
+     "depth": 1,
+     "max_body_lines": 3
+    }
+   },
+   "reply": {
+    "subject": "main",
+    "subject_kind": "function",
+    "name": "main",
+    "signature": "igorlm.balancer.main()",
+    "file": "igorlm/balancer.py",
+    "line_start": 700,
+    "line_end": 730,
+    "brief": "",
+    "version": "",
+    "kind": "function",
+    "static": false,
+    "liveness": "live",
+    "detail": "",
+    "provenance": null,
+    "candidates": [
+     {
+      "signature": "igorlm.balancer.main",
+      "file": "igorlm/balancer.py",
+      "line_start": 700,
+      "has_body": true,
+      "qualified": "igorlm.balancer.main"
+     },
+     {
+      "signature": "igorlm.effectiveness.main",
+      "file": "igorlm/effectiveness.py",
+      "line_start": 2140,
+      "has_body": true,
+      "qualified": "igorlm.effectiveness.main"
+     },
+     {
+      "signature": "igorlm.routing_mode.main",
+      "file": "igorlm/routing_mode.py",
+      "line_start": 198,
+      "has_body": true,
+      "qualified": "igorlm.routing_mode.main"
+     },
+     {
+      "signature": "subagent_brief.main",
+      "file": "igorlm/gates/subagent_brief.py",
+      "line_start": 123,
+      "has_body": true,
+      "qualified": "subagent_brief.main"
+     },
+     {
+      "signature": "igorlm.ledger_stats.main",
+      "file": "igorlm/ledger_stats.py",
+      "line_start": 310,
+      "has_body": true,
+      "qualified": "igorlm.ledger_stats.main"
+     },
+     {
+      "signature": "igorlm.performance.main",
+      "file": "igorlm/performance.py",
+      "line_start": 477,
+      "has_body": true,
+      "qualified": "igorlm.performance.main"
+     },
+     {
+      "signature": "bash_gate.main",
+      "file": "igorlm/gates/bash_gate.py",
+      "line_start": 350,
+      "has_body": true,
+      "qualified": "bash_gate.main"
+     },
+     {
+      "signature": "read_gate.main",
+      "file": "igorlm/gates/read_gate.py",
+      "line_start": 116,
+      "has_body": true,
+      "qualified": "read_gate.main"
+     }
+    ],
+    "threads": [],
+    "is_terminus": false,
+    "termini": [],
+    "requirements": [],
+    "covering_tests": [],
+    "callers": [],
+    "callees": [
+     {
+      "name": "_refresh_budgets",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "probe",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     }
+    ],
+    "writes": [],
+    "reads": [],
+    "overrides": [],
+    "overridden_by": [],
+    "body": {
+     "file": "igorlm/balancer.py",
+     "start_line": 700,
+     "end_line": 702,
+     "total_lines": 31,
+     "truncated": true,
+     "lines": [
+      "def main():",
+      "    ap = argparse.ArgumentParser()",
+      "    ap.add_argument(\"--port\", type=int, default=1235)"
+     ],
+     "anchor_mismatch": false
+    },
+    "external_callees": [
+     {
+      "name": "ThreadingHTTPServer",
+      "call_lines": [
+       722
+      ]
+     }
+    ],
+    "gates_unplaceable": 0,
+    "callers_unresolved": 0,
+    "context_undecidable": 0,
+    "candidates_limited": {
+     "reason": "`candidates` is capped at 8 identities by policy, not by response size",
+     "adjusted": {
+      "candidates": "13 -> 8"
+     },
+     "total_available": 13,
+     "how_to_narrow": "The listed rows are a SAMPLE, not the identity set. Narrow by file or re-ask with `qualified=` set to the signature you mean; `search` can enumerate the rest."
+    },
+    "target": "/repo"
+   }
+  },
+  "probe_igorlm_routing_mode_main": {
+   "request": {
+    "tool": "dossier",
+    "args": {
+     "subject": "main",
+     "qualified": "igorlm.routing_mode.main",
+     "depth": 1,
+     "max_body_lines": 3
+    }
+   },
+   "reply": {
+    "subject": "main",
+    "subject_kind": "function",
+    "name": "main",
+    "signature": "igorlm.routing_mode.main(argv)",
+    "file": "igorlm/routing_mode.py",
+    "line_start": 198,
+    "line_end": 225,
+    "brief": "",
+    "version": "",
+    "kind": "function",
+    "static": false,
+    "liveness": "live",
+    "detail": "",
+    "provenance": null,
+    "candidates": [
+     {
+      "signature": "igorlm.balancer.main",
+      "file": "igorlm/balancer.py",
+      "line_start": 700,
+      "has_body": true,
+      "qualified": "igorlm.balancer.main"
+     },
+     {
+      "signature": "igorlm.effectiveness.main",
+      "file": "igorlm/effectiveness.py",
+      "line_start": 2140,
+      "has_body": true,
+      "qualified": "igorlm.effectiveness.main"
+     },
+     {
+      "signature": "igorlm.routing_mode.main",
+      "file": "igorlm/routing_mode.py",
+      "line_start": 198,
+      "has_body": true,
+      "qualified": "igorlm.routing_mode.main"
+     },
+     {
+      "signature": "subagent_brief.main",
+      "file": "igorlm/gates/subagent_brief.py",
+      "line_start": 123,
+      "has_body": true,
+      "qualified": "subagent_brief.main"
+     },
+     {
+      "signature": "igorlm.ledger_stats.main",
+      "file": "igorlm/ledger_stats.py",
+      "line_start": 310,
+      "has_body": true,
+      "qualified": "igorlm.ledger_stats.main"
+     },
+     {
+      "signature": "igorlm.performance.main",
+      "file": "igorlm/performance.py",
+      "line_start": 477,
+      "has_body": true,
+      "qualified": "igorlm.performance.main"
+     },
+     {
+      "signature": "bash_gate.main",
+      "file": "igorlm/gates/bash_gate.py",
+      "line_start": 350,
+      "has_body": true,
+      "qualified": "bash_gate.main"
+     },
+     {
+      "signature": "read_gate.main",
+      "file": "igorlm/gates/read_gate.py",
+      "line_start": 116,
+      "has_body": true,
+      "qualified": "read_gate.main"
+     }
+    ],
+    "threads": [],
+    "is_terminus": false,
+    "termini": [],
+    "requirements": [],
+    "covering_tests": [],
+    "callers": [],
+    "callees": [
+     {
+      "name": "available",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "read_mode",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "unavailable_reason",
+      "source": "ast",
+      "confidence": "resolved",
+      "edge_class": "call"
+     },
+     {
+      "name": "write_mode",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     }
+    ],
+    "writes": [],
+    "reads": [],
+    "overrides": [],
+    "overridden_by": [],
+    "body": {
+     "file": "igorlm/routing_mode.py",
+     "start_line": 198,
+     "end_line": 200,
+     "total_lines": 28,
+     "truncated": true,
+     "lines": [
+      "def main(argv):",
+      "    cmd = argv[1] if len(argv) > 1 else \"get\"",
+      "    if cmd == \"get\":"
+     ],
+     "anchor_mismatch": false
+    },
+    "gates_unplaceable": 0,
+    "callers_unresolved": 0,
+    "context_undecidable": 0,
+    "candidates_limited": {
+     "reason": "`candidates` is capped at 8 identities by policy, not by response size",
+     "adjusted": {
+      "candidates": "13 -> 8"
+     },
+     "total_available": 13,
+     "how_to_narrow": "The listed rows are a SAMPLE, not the identity set. Narrow by file or re-ask with `qualified=` set to the signature you mean; `search` can enumerate the rest."
+    },
+    "target": "/repo"
+   }
+  },
+  "probe_subagent_brief_main": {
+   "request": {
+    "tool": "dossier",
+    "args": {
+     "subject": "main",
+     "qualified": "subagent_brief.main",
+     "depth": 1,
+     "max_body_lines": 3
+    }
+   },
+   "reply": {
+    "subject": "main",
+    "subject_kind": "function",
+    "name": "main",
+    "signature": "subagent_brief.main()",
+    "file": "igorlm/gates/subagent_brief.py",
+    "line_start": 123,
+    "line_end": 136,
+    "brief": "",
+    "version": "",
+    "kind": "function",
+    "static": false,
+    "liveness": "live",
+    "detail": "Brief (maybe), then log. Always returns 0; prints the whole payload or nothing.",
+    "provenance": null,
+    "candidates": [
+     {
+      "signature": "igorlm.balancer.main",
+      "file": "igorlm/balancer.py",
+      "line_start": 700,
+      "has_body": true,
+      "qualified": "igorlm.balancer.main"
+     },
+     {
+      "signature": "igorlm.effectiveness.main",
+      "file": "igorlm/effectiveness.py",
+      "line_start": 2140,
+      "has_body": true,
+      "qualified": "igorlm.effectiveness.main"
+     },
+     {
+      "signature": "igorlm.routing_mode.main",
+      "file": "igorlm/routing_mode.py",
+      "line_start": 198,
+      "has_body": true,
+      "qualified": "igorlm.routing_mode.main"
+     },
+     {
+      "signature": "subagent_brief.main",
+      "file": "igorlm/gates/subagent_brief.py",
+      "line_start": 123,
+      "has_body": true,
+      "qualified": "subagent_brief.main"
+     },
+     {
+      "signature": "igorlm.ledger_stats.main",
+      "file": "igorlm/ledger_stats.py",
+      "line_start": 310,
+      "has_body": true,
+      "qualified": "igorlm.ledger_stats.main"
+     },
+     {
+      "signature": "igorlm.performance.main",
+      "file": "igorlm/performance.py",
+      "line_start": 477,
+      "has_body": true,
+      "qualified": "igorlm.performance.main"
+     },
+     {
+      "signature": "bash_gate.main",
+      "file": "igorlm/gates/bash_gate.py",
+      "line_start": 350,
+      "has_body": true,
+      "qualified": "bash_gate.main"
+     },
+     {
+      "signature": "read_gate.main",
+      "file": "igorlm/gates/read_gate.py",
+      "line_start": 116,
+      "has_body": true,
+      "qualified": "read_gate.main"
+     }
+    ],
+    "threads": [],
+    "is_terminus": false,
+    "termini": [],
+    "requirements": [],
+    "covering_tests": [],
+    "callers": [],
+    "callees": [
+     {
+      "name": "_emit",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "_log",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "_read_doc",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "_read_input",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "_silence_stdout",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "decide",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     }
+    ],
+    "writes": [],
+    "reads": [],
+    "overrides": [],
+    "overridden_by": [],
+    "body": {
+     "file": "igorlm/gates/subagent_brief.py",
+     "start_line": 123,
+     "end_line": 125,
+     "total_lines": 14,
+     "truncated": true,
+     "lines": [
+      "def main():",
+      "    \"\"\"Brief (maybe), then log. Always returns 0; prints the whole payload or nothing.\"\"\"",
+      "    try:"
+     ],
+     "anchor_mismatch": false
+    },
+    "gates_unplaceable": 0,
+    "callers_unresolved": 0,
+    "context_undecidable": 0,
+    "candidates_limited": {
+     "reason": "`candidates` is capped at 8 identities by policy, not by response size",
+     "adjusted": {
+      "candidates": "13 -> 8"
+     },
+     "total_available": 13,
+     "how_to_narrow": "The listed rows are a SAMPLE, not the identity set. Narrow by file or re-ask with `qualified=` set to the signature you mean; `search` can enumerate the rest."
+    },
+    "target": "/repo"
+   }
+  },
+  "probe_igorlm_ledger_stats_main": {
+   "request": {
+    "tool": "dossier",
+    "args": {
+     "subject": "main",
+     "qualified": "igorlm.ledger_stats.main",
+     "depth": 1,
+     "max_body_lines": 3
+    }
+   },
+   "reply": {
+    "subject": "main",
+    "subject_kind": "function",
+    "name": "main",
+    "signature": "igorlm.ledger_stats.main(argv)",
+    "file": "igorlm/ledger_stats.py",
+    "line_start": 310,
+    "line_end": 323,
+    "brief": "",
+    "version": "",
+    "kind": "function",
+    "static": false,
+    "liveness": "live",
+    "detail": "`igorlmctl savings`. Returns the exit code.",
+    "provenance": null,
+    "candidates": [
+     {
+      "signature": "igorlm.balancer.main",
+      "file": "igorlm/balancer.py",
+      "line_start": 700,
+      "has_body": true,
+      "qualified": "igorlm.balancer.main"
+     },
+     {
+      "signature": "igorlm.effectiveness.main",
+      "file": "igorlm/effectiveness.py",
+      "line_start": 2140,
+      "has_body": true,
+      "qualified": "igorlm.effectiveness.main"
+     },
+     {
+      "signature": "igorlm.routing_mode.main",
+      "file": "igorlm/routing_mode.py",
+      "line_start": 198,
+      "has_body": true,
+      "qualified": "igorlm.routing_mode.main"
+     },
+     {
+      "signature": "subagent_brief.main",
+      "file": "igorlm/gates/subagent_brief.py",
+      "line_start": 123,
+      "has_body": true,
+      "qualified": "subagent_brief.main"
+     },
+     {
+      "signature": "igorlm.ledger_stats.main",
+      "file": "igorlm/ledger_stats.py",
+      "line_start": 310,
+      "has_body": true,
+      "qualified": "igorlm.ledger_stats.main"
+     },
+     {
+      "signature": "igorlm.performance.main",
+      "file": "igorlm/performance.py",
+      "line_start": 477,
+      "has_body": true,
+      "qualified": "igorlm.performance.main"
+     },
+     {
+      "signature": "bash_gate.main",
+      "file": "igorlm/gates/bash_gate.py",
+      "line_start": 350,
+      "has_body": true,
+      "qualified": "bash_gate.main"
+     },
+     {
+      "signature": "read_gate.main",
+      "file": "igorlm/gates/read_gate.py",
+      "line_start": 116,
+      "has_body": true,
+      "qualified": "read_gate.main"
+     }
+    ],
+    "threads": [],
+    "is_terminus": false,
+    "termini": [],
+    "requirements": [],
+    "covering_tests": [],
+    "callers": [],
+    "callees": [
+     {
+      "name": "ledger_path",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "read_rows",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "savings_text",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     }
+    ],
+    "writes": [],
+    "reads": [],
+    "overrides": [],
+    "overridden_by": [],
+    "body": {
+     "file": "igorlm/ledger_stats.py",
+     "start_line": 310,
+     "end_line": 312,
+     "total_lines": 14,
+     "truncated": true,
+     "lines": [
+      "def main(argv):",
+      "    \"\"\"`igorlmctl savings`. Returns the exit code.\"\"\"",
+      "    if argv[1:] != [\"--savings\"]:"
+     ],
+     "anchor_mismatch": false
+    },
+    "gates_unplaceable": 0,
+    "callers_unresolved": 0,
+    "context_undecidable": 0,
+    "candidates_limited": {
+     "reason": "`candidates` is capped at 8 identities by policy, not by response size",
+     "adjusted": {
+      "candidates": "13 -> 8"
+     },
+     "total_available": 13,
+     "how_to_narrow": "The listed rows are a SAMPLE, not the identity set. Narrow by file or re-ask with `qualified=` set to the signature you mean; `search` can enumerate the rest."
+    },
+    "target": "/repo"
+   }
+  },
+  "search_rows_tie_five": {
+   "request": {
+    "tool": "search",
+    "args": {
+     "text": "_budget",
+     "corpus": "symbols",
+     "limit": 25
+    }
+   },
+   "reply": {
+    "kind": "matching symbols",
+    "count": 5,
+    "results": [
+     {
+      "name": "_budget_chars",
+      "kind": "function",
+      "file": "igorlm/gates/read_gate.py"
+     },
+     {
+      "name": "_budget_error",
+      "kind": "function",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "_budget_left",
+      "kind": "function",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "_explore_budget",
+      "kind": "function",
+      "file": "igorlm/server.py"
+     },
+     {
+      "name": "_fetch_budget",
+      "kind": "function",
+      "file": "igorlm/view_policy.py"
+     }
+    ],
+    "subject": "_budget",
+    "target": "/repo"
+   },
+   "derived": "the recorded `_budget` search (search_rows_contains_tie), cut to its first 5 rows"
+  },
+  "dossier_ambiguous_five": {
+   "request": {
+    "tool": "dossier",
+    "args": {
+     "subject": "main",
+     "depth": 1,
+     "max_body_lines": 5
+    }
+   },
+   "reply": {
+    "subject": "main",
+    "subject_kind": "function",
+    "name": "main",
+    "signature": "igorlm.balancer.main()",
+    "file": "igorlm/balancer.py",
+    "line_start": 700,
+    "line_end": 730,
+    "brief": "",
+    "version": "",
+    "kind": "function",
+    "static": false,
+    "liveness": "live",
+    "detail": "",
+    "provenance": null,
+    "candidates": [
+     {
+      "signature": "igorlm.balancer.main",
+      "file": "igorlm/balancer.py",
+      "line_start": 700,
+      "has_body": true,
+      "qualified": "igorlm.balancer.main"
+     },
+     {
+      "signature": "igorlm.effectiveness.main",
+      "file": "igorlm/effectiveness.py",
+      "line_start": 2041,
+      "has_body": true,
+      "qualified": "igorlm.effectiveness.main"
+     },
+     {
+      "signature": "igorlm.routing_mode.main",
+      "file": "igorlm/routing_mode.py",
+      "line_start": 198,
+      "has_body": true,
+      "qualified": "igorlm.routing_mode.main"
+     },
+     {
+      "signature": "subagent_brief.main",
+      "file": "igorlm/gates/subagent_brief.py",
+      "line_start": 123,
+      "has_body": true,
+      "qualified": "subagent_brief.main"
+     },
+     {
+      "signature": "igorlm.ledger_stats.main",
+      "file": "igorlm/ledger_stats.py",
+      "line_start": 310,
+      "has_body": true,
+      "qualified": "igorlm.ledger_stats.main"
+     }
+    ],
+    "threads": [],
+    "is_terminus": false,
+    "termini": [],
+    "requirements": [],
+    "covering_tests": [],
+    "callers": [],
+    "callees": [
+     {
+      "name": "_refresh_budgets",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     },
+     {
+      "name": "probe",
+      "source": "doxygen_sqlite",
+      "confidence": "exact",
+      "edge_class": "call"
+     }
+    ],
+    "writes": [],
+    "reads": [],
+    "overrides": [],
+    "overridden_by": [],
+    "body": {
+     "file": "igorlm/balancer.py",
+     "start_line": 700,
+     "end_line": 704,
+     "total_lines": 31,
+     "truncated": true,
+     "lines": [
+      "def main():",
+      "    ap = argparse.ArgumentParser()",
+      "    ap.add_argument(\"--port\", type=int, default=1235)",
+      "    ap.add_argument(\"--status\", action=\"store_true\")",
+      "    a = ap.parse_args()"
+     ],
+     "anchor_mismatch": false
+    },
+    "external_callees": [
+     {
+      "name": "ThreadingHTTPServer",
+      "call_lines": [
+       722
+      ]
+     }
+    ],
+    "gates_unplaceable": 0,
+    "callers_unresolved": 0,
+    "context_undecidable": 0,
+    "target": "/repo"
+   },
+   "derived": "dossier_ambiguous_many with its candidates cut to the first 5 and no candidates_limited"
+  }
+ }
+}

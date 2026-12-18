@@ -1,0 +1,2 @@
+{"id": "run-loc-1", "tool": "locate", "size_class": "S", "args": {"paths": ["sources/notes.py"], "question": "Where is the restock threshold computed?"}, "checks": [{"kind": "anchor", "file": "sources/notes.py", "lines": [8], "acceptable": [6]}]}
+{"id": "run-loc-2", "tool": "locate", "size_class": "S", "args": {"paths": ["sources/notes.py"], "question": "Where is the retry limit set?"}, "checks": [{"kind": "anchor", "file": "sources/notes.py", "lines": [3]}]}

@@ -1,0 +1,627 @@
+"""The one place that knows systemd (feature_dashboard NFR-5).
+
+Every new module asks this one about IgorLM's user units, so feature_cross_platform's
+ServiceBackend later replaces this body and none of its callers. Stdlib only, and it imports on
+every OS: off Linux (or with no `systemctl` on PATH) each function answers with a reason that
+starts "unsupported" or names the missing tool, and runs nothing.
+
+  unit_facts(unit)    what `systemctl --user show` says: loaded, active, ExecStart's argv,
+                      MainPID and when the unit last entered active (the launcher's facts)
+  managed_self()      whether this process is the daemon unit's MainPID, with the reason when
+                      not (Phase 2's restart route refuses a daemon systemd did not start)
+  restart_self()      `systemctl --user --no-block restart <daemon unit>`: queued, so the caller
+                      can still answer before systemd stops it. A SIGTERM exit of that
+                      systemctl is "queued" too: see "The caller inside its own unit" below
+  start(unit)         `systemctl --user start <unit>` (the launcher, for a unit that is down)
+  is_enabled(unit)    `systemctl --user is-enabled <unit>`: whether the unit starts at login
+  set_enabled(unit, on)
+                      `systemctl --user enable|disable <unit>`, never --now: the unit's
+                      start-at-login link only, so the running daemon is never stopped
+  start_at_login()    is_enabled() of login_units() (the balancer, then the daemon): Home's
+                      "Start IgorLM at login" switch (feature_dashboard FR-23)
+  set_start_at_login(on)
+                      set_enabled() on each of login_units(); when one fails, the units it had
+                      already changed are changed back, so a failure leaves the state as it was
+                      (EC-32)
+  stop_units(units)   one `systemctl --user --no-block stop <unit>` per unit, the daemon's own
+                      unit last
+  stop_self()         stop_units() of the balancer, then the daemon (Stop IgorLM, FR-30)
+  run_transient(unit, command)
+                      `systemd-run --user --unit=<unit> --collect ... -- <command>`: the command
+                      runs in a transient user unit of its own, OUTSIDE the caller's cgroup, so
+                      a stop or restart of the caller's unit never reaches it (Home's Update
+                      button, feature_dashboard Phase 9 FR-51: `igorlmctl update` restarts
+                      igorlm.service, which would kill a child of the daemon mid-install)
+  manager_environment()
+                      `systemctl --user show-environment` (read only): the environment the user
+                      manager gives its units, where a desktop session's SSH agent is found
+  transient_status(unit)
+                      `systemctl --user show <unit> -p LoadState -p ActiveState -p Result
+                      -p ExecMainStatus` (read only): whether it still runs, and how it ended
+
+The caller inside its own unit (bug_daemon_slow_stop H1): the daemon runs systemctl as its child,
+so that systemctl is in igorlm.service's cgroup. Once systemd has answered the daemon unit's
+StopUnit (or RestartUnit) it starts the job, and the job SIGTERMs every process in the cgroup,
+systemctl included. Two rules follow. A call on the daemon's own unit is always the LAST call, in
+a call of its own, because nothing after it is sure to be sent (one `stop igorlm.service
+igorlm-balancer.service` never stopped the balancer). And a SIGTERM exit (-15) of that last
+call means systemd took the job and is now stopping this process: it is reported as queued
+(SELF_STOP_QUEUED), not as a failure. A -15 of any other call is a failure.
+
+The unit names are igorlm.service and igorlm-balancer.service, or IGORLM_DAEMON_UNIT and
+IGORLM_BALANCER_UNIT (the daemon already reads the latter), so a test can point every call at
+a unit that does not exist.
+"""
+import dataclasses
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+DAEMON_UNIT = "igorlm.service"
+BALANCER_UNIT = "igorlm-balancer.service"
+DAEMON_UNIT_ENV = "IGORLM_DAEMON_UNIT"
+BALANCER_UNIT_ENV = "IGORLM_BALANCER_UNIT"
+SYSTEMCTL = "systemctl"
+SYSTEMD_RUN = "systemd-run"
+SHOW_TIMEOUT_S = 10.0          # a read of a few properties
+START_TIMEOUT_S = 60.0         # Type=simple units: start returns once the process is spawned
+RESTART_TIMEOUT_S = 10.0       # --no-block: only queues the job
+ENABLE_TIMEOUT_S = 30.0        # enable/disable: writes the unit's symlinks, then reloads
+RUN_TIMEOUT_S = 30.0           # systemd-run returns once the transient unit has started
+ENABLED = "enabled"            # the one is-enabled state that starts a unit at the next login
+ACTIVE_STATES = frozenset({"active", "activating", "reloading"})
+SHOW_PROPERTIES = ("LoadState", "ActiveState", "ExecStart", "ActiveEnterTimestampMonotonic",
+                   "MainPID")
+SELF_STOP_QUEUED = "queued; this process is being stopped"   # the own unit's call died by -15
+TRANSIENT_PROPERTIES = ("LoadState", "ActiveState", "Result", "ExecMainStatus")
+# A transient unit still runs in these states: "deactivating" is its process being stopped.
+TRANSIENT_RUNNING_STATES = ACTIVE_STATES | {"deactivating"}
+
+
+@dataclasses.dataclass(frozen=True)
+class UnitFacts:
+    """One user unit as systemd reports it.
+
+    Attributes:
+        unit: The unit name.
+        loaded: LoadState is "loaded" (False for a unit that is not installed).
+        load_state: The raw LoadState ("not-found", "masked", ...; "" when unknown).
+        active: ActiveState is active, activating or reloading.
+        state: The raw ActiveState ("" when it could not be read).
+        exec_argv: ExecStart's argv, () when unknown.
+        started: Wall-clock seconds when the unit last entered active, or None.
+        main_pid: The unit's MainPID, or None when it has none.
+        error: Why the facts could not be read (unsupported platform, no systemctl, a failed
+            call), else None.
+    """
+    unit: str
+    loaded: bool = False
+    load_state: str = ""
+    active: bool = False
+    state: str = ""
+    exec_argv: tuple[str, ...] = ()
+    started: float | None = None
+    main_pid: int | None = None
+    error: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class Managed:
+    """Whether this process is the daemon unit's main process, and why not when it is not."""
+    managed: bool
+    reason: str | None
+
+
+@dataclasses.dataclass(frozen=True)
+class Outcome:
+    """The result of a start or restart: ok, the argv that was (or would have been) run, and
+    systemctl's message or the reason nothing ran."""
+    ok: bool
+    argv: tuple[str, ...]
+    message: str
+
+
+@dataclasses.dataclass(frozen=True)
+class TransientStatus:
+    """A transient unit (run_transient()) as systemd reports it.
+
+    Attributes:
+        unit: The unit name (with its .service suffix).
+        loaded: LoadState is "loaded". An ended unit started with --collect is unloaded at
+            once, so it reads "not-found": not loaded, not active.
+        load_state: The raw LoadState ("" when unknown).
+        active: Its process still runs (TRANSIENT_RUNNING_STATES).
+        state: The raw ActiveState ("" when unknown).
+        result: The raw Result ("success", "exit-code", "timeout", "signal", ...; "" when
+            unknown).
+        exit_status: ExecMainStatus, the main process's exit code, or None when unknown. Only
+            meaningful once the unit is no longer active.
+        error: Why the status could not be read, else None.
+    """
+    unit: str
+    loaded: bool = False
+    load_state: str = ""
+    active: bool = False
+    state: str = ""
+    result: str = ""
+    exit_status: int | None = None
+    error: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class Enabled:
+    """Whether one user unit starts at login, as `systemctl --user is-enabled` says.
+
+    Attributes:
+        unit: The unit name.
+        state: is-enabled's word ("enabled", "disabled", "masked", "not-found", ...; "" when it
+            could not be read).
+        enabled: state is "enabled" ("enabled-runtime" ends with the session, so it is not).
+        error: Why the state could not be read, else None.
+    """
+    unit: str
+    state: str = ""
+    enabled: bool = False
+    error: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class AtLogin:
+    """Whether IgorLM starts at login: on only when every one of its units is enabled.
+
+    Attributes:
+        units: Each unit's Enabled, in login_units() order.
+        enabled: Every unit is enabled (False when any could not be read).
+        error: The first unit's read error, else None.
+    """
+    units: tuple[Enabled, ...]
+    enabled: bool
+    error: str | None
+
+
+def daemon_unit() -> str:
+    """The daemon's unit name: IGORLM_DAEMON_UNIT, else igorlm.service."""
+    return os.environ.get(DAEMON_UNIT_ENV) or DAEMON_UNIT
+
+
+def balancer_unit() -> str:
+    """The balancer's unit name: IGORLM_BALANCER_UNIT, else igorlm-balancer.service."""
+    return os.environ.get(BALANCER_UNIT_ENV) or BALANCER_UNIT
+
+
+def login_units() -> tuple[str, str]:
+    """The units start at login covers: the balancer first, then the daemon (launch's order)."""
+    return balancer_unit(), daemon_unit()
+
+
+def unsupported_reason(platform: str | None = None) -> str | None:
+    """Why this host cannot control IgorLM's units, or None when it can.
+
+    Args:
+        platform: A sys.platform value; defaults to this interpreter's.
+    """
+    platform = sys.platform if platform is None else platform
+    if not platform.startswith("linux"):
+        return f"unsupported: service control needs systemd, and this is {platform}"
+    if shutil.which(SYSTEMCTL) is None:
+        return "systemctl not found on PATH: service control needs systemd's user manager"
+    return None
+
+
+def _exec(args: list[str], timeout: float) -> subprocess.CompletedProcess[str] | str:
+    """Run `args` (args[0], systemctl or systemd-run, resolved on PATH now): the finished
+    process, whatever its exit code, or why it could not run."""
+    exe = shutil.which(args[0])
+    if exe is None:
+        return f"{args[0]} not found on PATH"
+    try:
+        return subprocess.run([exe, *args[1:]], stdin=subprocess.DEVNULL, capture_output=True,
+                              text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return f"`{' '.join(args)}` did not finish within {timeout:g} s"
+    except OSError as e:
+        return f"`{' '.join(args)}` could not run: {e}"
+
+
+def _run(args: list[str], timeout: float, own_unit: bool = False) -> tuple[bool, str]:
+    """Run `args` (_exec()). Returns (ok, stdout or the error).
+
+    With `own_unit` (the call acts on the caller's own unit, and is its last call), a SIGTERM
+    exit is (True, SELF_STOP_QUEUED): systemd took the job and its cgroup kill reached the
+    systemctl child (module docstring).
+    """
+    r = _exec(args, timeout)
+    if isinstance(r, str):
+        return False, r
+    if own_unit and r.returncode == -signal.SIGTERM:
+        return True, SELF_STOP_QUEUED
+    if r.returncode != 0:
+        detail = (r.stderr or r.stdout).strip() or f"exit {r.returncode}"
+        return False, f"`{' '.join(args)}` failed: {detail}"
+    return True, r.stdout
+
+
+def _exec_argv(value: str) -> tuple[str, ...]:
+    """ExecStart's `argv[]=...` field ("{ path=... ; argv[]=a b c ; ignore_errors=no ... }")."""
+    marker = "argv[]="
+    at = value.find(marker)
+    if at < 0:
+        return ()
+    rest = value[at + len(marker):]
+    end = rest.find(" ;")
+    return tuple((rest if end < 0 else rest[:end]).split())
+
+
+def _int_or_none(value: str | None) -> int | None:
+    """A positive int from `value`, else None (systemd prints 0 for "none")."""
+    try:
+        n = int(value or "")
+    except ValueError:
+        return None
+    return n if n > 0 else None
+
+
+def parse_show(unit: str, text: str, now: float, mono_now: float) -> UnitFacts:
+    """UnitFacts from `systemctl show`'s Key=Value lines. Pure.
+
+    Args:
+        unit: The unit the text describes.
+        text: The command's output.
+        now: The wall clock (time.time()) when the text was read.
+        mono_now: The monotonic clock (time.monotonic(), CLOCK_MONOTONIC like systemd's
+            *Monotonic properties) at the same moment.
+    """
+    props = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            props[key.strip()] = value.strip()
+    state = props.get("ActiveState", "")
+    entered_us = _int_or_none(props.get("ActiveEnterTimestampMonotonic"))
+    started = None if entered_us is None else now - (mono_now - entered_us / 1e6)
+    load_state = props.get("LoadState", "")
+    return UnitFacts(unit=unit, loaded=load_state == "loaded", load_state=load_state,
+                     active=state in ACTIVE_STATES, state=state,
+                     exec_argv=_exec_argv(props.get("ExecStart", "")), started=started,
+                     main_pid=_int_or_none(props.get("MainPID")))
+
+
+def unit_facts(unit: str, *, platform: str | None = None) -> UnitFacts:
+    """What systemd's user manager says about `unit` (read only).
+
+    Args:
+        unit: The unit name.
+        platform: A sys.platform value; defaults to this interpreter's.
+
+    Returns:
+        The facts; `error` says why they are empty when they could not be read.
+    """
+    why = unsupported_reason(platform)
+    if why:
+        return UnitFacts(unit=unit, error=why)
+    args = [SYSTEMCTL, "--user", "show", unit]
+    for prop in SHOW_PROPERTIES:
+        args += ["-p", prop]
+    ok, out = _run(args, SHOW_TIMEOUT_S)
+    if not ok:
+        return UnitFacts(unit=unit, error=out)
+    return parse_show(unit, out, time.time(), time.monotonic())
+
+
+def managed_self(pid: int | None = None, unit: str | None = None, *,
+                 platform: str | None = None) -> Managed:
+    """Whether `pid` (default: this process) is `unit`'s MainPID (default: the daemon unit).
+
+    A daemon run by hand, or by another service manager, is not managed: restarting the unit
+    would not restart it (EC-10).
+    """
+    pid = os.getpid() if pid is None else pid
+    unit = unit or daemon_unit()
+    facts = unit_facts(unit, platform=platform)
+    if facts.error:
+        return Managed(False, facts.error)
+    if facts.main_pid != pid:
+        return Managed(False, f"this IgorLM (pid {pid}) was not started by {unit}; restart it "
+                              "where you started it")
+    return Managed(True, None)
+
+
+def start_argv(unit: str) -> list[str]:
+    """The argv start() runs."""
+    return [SYSTEMCTL, "--user", "start", unit]
+
+
+def restart_self_argv(unit: str | None = None) -> list[str]:
+    """The argv restart_self() runs: queued (--no-block), so the caller answers first."""
+    return [SYSTEMCTL, "--user", "--no-block", "restart", unit or daemon_unit()]
+
+
+def _call(argv: list[str], timeout: float, platform: str | None,
+          own_unit: bool = False) -> Outcome:
+    """Run `argv` unless this host cannot control units; the Outcome either way. `own_unit`:
+    as for _run()."""
+    why = unsupported_reason(platform)
+    if why:
+        return Outcome(False, tuple(argv), why)
+    ok, out = _run(argv, timeout, own_unit)
+    return Outcome(ok, tuple(argv), out.strip() if ok else out)
+
+
+def start(unit: str, *, platform: str | None = None) -> Outcome:
+    """Start `unit` (`systemctl --user start`). Returns once systemd has started it, or failed."""
+    return _call(start_argv(unit), START_TIMEOUT_S, platform)
+
+
+def restart_self(unit: str | None = None, *, platform: str | None = None) -> Outcome:
+    """Queue a restart of the daemon unit (or `unit`) and return at once.
+
+    The caller checks managed_self() first: restarting a unit does nothing for a daemon systemd
+    did not start. When the unit is the daemon's own, a SIGTERM exit of systemctl is ok with
+    SELF_STOP_QUEUED (module docstring).
+    """
+    own = (unit or daemon_unit()) == daemon_unit()
+    return _call(restart_self_argv(unit), RESTART_TIMEOUT_S, platform, own_unit=own)
+
+
+# ---- stop (feature_dashboard Phase 7, FR-30; bug_daemon_slow_stop D-1) -----------------------
+def stop_self_units() -> tuple[str, str]:
+    """The units Stop IgorLM stops, in call order: the balancer, then the daemon's own unit."""
+    return balancer_unit(), daemon_unit()
+
+
+def stop_unit_argv(unit: str) -> list[str]:
+    """The argv that queues (--no-block) the stop of one unit."""
+    return [SYSTEMCTL, "--user", "--no-block", "stop", unit]
+
+
+def stop_units_argvs(units: list[str] | tuple[str, ...]) -> list[list[str]]:
+    """The argvs stop_units() runs, in order: one call per unit, with the daemon's own unit
+    (daemon_unit()) last whatever its place in `units`, because its stop kills the caller's
+    systemctl (module docstring)."""
+    own = daemon_unit()
+    ordered = [u for u in units if u != own] + [u for u in units if u == own]
+    return [stop_unit_argv(u) for u in ordered]
+
+
+def stop_units(units: list[str] | tuple[str, ...], *, platform: str | None = None) -> Outcome:
+    """Queue the stop of each of `units` and return at once, one call per unit with the daemon's
+    own unit last (stop_units_argvs()). A failed call does not keep the later ones from running:
+    the daemon's own stop runs even when the balancer's failed (EC-3).
+
+    A unit's stop ends every process in its cgroup (igorlm.service keeps the default KillMode),
+    so the daemon's own CPU vision engine ends with it.
+
+    Returns:
+        The last call's Outcome when every call worked (SELF_STOP_QUEUED when the own unit's
+        call died by SIGTERM). Otherwise not ok, with the first failed call's argv and every
+        failed call's message, so a lost stop is never reported as done (EC-10).
+    """
+    if not units:
+        return Outcome(False, (), "no unit to stop was named; nothing was stopped")
+    own = daemon_unit()
+    outcomes = [_call(argv, RESTART_TIMEOUT_S, platform, own_unit=argv[-1] == own)
+                for argv in stop_units_argvs(units)]
+    failed = [o for o in outcomes if not o.ok]
+    if not failed:
+        return outcomes[-1]
+    return Outcome(False, failed[0].argv, "; ".join(o.message for o in failed))
+
+
+def stop_self(*, platform: str | None = None) -> Outcome:
+    """Queue the stop of IgorLM's units (stop_self_units(): the balancer, then the daemon's own
+    unit last). The caller checks managed_self() first, as for restart_self()."""
+    return stop_units(stop_self_units(), platform=platform)
+
+
+# ---- transient units (feature_dashboard Phase 9, FR-51, FR-52) ------------------------------
+def transient_argv(unit: str, command: list[str] | tuple[str, ...], *, log_path: str,
+                   description: str, properties: tuple[str, ...] = (),
+                   env: dict[str, str] | None = None) -> list[str]:
+    """The argv run_transient() runs: `command` as the transient user unit `unit`, collected
+    once it ends (--collect: a failed run is not left behind), its stdout and stderr appended
+    to `log_path`, with `properties` (Key=Value) and `env` set on it. `--` ends the options, so
+    the command is never read as one."""
+    argv = [SYSTEMD_RUN, "--user", f"--unit={unit}", "--collect", f"--description={description}",
+            f"--property=StandardOutput=append:{log_path}",
+            f"--property=StandardError=append:{log_path}"]
+    argv += [f"--property={p}" for p in properties]
+    argv += [f"--setenv={k}={v}" for k, v in sorted((env or {}).items())]
+    return argv + ["--", *command]
+
+
+def run_transient(unit: str, command: list[str] | tuple[str, ...], *, log_path: str,
+                  description: str, properties: tuple[str, ...] = (),
+                  env: dict[str, str] | None = None, platform: str | None = None) -> Outcome:
+    """Start `command` in the transient user unit `unit` (transient_argv()) and return once
+    systemd has started it. The unit belongs to the user manager, not to the caller's cgroup,
+    so it outlives a stop or restart of the caller's own unit.
+
+    Returns:
+        ok with systemd-run's message, or not ok with why nothing runs (off Linux, no
+        systemctl or no systemd-run on PATH, a failed call).
+    """
+    argv = transient_argv(unit, command, log_path=log_path, description=description,
+                          properties=properties, env=env)
+    why = unsupported_reason(platform)
+    if why:
+        return Outcome(False, tuple(argv), why)
+    ok, out = _run(argv, RUN_TIMEOUT_S)
+    return Outcome(ok, tuple(argv), out.strip() if ok else out)
+
+
+_ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def manager_environment_argv() -> list[str]:
+    """The argv manager_environment() runs (read only)."""
+    return [SYSTEMCTL, "--user", "show-environment"]
+
+
+def parse_environment(text: str) -> dict[str, str]:
+    """NAME=VALUE lines of `systemctl show-environment` as a dict (pure). systemd writes a
+    value with special characters as $'...' with C escapes; that quoting is undone."""
+    env = {}
+    for line in text.splitlines():
+        name, sep, value = line.partition("=")
+        if not sep or not _ENV_NAME.fullmatch(name):
+            continue
+        if len(value) >= 3 and value.startswith("$'") and value.endswith("'"):
+            value = value[2:-1].encode("latin-1", "backslashreplace").decode("unicode_escape")
+        env[name] = value
+    return env
+
+
+def manager_environment(*, platform: str | None = None) -> tuple[dict[str, str], str | None]:
+    """The user manager's environment, the one its units start with, and None; or ({}, why)
+    when it could not be read (read only)."""
+    why = unsupported_reason(platform)
+    if why:
+        return {}, why
+    ok, out = _run(manager_environment_argv(), SHOW_TIMEOUT_S)
+    return (parse_environment(out), None) if ok else ({}, out)
+
+
+def transient_show_argv(unit: str) -> list[str]:
+    """The argv transient_status() runs (read only)."""
+    argv = [SYSTEMCTL, "--user", "show", unit]
+    for prop in TRANSIENT_PROPERTIES:
+        argv += ["-p", prop]
+    return argv
+
+
+def parse_transient_show(unit: str, text: str) -> TransientStatus:
+    """TransientStatus from `systemctl show`'s Key=Value lines. Pure."""
+    props = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            props[key.strip()] = value.strip()
+    try:
+        exit_status: int | None = int(props.get("ExecMainStatus", ""))
+    except ValueError:
+        exit_status = None
+    state, load_state = props.get("ActiveState", ""), props.get("LoadState", "")
+    return TransientStatus(unit=unit, loaded=load_state == "loaded", load_state=load_state,
+                           active=state in TRANSIENT_RUNNING_STATES, state=state,
+                           result=props.get("Result", ""), exit_status=exit_status)
+
+
+def transient_status(unit: str, *, platform: str | None = None) -> TransientStatus:
+    """What systemd's user manager says about the transient unit `unit` (read only); `error`
+    says why it could not be read."""
+    why = unsupported_reason(platform)
+    if why:
+        return TransientStatus(unit=unit, error=why)
+    ok, out = _run(transient_show_argv(unit), SHOW_TIMEOUT_S)
+    if not ok:
+        return TransientStatus(unit=unit, error=out)
+    return parse_transient_show(unit, out)
+
+
+# ---- start at login (feature_dashboard FR-23) ----------------------------------------------
+def is_enabled_argv(unit: str) -> list[str]:
+    """The argv is_enabled() runs."""
+    return [SYSTEMCTL, "--user", "is-enabled", unit]
+
+
+def set_enabled_argv(unit: str, on: bool) -> list[str]:
+    """The argv set_enabled() runs: enable or disable, never with --now, so the unit's running
+    process is left alone."""
+    return [SYSTEMCTL, "--user", "enable" if on else "disable", unit]
+
+
+def parse_is_enabled(unit: str, returncode: int, stdout: str, stderr: str) -> Enabled:
+    """Enabled from `systemctl is-enabled`'s answer. Pure.
+
+    is-enabled exits non-zero for every state but the enabled ones ("disabled", "masked",
+    "not-found" ...), so the state is its first output line whatever the exit code; only no
+    output at all is an error.
+    """
+    lines = stdout.strip().splitlines()
+    state = lines[0].strip() if lines else ""
+    if not state:
+        detail = stderr.strip() or f"exit {returncode}"
+        return Enabled(unit=unit, error=f"`systemctl --user is-enabled {unit}` failed: {detail}")
+    return Enabled(unit=unit, state=state, enabled=state == ENABLED)
+
+
+def is_enabled(unit: str, *, platform: str | None = None) -> Enabled:
+    """Whether `unit` starts at login (`systemctl --user is-enabled`; read only)."""
+    why = unsupported_reason(platform)
+    if why:
+        return Enabled(unit=unit, error=why)
+    r = _exec(is_enabled_argv(unit), SHOW_TIMEOUT_S)
+    if isinstance(r, str):
+        return Enabled(unit=unit, error=r)
+    return parse_is_enabled(unit, r.returncode, r.stdout, r.stderr)
+
+
+def set_enabled(unit: str, on: bool, *, platform: str | None = None) -> Outcome:
+    """Enable or disable `unit` at login (`systemctl --user enable|disable`, never --now)."""
+    return _call(set_enabled_argv(unit, on), ENABLE_TIMEOUT_S, platform)
+
+
+def at_login_of(units: tuple[Enabled, ...]) -> AtLogin:
+    """AtLogin over each unit's Enabled. Pure."""
+    error = next((u.error for u in units if u.error), None)
+    return AtLogin(units=units, enabled=bool(units) and error is None
+                   and all(u.enabled for u in units), error=error)
+
+
+def start_at_login(*, platform: str | None = None) -> AtLogin:
+    """Whether IgorLM's units (login_units()) start at login (off Linux: each unit's error is
+    the "unsupported" reason, and nothing runs)."""
+    return at_login_of(tuple(is_enabled(u, platform=platform) for u in login_units()))
+
+
+def set_start_at_login(on: bool, current: AtLogin | None = None, *,
+                       platform: str | None = None) -> Outcome:
+    """Enable (or disable) the units `current` lists: login_units(), the balancer first,
+    when it is read here.
+
+    Args:
+        on: Enable (True) or disable (False).
+        current: start_at_login()'s answer the caller already read (read here when None);
+            the units it lists are the ones changed, and what is changed back on a failure.
+            One with no units changes nothing and fails.
+        platform: A sys.platform value; defaults to this interpreter's.
+
+    Returns:
+        The last call's Outcome. When a unit's state could not be read, nothing is changed.
+        When a change fails (a masked unit, no user manager), each unit already changed is
+        changed back, so the state is as it was (EC-32); the Outcome then carries the failed
+        call's argv and message, and names a unit that could not be changed back.
+    """
+    why = unsupported_reason(platform)
+    if why:
+        return Outcome(False, tuple(set_enabled_argv(login_units()[0], on)), why)
+    current = start_at_login(platform=platform) if current is None else current
+    if not current.units:
+        return Outcome(False, (), "no unit to change was named; nothing was changed")
+    if current.error:
+        unread = next(u.unit for u in current.units if u.error)
+        return Outcome(False, tuple(is_enabled_argv(unread)), f"{current.error}; nothing was "
+                                                                "changed")
+    changed: list[str] = []
+    last = Outcome(True, (), "")
+    for unit in current.units:
+        last = set_enabled(unit.unit, on, platform=platform)
+        if not last.ok:
+            return _undo(changed, on, last, platform)
+        if unit.enabled != on:
+            changed.append(unit.unit)
+    return last
+
+
+def _undo(changed: list[str], on: bool, failed: Outcome, platform: str | None) -> Outcome:
+    """Change `changed` back after `failed`; the failure, naming any unit left changed."""
+    stuck = [u for u in reversed(changed) if not set_enabled(u, not on, platform=platform).ok]
+    if not stuck:
+        return Outcome(False, failed.argv, f"{failed.message}; the units are as they were")
+    now = "enabled" if on else "disabled"
+    return Outcome(False, failed.argv, f"{failed.message}; and {', '.join(stuck)} could not be "
+                                       f"changed back, so it is now {now}")

@@ -1,0 +1,35 @@
+{
+ "files": {
+  "scripts/count.py": "1e9225a7c4d831a67e765307e8d9590647e1bccc905040ba668f286d13b94730",
+  "sources/notes.py": "61872064ad8838865782189158031de42591a9e95709d1c2e964dc71e809918e",
+  "tasks/digest.jsonl": "e699a0b018ee59fe74ac944a0b3d549532baeb325247fae28cee9e3131ebc0f0",
+  "tasks/locate.jsonl": "fc986e725218f11e571196fda39d8e09bd7ca46ce738af834a328d644eea3876",
+  "tasks/run_and_digest.jsonl": "5fae6289f6c2c7400bd24a42d342ea89a5557cd3d9c3610c72a223eb9a16699b",
+  "vendored/tiny/LICENSE.txt": "48d03bef371ce66e5fe594bab198de948422ea08e3508277558636d39051d3c4",
+  "vendored/tiny/clamp.py": "5d12649661aebb6e0dbc99dac41962403fec3e3c2551a9cf0113b6fcbdbff424"
+ },
+ "licences": {
+  "vendored/tiny/": {
+   "copyright": "Copyright (c) 2026 Example Contributors",
+   "licence_file": "vendored/tiny/LICENSE.txt",
+   "source": "written for this test fixture",
+   "spdx": "MIT"
+  }
+ },
+ "quick": [
+  "mini-loc-1",
+  "mini-dig-1"
+ ],
+ "reference_mix": null,
+ "rubric_version": "r1",
+ "schema": 1,
+ "seed": 1,
+ "split": "public",
+ "tasks": {
+  "digest": "tasks/digest.jsonl",
+  "locate": "tasks/locate.jsonl",
+  "run_and_digest": "tasks/run_and_digest.jsonl"
+ },
+ "version": "0.1",
+ "weights": null
+}

@@ -1,0 +1,22 @@
+{
+ "_source": "Synthetic LM Studio 0.4 facts for feature_lmstudio_management Phase 0 (V-2). http_server_config holds the keys of .internal/http-server-config.json that IgorLM reads, with Just-in-Time Model Loading ON and Serve on Local Network OFF. backend_preferences is .internal/backend-preferences-v1.json. dpkg_package and package_json_version are the .deb's version and the app's package.json version, which may differ.",
+ "http_server_config": {
+  "justInTimeModelLoading": true,
+  "autoStartOnLaunch": true,
+  "port": 1234,
+  "networkInterface": "127.0.0.1"
+ },
+ "backend_preferences": [
+  {
+   "model_format": "gguf",
+   "name": "llama.cpp-linux-x86_64-nvidia-cuda12-avx2",
+   "version": "2.80.1"
+  }
+ ],
+ "_source_v1": "runtime_get_list.txt is synthetic `lms runtime get --list` output: the columns NAME / LATEST LOCAL / AVAILABLE / STATUS, one row per runtime family, a cuda12 runtime up to date, others with an update available, and two families that are not llama.cpp (harmony, office-document-processor). The parser splits on runs of two or more spaces and reads the status from the last column, so it does not depend on column widths.",
+ "dpkg_package": {
+  "name": "lm-studio",
+  "version": "0.4.20+1"
+ },
+ "package_json_version": "0.4.23+1"
+}

@@ -1,0 +1,850 @@
+{
+ "captured_at": "d665c05 (HEAD before feature_lmstudio_multi_engine Phase 1)",
+ "cases": [
+  {
+   "source": "tests/test_backends.py:LOCAL_ONLY",
+   "toml": "\n[engine.local]\nurl = \"http://127.0.0.1:1234\"\nmodel = \"some-model\"\ncontext_budget = 172032\nparallel = 1\nsuppresses_reasoning = true\n",
+   "policies": [
+    [
+     "local",
+     {
+      "route": "pin",
+      "reasoning": null,
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "local-fast",
+     {
+      "route": "pin",
+      "reasoning": "none",
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "balanced",
+     {
+      "route": "least-busy",
+      "reasoning": null,
+      "pin": null,
+      "prefer": "local"
+     }
+    ],
+    [
+     "balanced-fast",
+     {
+      "route": "least-busy",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": "local"
+     }
+    ]
+   ]
+  },
+  {
+   "source": "tests/test_backends.py:TWO",
+   "toml": "\n[engine.local]\nurl = \"http://127.0.0.1:1234\"\nmodel = \"some-model\"\ncontext_budget = 172032\nparallel = 1\nsuppresses_reasoning = true\n\n[engine.remote]\nurl = \"http://127.0.0.1:1238\"\nmodel = \"other-model\"\ncontext_budget = 150016\nparallel = 2\nsuppresses_reasoning = false\n",
+   "policies": [
+    [
+     "local",
+     {
+      "route": "pin",
+      "reasoning": null,
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "local-fast",
+     {
+      "route": "pin",
+      "reasoning": "none",
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "balanced",
+     {
+      "route": "least-busy",
+      "reasoning": null,
+      "pin": null,
+      "prefer": "local"
+     }
+    ],
+    [
+     "balanced-fast",
+     {
+      "route": "least-busy",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": "local"
+     }
+    ],
+    [
+     "remote",
+     {
+      "route": "pin",
+      "reasoning": null,
+      "pin": "remote",
+      "prefer": null
+     }
+    ],
+    [
+     "balanced-remote",
+     {
+      "route": "least-busy",
+      "reasoning": null,
+      "pin": null,
+      "prefer": "remote"
+     }
+    ],
+    [
+     "balanced-remote-fast",
+     {
+      "route": "least-busy",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": "remote"
+     }
+    ],
+    [
+     "balanced-rr",
+     {
+      "route": "round-robin",
+      "reasoning": null,
+      "pin": null,
+      "prefer": null
+     }
+    ],
+    [
+     "balanced-rr-fast",
+     {
+      "route": "round-robin",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": null
+     }
+    ]
+   ]
+  },
+  {
+   "source": "tests/test_backends.py:TWO_BOTH_SUPPRESS",
+   "toml": "\n[engine.local]\nurl = \"http://127.0.0.1:1234\"\nmodel = \"some-model\"\ncontext_budget = 172032\nparallel = 1\nsuppresses_reasoning = true\n\n[engine.remote]\nurl = \"http://127.0.0.1:1238\"\nmodel = \"other-model\"\ncontext_budget = 150016\nparallel = 2\nsuppresses_reasoning = true\n",
+   "policies": [
+    [
+     "local",
+     {
+      "route": "pin",
+      "reasoning": null,
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "local-fast",
+     {
+      "route": "pin",
+      "reasoning": "none",
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "balanced",
+     {
+      "route": "least-busy",
+      "reasoning": null,
+      "pin": null,
+      "prefer": "local"
+     }
+    ],
+    [
+     "balanced-fast",
+     {
+      "route": "least-busy",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": "local"
+     }
+    ],
+    [
+     "remote",
+     {
+      "route": "pin",
+      "reasoning": null,
+      "pin": "remote",
+      "prefer": null
+     }
+    ],
+    [
+     "remote-fast",
+     {
+      "route": "pin",
+      "reasoning": "none",
+      "pin": "remote",
+      "prefer": null
+     }
+    ],
+    [
+     "balanced-remote",
+     {
+      "route": "least-busy",
+      "reasoning": null,
+      "pin": null,
+      "prefer": "remote"
+     }
+    ],
+    [
+     "balanced-remote-fast",
+     {
+      "route": "least-busy",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": "remote"
+     }
+    ],
+    [
+     "balanced-rr",
+     {
+      "route": "round-robin",
+      "reasoning": null,
+      "pin": null,
+      "prefer": null
+     }
+    ],
+    [
+     "balanced-rr-fast",
+     {
+      "route": "round-robin",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": null
+     }
+    ]
+   ]
+  },
+  {
+   "source": "tests/test_backends.py:TWO_NONE_SUPPRESS",
+   "toml": "\n[engine.local]\nurl = \"http://127.0.0.1:1234\"\nmodel = \"some-model\"\ncontext_budget = 172032\nparallel = 1\nsuppresses_reasoning = false\n\n[engine.remote]\nurl = \"http://127.0.0.1:1238\"\nmodel = \"other-model\"\ncontext_budget = 150016\nparallel = 2\nsuppresses_reasoning = false\n",
+   "policies": [
+    [
+     "local",
+     {
+      "route": "pin",
+      "reasoning": null,
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "balanced",
+     {
+      "route": "least-busy",
+      "reasoning": null,
+      "pin": null,
+      "prefer": "local"
+     }
+    ],
+    [
+     "remote",
+     {
+      "route": "pin",
+      "reasoning": null,
+      "pin": "remote",
+      "prefer": null
+     }
+    ],
+    [
+     "balanced-remote",
+     {
+      "route": "least-busy",
+      "reasoning": null,
+      "pin": null,
+      "prefer": "remote"
+     }
+    ],
+    [
+     "balanced-rr",
+     {
+      "route": "round-robin",
+      "reasoning": null,
+      "pin": null,
+      "prefer": null
+     }
+    ]
+   ]
+  },
+  {
+   "source": "tests/test_backends.py:TWO_PREFILL",
+   "toml": "\n[engine.local]\nurl = \"http://127.0.0.1:1234\"\nmodel = \"some-model\"\ncontext_budget = 172032\nparallel = 1\nsuppresses_reasoning = true\n\n[engine.remote]\nurl = \"http://127.0.0.1:1234\"\nmodel = \"peer-model\"\ncontext_budget = 172032\nparallel = 1\nsuppresses_reasoning = false\nsuppression = \"assistant-prefill\"\nsuppression_prefill = \"<think>\\n\\n</think>\\n\\n\"\n",
+   "policies": [
+    [
+     "local",
+     {
+      "route": "pin",
+      "reasoning": null,
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "local-fast",
+     {
+      "route": "pin",
+      "reasoning": "none",
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "balanced",
+     {
+      "route": "least-busy",
+      "reasoning": null,
+      "pin": null,
+      "prefer": "local"
+     }
+    ],
+    [
+     "balanced-fast",
+     {
+      "route": "least-busy",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": "local"
+     }
+    ],
+    [
+     "remote",
+     {
+      "route": "pin",
+      "reasoning": null,
+      "pin": "remote",
+      "prefer": null
+     }
+    ],
+    [
+     "remote-fast",
+     {
+      "route": "pin",
+      "reasoning": "none",
+      "pin": "remote",
+      "prefer": null
+     }
+    ],
+    [
+     "balanced-remote",
+     {
+      "route": "least-busy",
+      "reasoning": null,
+      "pin": null,
+      "prefer": "remote"
+     }
+    ],
+    [
+     "balanced-remote-fast",
+     {
+      "route": "least-busy",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": "remote"
+     }
+    ],
+    [
+     "balanced-rr",
+     {
+      "route": "round-robin",
+      "reasoning": null,
+      "pin": null,
+      "prefer": null
+     }
+    ],
+    [
+     "balanced-rr-fast",
+     {
+      "route": "round-robin",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": null
+     }
+    ]
+   ]
+  },
+  {
+   "source": "tests/test_backends.py:REMOTE_HEAD",
+   "toml": "\n[engine.local]\nurl = \"http://127.0.0.1:1234\"\nmodel = \"some-model\"\ncontext_budget = 172032\nparallel = 1\nsuppresses_reasoning = true\n\n[engine.remote]\nurl = \"http://127.0.0.1:1234\"\nmodel = \"peer-model\"\ncontext_budget = 172032\n",
+   "policies": [
+    [
+     "local",
+     {
+      "route": "pin",
+      "reasoning": null,
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "local-fast",
+     {
+      "route": "pin",
+      "reasoning": "none",
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "balanced",
+     {
+      "route": "least-busy",
+      "reasoning": null,
+      "pin": null,
+      "prefer": "local"
+     }
+    ],
+    [
+     "balanced-fast",
+     {
+      "route": "least-busy",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": "local"
+     }
+    ],
+    [
+     "remote",
+     {
+      "route": "pin",
+      "reasoning": null,
+      "pin": "remote",
+      "prefer": null
+     }
+    ],
+    [
+     "remote-fast",
+     {
+      "route": "pin",
+      "reasoning": "none",
+      "pin": "remote",
+      "prefer": null
+     }
+    ],
+    [
+     "balanced-remote",
+     {
+      "route": "least-busy",
+      "reasoning": null,
+      "pin": null,
+      "prefer": "remote"
+     }
+    ],
+    [
+     "balanced-remote-fast",
+     {
+      "route": "least-busy",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": "remote"
+     }
+    ],
+    [
+     "balanced-rr",
+     {
+      "route": "round-robin",
+      "reasoning": null,
+      "pin": null,
+      "prefer": null
+     }
+    ],
+    [
+     "balanced-rr-fast",
+     {
+      "route": "round-robin",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": null
+     }
+    ]
+   ]
+  },
+  {
+   "source": "tests/test_lmstudio_balancer.py:TWO_ENGINE_CONFIG",
+   "toml": "\n[engine.local]\nurl = \"http://127.0.0.1:1234\"\nmodel = \"qwen3.6-35b-a3b\"\ncontext_budget = 172032\nparallel = 1\nsuppresses_reasoning = true\n\n[engine.remote]\nurl = \"http://127.0.0.1:1238\"\nmodel = \"remote-qwen3.6-35b-a3b\"\ncontext_budget = 172032\nparallel = 1\nsuppresses_reasoning = true\n",
+   "policies": [
+    [
+     "local",
+     {
+      "route": "pin",
+      "reasoning": null,
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "local-fast",
+     {
+      "route": "pin",
+      "reasoning": "none",
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "balanced",
+     {
+      "route": "least-busy",
+      "reasoning": null,
+      "pin": null,
+      "prefer": "local"
+     }
+    ],
+    [
+     "balanced-fast",
+     {
+      "route": "least-busy",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": "local"
+     }
+    ],
+    [
+     "remote",
+     {
+      "route": "pin",
+      "reasoning": null,
+      "pin": "remote",
+      "prefer": null
+     }
+    ],
+    [
+     "remote-fast",
+     {
+      "route": "pin",
+      "reasoning": "none",
+      "pin": "remote",
+      "prefer": null
+     }
+    ],
+    [
+     "balanced-remote",
+     {
+      "route": "least-busy",
+      "reasoning": null,
+      "pin": null,
+      "prefer": "remote"
+     }
+    ],
+    [
+     "balanced-remote-fast",
+     {
+      "route": "least-busy",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": "remote"
+     }
+    ],
+    [
+     "balanced-rr",
+     {
+      "route": "round-robin",
+      "reasoning": null,
+      "pin": null,
+      "prefer": null
+     }
+    ],
+    [
+     "balanced-rr-fast",
+     {
+      "route": "round-robin",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": null
+     }
+    ]
+   ]
+  },
+  {
+   "source": "tests/test_lmstudio_balancer.py:LOCAL_ONLY_CONFIG",
+   "toml": "\n[engine.local]\nurl = \"http://127.0.0.1:1234\"\nmodel = \"qwen3.6-35b-a3b\"\ncontext_budget = 172032\nparallel = 1\nsuppresses_reasoning = true\n",
+   "policies": [
+    [
+     "local",
+     {
+      "route": "pin",
+      "reasoning": null,
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "local-fast",
+     {
+      "route": "pin",
+      "reasoning": "none",
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "balanced",
+     {
+      "route": "least-busy",
+      "reasoning": null,
+      "pin": null,
+      "prefer": "local"
+     }
+    ],
+    [
+     "balanced-fast",
+     {
+      "route": "least-busy",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": "local"
+     }
+    ]
+   ]
+  },
+  {
+   "source": "tests/test_lmstudio_balancer.py:PREFILL_REMOTE_CONFIG",
+   "toml": "\n[engine.local]\nurl = \"http://127.0.0.1:1234\"\nmodel = \"qwen3.6-35b-a3b\"\ncontext_budget = 172032\nparallel = 1\nsuppresses_reasoning = true\n\n[engine.remote]\nurl = \"http://127.0.0.1:1234\"\nmodel = \"peer-qwen3.6-35b-a3b\"\ncontext_budget = 172032\nparallel = 1\nsuppresses_reasoning = false\nsuppression = \"assistant-prefill\"\nsuppression_prefill = \"<think>\\n\\n</think>\\n\\n\"\n",
+   "policies": [
+    [
+     "local",
+     {
+      "route": "pin",
+      "reasoning": null,
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "local-fast",
+     {
+      "route": "pin",
+      "reasoning": "none",
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "balanced",
+     {
+      "route": "least-busy",
+      "reasoning": null,
+      "pin": null,
+      "prefer": "local"
+     }
+    ],
+    [
+     "balanced-fast",
+     {
+      "route": "least-busy",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": "local"
+     }
+    ],
+    [
+     "remote",
+     {
+      "route": "pin",
+      "reasoning": null,
+      "pin": "remote",
+      "prefer": null
+     }
+    ],
+    [
+     "remote-fast",
+     {
+      "route": "pin",
+      "reasoning": "none",
+      "pin": "remote",
+      "prefer": null
+     }
+    ],
+    [
+     "balanced-remote",
+     {
+      "route": "least-busy",
+      "reasoning": null,
+      "pin": null,
+      "prefer": "remote"
+     }
+    ],
+    [
+     "balanced-remote-fast",
+     {
+      "route": "least-busy",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": "remote"
+     }
+    ],
+    [
+     "balanced-rr",
+     {
+      "route": "round-robin",
+      "reasoning": null,
+      "pin": null,
+      "prefer": null
+     }
+    ],
+    [
+     "balanced-rr-fast",
+     {
+      "route": "round-robin",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": null
+     }
+    ]
+   ]
+  },
+  {
+   "source": "name-only ['local']",
+   "names": [
+    "local"
+   ],
+   "policies": [
+    [
+     "local",
+     {
+      "route": "pin",
+      "reasoning": null,
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "local-fast",
+     {
+      "route": "pin",
+      "reasoning": "none",
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "balanced",
+     {
+      "route": "least-busy",
+      "reasoning": null,
+      "pin": null,
+      "prefer": "local"
+     }
+    ],
+    [
+     "balanced-fast",
+     {
+      "route": "least-busy",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": "local"
+     }
+    ]
+   ]
+  },
+  {
+   "source": "name-only ['local', 'remote']",
+   "names": [
+    "local",
+    "remote"
+   ],
+   "policies": [
+    [
+     "local",
+     {
+      "route": "pin",
+      "reasoning": null,
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "local-fast",
+     {
+      "route": "pin",
+      "reasoning": "none",
+      "pin": "local",
+      "prefer": null
+     }
+    ],
+    [
+     "balanced",
+     {
+      "route": "least-busy",
+      "reasoning": null,
+      "pin": null,
+      "prefer": "local"
+     }
+    ],
+    [
+     "balanced-fast",
+     {
+      "route": "least-busy",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": "local"
+     }
+    ],
+    [
+     "remote",
+     {
+      "route": "pin",
+      "reasoning": null,
+      "pin": "remote",
+      "prefer": null
+     }
+    ],
+    [
+     "remote-fast",
+     {
+      "route": "pin",
+      "reasoning": "none",
+      "pin": "remote",
+      "prefer": null
+     }
+    ],
+    [
+     "balanced-remote",
+     {
+      "route": "least-busy",
+      "reasoning": null,
+      "pin": null,
+      "prefer": "remote"
+     }
+    ],
+    [
+     "balanced-remote-fast",
+     {
+      "route": "least-busy",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": "remote"
+     }
+    ],
+    [
+     "balanced-rr",
+     {
+      "route": "round-robin",
+      "reasoning": null,
+      "pin": null,
+      "prefer": null
+     }
+    ],
+    [
+     "balanced-rr-fast",
+     {
+      "route": "round-robin",
+      "reasoning": "none",
+      "pin": null,
+      "prefer": null
+     }
+    ]
+   ]
+  }
+ ]
+}

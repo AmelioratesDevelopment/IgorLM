@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Run every tests/test_*.py suite with the interpreter it needs (bug_run_tests_venv_skip).
+
+Stdlib only; ./run-tests.sh execs it. Suites that import igorlm/server.py (VENV_SUITES)
+need a venv with mcp and uvicorn; every other suite runs on the interpreter that launched
+this script. The venv is the first of these whose python imports mcp and uvicorn:
+
+  1. IGORLM_VENV (a venv directory). Set but unusable is an error (exit 2), never a
+     silent fallback. Set to the empty string counts as unset.
+  2. <this checkout>/.venv
+  3. the main checkout's .venv, when this checkout is a linked git worktree. Refused (exit 2)
+     when the two checkouts' requirements.txt differ.
+
+VIRTUAL_ENV is deliberately not a candidate: it can name any unrelated venv.
+
+The verdict has three states. ALL SUITES PASSED (exit 0) means every collected suite ran and
+passed. SUITE FAILURES (exit 1) means at least one ran and failed. A venv suite that could not
+run makes the result INCOMPLETE (exit 2) unless --allow-skip or IGORLM_ALLOW_SKIP=1 is
+given; then the run ends "PASSED, N SKIPPED" with exit 0. Configuration errors exit 2.
+
+Every suite sees IGORLM_MODELS_FILE pointed at a file that never exists
+(feature_lmstudio_multi_engine FR-2, T-39), so no suite reads the user's own selection.
+"""
+import argparse
+import os
+import platform
+import subprocess
+import sys
+import tempfile
+from pathlib import Path, PurePath
+from typing import NamedTuple
+
+VENV_SUITES = frozenset({
+    "test_routing_mode", "test_ledger_telemetry", "test_clew_digest", "test_clew_explore",
+    "test_igorlm_describe", "test_vision_resolution", "test_evidence_wiring",
+    "test_search_output", "test_context_overflow", "test_served_engine",
+    "test_gpu_priority", "test_lmstudio_launch", "test_locate_tool",
+    "test_tool_schemas", "test_heartbeat", "test_run_and_digest",
+    "test_capacity_footer", "test_daemon_selection", "test_daemon_budget",
+    "test_settings_api", "test_settings_tabs", "test_catalog_api",
+    "test_setup_api", "test_setup_cli", "test_setup_actions", "test_bind_refusal",
+    "test_clew_build", "test_settings_client", "test_settings_tui_pty",
+    "test_launch_execute", "test_dashboard_api", "test_dashboard_restart",
+    "test_dashboard_autostart", "test_dashboard_power", "test_performance_data",
+    "test_history_scan_daemon", "test_history_scan_api", "test_vision_cpu_engine",
+    "test_dashboard_stop_order", "test_dashboard_stop_pending", "test_daemon_sigterm", "test_dashboard_update",
+    "test_doctor_cli", "test_doctor_balancer_line", "test_catalog_jobs", "test_lmstudio_api",
+    "test_vision_placement_wiring", "test_profiles_routes",
+    "test_catalog_healer", "test_bench_stage", "test_bench_engine", "test_bench_session",
+    "test_lmstudio_owner", "test_keeper", "test_bench_shared",
+    "test_bench_settings_gate", "test_gather_directories",
+    "test_release_verify", "test_release_build", "test_release_publish", "test_release_signing",
+    "test_release_check", "test_release_update",
+    "test_update_result", "test_install_release", "test_release_migrate",
+    "test_igorlmctl_release", "test_release_dashboard",
+    "test_keeper_lease", "test_favicon",
+})
+PROBE = "import mcp, uvicorn"      # the same probe install.sh uses
+PROBE_TIMEOUT = 60
+GIT_TIMEOUT = 10
+ALLOW_SKIP_ENV = "IGORLM_ALLOW_SKIP"
+VENV_ENV = "IGORLM_VENV"
+EXIT_PASSED, EXIT_FAILED, EXIT_INCOMPLETE = 0, 1, 2
+HOW_TO_GET_A_VENV = (f"set {VENV_ENV}=<venv dir>, or build one: "
+                     "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt")
+
+
+class VenvError(Exception):
+    """The venv configuration is wrong; the run stops with exit 2 before any suite runs."""
+
+
+class Venv(NamedTuple):
+    """The chosen venv interpreter and where it came from (shown in the header)."""
+    python: Path
+    origin: str
+
+
+def venv_python(venv_dir: PurePath, system: str) -> PurePath:
+    """The interpreter inside `venv_dir` for `system` (platform.system().lower()).
+
+    Pure: no filesystem access, so the Windows layout can be checked on any OS.
+    """
+    if system == "windows":
+        return venv_dir / "Scripts" / "python.exe"
+    return venv_dir / "bin" / "python"
+
+
+def probe(python: Path) -> bool:
+    """True when `python` exists and imports mcp and uvicorn."""
+    if not python.is_file():
+        return False
+    try:
+        p = subprocess.run([str(python), "-c", PROBE], capture_output=True,
+                           timeout=PROBE_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return p.returncode == 0
+
+
+def main_worktree(root: Path) -> Path | None:
+    """The main checkout of the repository holding `root` (the first entry of
+    `git worktree list --porcelain`), or None when `root` is not in a git repository."""
+    try:
+        p = subprocess.run(["git", "-C", str(root), "worktree", "list", "--porcelain"],
+                           capture_output=True, text=True, timeout=GIT_TIMEOUT)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if p.returncode != 0:
+        return None
+    for line in p.stdout.splitlines():
+        if line.startswith("worktree "):
+            return Path(line[len("worktree "):])
+    return None
+
+
+def _read_or_none(path: Path) -> bytes | None:
+    """The file's bytes, None when it does not exist; VenvError when it cannot be read."""
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+    except OSError as e:
+        raise VenvError(f"cannot read {path} to compare the checkouts' requirements: {e}") from e
+
+
+def _explicit_venv(value: str, system: str, check) -> Venv:
+    """The IGORLM_VENV candidate, or VenvError: an explicit setting never falls through."""
+    python = Path(venv_python(Path(value), system))
+    if not python.is_file():
+        raise VenvError(f"{VENV_ENV}={value} has no interpreter at {python}")
+    if not check(python):
+        raise VenvError(f"{VENV_ENV}={value}: {python} cannot run `{PROBE}`")
+    return Venv(python, VENV_ENV)
+
+
+def _main_checkout_venv(root: Path, main_root: Path, system: str, check) -> Venv | None:
+    """The main checkout's venv for a linked worktree, or None; VenvError on version skew."""
+    python = Path(venv_python(main_root / ".venv", system))
+    if not python.is_file():
+        return None
+    if _read_or_none(root / "requirements.txt") != _read_or_none(main_root / "requirements.txt"):
+        raise VenvError(
+            f"{root / 'requirements.txt'} differs from {main_root / 'requirements.txt'}, so the "
+            f"main checkout's venv ({python}) may hold other package versions than this branch "
+            f"needs. Build this checkout's own venv, or {HOW_TO_GET_A_VENV}")
+    if not check(python):
+        print(f"venv: {python} rejected (cannot run `{PROBE}`)")
+        return None
+    return Venv(python, "from the main checkout")
+
+
+def resolve_venv(env, root: Path, main_root: Path | None, system: str,
+                 check=probe) -> Venv | None:
+    """The venv for the venv suites, in the order of the module docstring, or None.
+
+    Raises VenvError for an unusable IGORLM_VENV or a requirements.txt skew with the main
+    checkout. `check` is the import probe.
+    """
+    explicit = env.get(VENV_ENV)
+    if explicit:
+        return _explicit_venv(explicit, system, check)
+    own = Path(venv_python(root / ".venv", system))
+    if own.is_file():
+        if check(own):
+            return Venv(own, "this checkout")
+        print(f"venv: {own} rejected (cannot run `{PROBE}`)")
+    if main_root is None or main_root.resolve() == root.resolve():
+        return None
+    return _main_checkout_venv(root, main_root, system, check)
+
+
+class Tally(NamedTuple):
+    """How a run went: how many suites ran, which failed, which venv suites could not run."""
+    ran: int
+    failed: list[str]
+    not_run: list[str]
+
+
+def run_suites(suites: list[Path], venv: Venv | None, env: dict[str, str],
+               skip_word: str) -> Tally:
+    """Run each suite on its interpreter; a venv suite with no venv is listed, not run."""
+    ran, failed, not_run = 0, [], []
+    for suite in suites:
+        name = suite.stem
+        python = sys.executable
+        if name in VENV_SUITES:
+            if venv is None:
+                print(f"── {name} {skip_word} (no venv found)")
+                not_run.append(name)
+                continue
+            python = str(venv.python)
+        print(f"── {name} ({python})")
+        ran += 1
+        if subprocess.run([python, str(suite)], env=env).returncode != 0:
+            failed.append(name)
+    return Tally(ran, failed, not_run)
+
+
+def verdict(tally: Tally, allow_skip: bool) -> int:
+    """Print the counts and the final line, and return the exit code (module docstring)."""
+    n = len(tally.not_run)
+    print(f"suites: {tally.ran} ran, {len(tally.failed)} failed, {n} not run")
+    if tally.failed:
+        print(f"FAILED: {', '.join(tally.failed)}")
+        if n:
+            print(f"NOT RUN: {n} venv suites (no venv found)")
+        print("SUITE FAILURES — see above")
+        return EXIT_FAILED
+    if not n:
+        print("ALL SUITES PASSED")
+        return EXIT_PASSED
+    if allow_skip:
+        print(f"PASSED, {n} SKIPPED (venv suites; no venv found — {HOW_TO_GET_A_VENV})")
+        return EXIT_PASSED
+    print(f"NOT RUN: {n} venv suites (no venv found — {HOW_TO_GET_A_VENV}) — RESULT: INCOMPLETE")
+    return EXIT_INCOMPLETE
+
+
+def main(argv: list[str]) -> int:
+    """Collect, resolve the venv, run, and return the exit code."""
+    parser = argparse.ArgumentParser(description="Run every IgorLM test suite.")
+    parser.add_argument("--allow-skip", action="store_true",
+                        help="exit 0 even when venv suites could not run (never in CI)")
+    args = parser.parse_args(argv)
+    sys.stdout.reconfigure(line_buffering=True)    # our lines interleave with the suites'
+    allow_skip = args.allow_skip or os.environ.get(ALLOW_SKIP_ENV) == "1"
+    root = Path(__file__).resolve().parent.parent
+    suites = sorted((root / "tests").glob("test_*.py"))
+    try:
+        venv = resolve_venv(os.environ, root, main_worktree(root), platform.system().lower())
+    except VenvError as e:
+        print(f"run-tests: {e}", file=sys.stderr)
+        print("RESULT: NOT RUN (venv configuration error)")
+        return EXIT_INCOMPLETE
+    if venv:
+        print(f"venv: {venv.python} ({venv.origin})")
+    else:
+        print(f"venv: none found ({HOW_TO_GET_A_VENV})")
+    with tempfile.TemporaryDirectory() as models_dir:
+        env = dict(os.environ,
+                   IGORLM_MODELS_FILE=os.path.join(models_dir, "absent", "models.json"))
+        tally = run_suites(suites, venv, env, "SKIPPED" if allow_skip else "NOT RUN")
+    return verdict(tally, allow_skip)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,1 @@
+{"id": "run-clw-1", "tool": "clew_digest", "size_class": "S", "args": {"question": "Who calls restock_threshold?", "target": "sources", "subject": "restock_threshold"}, "checks": [{"kind": "callers", "symbol": "restock_threshold", "expected": ["report"], "universe": ["restock_threshold", "report"], "precision": 0.8, "recall": 0.6}]}

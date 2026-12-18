@@ -1,0 +1,57 @@
+# Contributing
+
+Thanks for helping. Bug reports, fixes and small features are all welcome.
+
+## Reporting a bug
+
+Open an issue with what you ran, what you expected and what happened instead. Two commands
+collect most of what is needed; check their output for anything private before you paste it:
+
+```bash
+igorlmctl doctor          # IgorLM's own requirements, and what it repaired
+igorlmctl setup --summary # the LM Studio checks that want attention
+```
+
+A security problem is not an issue: report it privately as [SECURITY.md](SECURITY.md) says.
+
+## Making a change
+
+1. Fork the repository on GitHub and clone your fork (Ubuntu or another Linux with systemd;
+   Python 3.11 or newer).
+2. Build a venv for the test suites that import the daemon:
+
+   ```bash
+   python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+   ```
+
+3. Write the test first. Suites are plain Python files, `tests/test_*.py`, each with a `TESTS`
+   list of functions; `tests/run_all.py` collects them. A test runs against real code: a test
+   double (a fake server, a stub, a monkeypatched function) needs a good reason, stated in the
+   test's docstring.
+4. Make the change, then run everything:
+
+   ```bash
+   ./run-tests.sh
+   python3 tools/release/scrub.py   # 0 findings: no home paths, private addresses or secrets
+   ```
+
+   On a machine where IgorLM is installed, run them with a throwaway home, so that nothing
+   can reach your real `~/.config/igorlm` or `~/.claude`: `HOME=$(mktemp -d) ./run-tests.sh`.
+5. Keep the gate-side modules (the hooks Claude Code runs, listed in `tests/test_repo_layout.py`)
+   to the Python standard library: they run on the system `python3`, not the venv.
+6. Open a pull request that says what changed and why, and how you tested it.
+
+## How pull requests are merged
+
+This repository is published from the maintainer's own development repository: each release
+is exported here as one commit and one tag. A pull request is therefore reviewed here, in
+public, and then applied upstream by the maintainer with your authorship kept (`git am` of the
+pull request's patch). It appears here with the next release, and the pull request is closed
+with a pointer to that release. Please do not be surprised that it is closed rather than
+merged: your commit is in.
+
+## Licence
+
+IgorLM is released under the [MIT License](LICENSE). By contributing you agree that your
+contribution is released under the same licence. There is no contributor licence agreement to
+sign.

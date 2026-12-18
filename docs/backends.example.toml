@@ -1,0 +1,129 @@
+# IgorLM engine configuration — example / template.
+#
+# Copy to ~/.config/igorlm/backends.toml and edit by hand if you like. `./install.sh`
+# writes its own starter file instead (`python3 -m igorlm.backends first-config`): one
+# [engine.local] on this machine's LM Studio naming the approved chat model and context, or
+# IGORLM_CHAT_MODEL / IGORLM_CHAT_CTX when set. It never takes a model from LM Studio's
+# /api/v0/models, which does not say which device runs each one, so an LM Link peer's model
+# never becomes an engine there; add or reorder engines in Settings (`igorlmctl settings`).
+# This file is never overwritten by the installer once it exists — hand edits stick.
+#
+# Up to 16 engines, each [engine.<name>] with a name matching [a-z0-9][a-z0-9_-]*
+# (not "ordered", "balanced*" or "engine-*", which are policy ids), listed "local" first
+# and then in file order. "local" is this machine (the healer loads its model); "remote"
+# is the second engine the five routing modes know. Everything downstream — the
+# balancer's backends, its policy ids, which routing modes are available — is derived
+# from the engines present here; adding a machine is configuration, never a code change.
+# Once you save a model list in Settings (`igorlmctl settings`), that list decides
+# which engines are used and in which order; this file still supplies their fields.
+# See igorlm/backends.py and docs/remote-engine.md.
+
+[engine.local]
+url = "http://127.0.0.1:1234"      # this machine's own LM Studio API
+model = "qwen3.6-35b-a3b"          # the model id LM Studio serves it as
+context_budget = 172032            # loaded context length (tokens)
+parallel = 1                       # concurrent requests this engine admits
+suppresses_reasoning = true        # this runtime honours reasoning_effort=none
+# model_key = "qwen3.6-35b-a3b"    # optional: the LM Studio model key to load when `model`
+#                                  # is a different identifier (a shared LM Studio, where
+#                                  # other callers use that identifier); the healer then runs
+#                                  # `lms load <model_key> --identifier <model> ...`
+# gpu = "max"                      # optional, needs model_key: "max", "off" or 0-1
+
+# --- a shared LM Studio (optional) -----------------------------------------------
+# When another program starts this machine's LM Studio (a systemd unit, for example),
+# say so here. IgorLM then never starts, quits, restarts or signals LM Studio, unloads
+# only its own models, and keeps its chat model loaded with the model keeper. Older
+# versions ignore this table. An invalid table makes IgorLM treat LM Studio as owned by
+# another program. See docs/shared-lmstudio.md.
+#
+# [lmstudio]
+# owner = "system:lmstudio.service"      # "igorlm" (default), "system:<unit>",
+#                                        # "user:<unit>" or "external"
+# keeper = "auto"                        # "auto" (on for a shared LM Studio), "on", "off"
+# conflicting_units = ["system:model-watchdog.timer"]   # other programs that keep models
+#                                        # loaded: the keeper stands down while one is active
+# external_hold_files = ["/run/model-watchdog.hold"]    # IgorLM loads nothing while one
+#                                        # of these files exists
+# recovery = "ask the admin to restart lmstudio.service"   # one line, shown when LM Studio
+#                                        # is down and IgorLM may not start it
+# protected_identifiers = ["my-chat-model", "my-embed-model"]   # at most 16 identifiers
+#                                        # IgorLM never unloads outside a maintenance
+#                                        # window (`igorlmctl lmstudio window`); on a
+#                                        # shared machine the chat model is protected anyway;
+#                                        # on a machine IgorLM owns, a Quit, restart or
+#                                        # update you start still drops every model (a
+#                                        # shared machine refuses those)
+#
+# The keeper lease (optional): lets a watchdog listed in conflicting_units keep running and
+# defer chat-model reloads to IgorLM's keeper. Requires an IgorLM build with the
+# handshake (this release onwards); on an earlier build every claim beside the watchdog
+# times out. Read at daemon start: run `igorlmctl restart` after adding or changing it.
+# Contract and limits: docs/shared-lmstudio.md, "Keeper lease contract v1".
+#
+# [lmstudio.lease]
+# ack_file = "/run/model-watchdog-ack.json"   # required: absolute path of the watchdog's
+#                                        # acknowledgement (owned by root or by you)
+# partners = ["system:model-watchdog.timer"]   # required: non-empty; each one must also be
+#                                        # in conflicting_units
+# file = "/run/user/1000/igorlm/keeper-lease.json"   # optional absolute path; default
+#                                        # $XDG_RUNTIME_DIR/igorlm/keeper-lease.json
+# ack_ttl_s = 300                        # optional: an integer from 60 to 1800 (default 300)
+
+# --- optional second engine ------------------------------------------------------
+# A remote machine is reached through LOCAL LM Studio's LM Link mesh, NOT an SSH
+# tunnel: `url` below is still the LOCAL :1234 endpoint — `model` is the distinct
+# model id LM Link exposes for the remote machine, and that id is what actually
+# selects which engine serves the request.
+#
+# Measured fact: the LM Link mesh strips the `reasoning_effort` field in transit
+# (145 reasoning tokens observed through the mesh vs 0 sent straight to an engine's
+# own API). A mesh-reached engine's runtime therefore does NOT honour reasoning_effort,
+# so suppresses_reasoning must be false here. Do not set it true for a mesh-reached
+# engine — it would silently return full-reasoning answers under a no-reasoning policy
+# id (A1.3).
+#
+# What DOES survive the mesh is an assistant prefill: a trailing assistant message
+# holding the model family's own empty think block. For the Qwen3 family that block is
+# "<think>\n\n</think>\n\n" (measured 2026-10-14: 0 reasoning tokens through LM Link at
+# 2.4K and ~97K prompt tokens, with tool calls still parsed). Declaring it makes the
+# engine fast-capable: the balancer appends it to fast requests it routes there, after
+# routing, so local requests never change. Then "remote-fast" exists, "remote-only" is
+# available, and local-first's fast work overflows to this engine whenever local is at
+# its `parallel` limit. Without the two suppression lines this engine serves "smart"
+# (reasoning-on) traffic only. The prefill is model-family specific: use the empty
+# think block of the model the remote machine actually serves, and drop both lines if
+# it is not a thinking model with that template.
+#
+# [engine.remote]
+# url = "http://127.0.0.1:1234"      # still the LOCAL LM Studio endpoint (LM Link mesh)
+# model = "remote-qwen3.6-35b-a3b"   # the mesh's distinct id for the remote machine
+# context_budget = 172032
+# parallel = 1
+# suppresses_reasoning = false       # mesh strips reasoning_effort
+# suppression = "assistant-prefill"  # ...but a trailing assistant prefill survives it
+# suppression_prefill = "<think>\n\n</think>\n\n"   # TOML basic string: real newlines
+# label = "second-box"               # optional: how reports name this engine
+#                                    # (default "remote engine")
+
+# --- more engines -------------------------------------------------------------------
+# Any further engine is one more table: another LM Link model (same LOCAL url, its own
+# device-unique instance identifier, never the bare model key) or a machine reached
+# through an SSH tunnel at its own port (Path 2 in docs/remote-engine.md). The routing
+# modes route over local and remote; order and enable every engine in Settings.
+#
+# [engine.box3]
+# url = "http://127.0.0.1:1238"      # an SSH tunnel to another machine's own LM Studio API
+# model = "qwen3.6-35b-a3b"          # that machine's model id (its own API: no prefix)
+# context_budget = 131072
+# parallel = 1
+# suppresses_reasoning = true        # its own API honours reasoning_effort
+#
+# [engine.laptop]
+# url = "http://127.0.0.1:1234"      # LOCAL LM Studio again: a second LM Link peer
+# model = "laptop-qwen3-8b"          # that peer's instance identifier
+# context_budget = 32768
+# parallel = 1
+# suppresses_reasoning = false
+# suppression = "assistant-prefill"
+# suppression_prefill = "<think>\n\n</think>\n\n"

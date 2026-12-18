@@ -1,0 +1,513 @@
+<section role="tabpanel" id="panel-models" aria-labelledby="tab-models" tabindex="0">
+  <p class="muted" id="source"></p>
+  <div id="note" class="msg warn hidden"></div>
+
+  <section data-tile="local">
+    <h2>Models, in order</h2>
+    <p class="muted">Work goes to the first enabled model that is healthy and can hold it; the
+      rest take overflow. Drag a row, or use the arrows, to reorder.</p>
+    <ol id="list"></ol>
+    <div id="privacy" class="msg warn hidden"></div>
+  </section>
+
+  <section data-tile="remote">
+    <h2>What LM Studio offers</h2>
+    <p class="muted" id="discovery"></p>
+    <ul class="plain" id="candidates"></ul>
+  </section>
+
+  <section data-tile="vision">
+    <h2>Options</h2>
+    <div class="knobs">
+      <label>Spread <select id="spread"></select></label>
+      <label>Vision <select id="vision"></select></label>
+      <label class="conn">LM Studio connection <input type="text" id="conn" spellcheck="false"></label>
+      <button id="test">Test</button>
+      <span id="test-result" class="facts"></span>
+    </div>
+    <p class="facts" id="vision-runs"></p>
+    <div id="vision-ram" class="msg warn hidden" role="status" aria-live="polite"></div>
+  </section>
+
+  <section data-tile="vision" id="profiles" aria-labelledby="profiles-title">
+    <h2 id="profiles-title">Model configuration</h2>
+    <p class="muted">Each catalog model's settings against its approved profile, the tested
+      configuration. These controls apply at once: they are not part of Save below.</p>
+    <div id="profiles-list"></div>
+    <div id="profiles-msg" class="msg hidden" role="status" aria-live="polite"></div>
+  </section>
+
+  <div id="errors" class="msg err hidden"></div>
+  <div id="result" class="msg hidden"></div>
+  <p><button class="primary" id="save">Save</button>
+     <button id="reload">Reload from disk</button></p>
+</section>
+<script nonce="{{NONCE}}">
+/* The Models panel (feature_lmstudio_multi_engine Task 4.2), moved here unchanged in
+   behaviour; it loads the first time its tab is shown, so switching tabs keeps unsaved edits.
+   The catalog badge is FR-14 (feature_lmstudio_model_catalog). Slice 3b: the Model catalog's
+   "Add to my list (loads it now)" hands this tab its plan (S.catalogAdd): the entry goes in at
+   rank 1, unsaved, with autoload moved to it and every second copy of the model disabled, and
+   the review lines say what Save will do; Save is the usual one (its CAS and validate()). */
+(function () {
+  "use strict";
+  var S = window.IgorLMSettings;
+  var $ = S.$, el = S.el, clear = S.clear, show = S.show, message = S.message, api = S.api;
+  var state = null, list = [], candidates = [], dragFrom = -1, pendingPlan = null;
+  /* feature_model_profiles Task 4.3: the Configuration editor. */
+  var PROFILES_API = "/settings/api/profiles", PROFILES_SET_API = "/settings/api/profiles/set";
+  var PROFILES_RESET_API = "/settings/api/profiles/reset";
+  var CUSTOM_TEXT = "Custom configuration: not approved", RESET_LABEL = "Use approved settings";
+  var PROFILE_KIND = { approved: "badge ok", custom: "badge warn", none: "badge" };
+  var profiles = null;
+
+  function badgeClass(loc) {
+    return loc === "local" ? "local" : (loc === "unknown" ? "unknown" : "link");
+  }
+
+  function catalogBadge(cell, m) {
+    if (!m.catalog) { return; }
+    var kind = m.catalog.badge === "approved" ? "badge ok" : "badge";
+    var b = el("span", kind, m.catalog.badge);
+    b.title = m.catalog.entry ? "Catalog entry " + m.catalog.entry
+                              : "No catalog entry for this model";
+    cell.appendChild(document.createTextNode(" "));
+    cell.appendChild(b);
+    if (m.catalog.entry) { profileBadge(cell, m.catalog.entry); }
+  }
+
+  function profileRowOf(entryId) {
+    return profiles ? profiles.models.filter(function (r) { return r.entry === entryId; })[0]
+                    : null;
+  }
+
+  function profileWord(row) {
+    if (row.status === "custom") { return CUSTOM_TEXT; }
+    return row.status_word + (row.status === "approved" ? " " + (row.gpu_class || "") : "");
+  }
+
+  /* The profile status beside FR-14's catalog badge: a word, never a colour alone. */
+  function profileBadge(cell, entryId) {
+    var row = profileRowOf(entryId);
+    if (!row) { return; }
+    cell.appendChild(document.createTextNode(" "));
+    cell.appendChild(el("span", PROFILE_KIND[row.status] || "badge", profileWord(row)));
+  }
+
+  function loadProfiles() {
+    return S.fetchInto(PROFILES_API, $("profiles-msg"), setProfiles);
+  }
+
+  function setProfiles(block) {
+    profiles = block;
+    renderProfiles();
+    if (state) { renderList(); renderCandidates(); }
+  }
+
+  function profileSet(body, done) {
+    show($("profiles-msg"), false);
+    api(body.setting ? PROFILES_SET_API : PROFILES_RESET_API, body).then(function (r) {
+      if (r.status === 200) { message($("profiles-msg"), "ok", done); setProfiles(r.data); }
+      else { message($("profiles-msg"), "err", r.data.error || ("HTTP " + r.status)); }
+    }).catch(function (e) { message($("profiles-msg"), "err", "IgorLM did not answer: " + e); });
+  }
+
+  /* One setting's control: a select and its Apply button (applied at once on the button,
+     never on each arrow key of the select) where it can be changed here, or the reason it
+     cannot (applicability) as text. */
+  function settingControl(row, key, item) {
+    var cell = el("td"), why = row.applicability[key];
+    if (key === "vision_placement" && row.storable.indexOf(key) >= 0 && !why) {
+      var name = (row.display_name || row.entry) + ": " + item.label;
+      var sel = el("select"), apply = el("button", "small", "Apply");
+      sel.setAttribute("aria-label", name);
+      sel.setAttribute("data-key", row.entry + ":" + key);
+      profiles.placements.forEach(function (c) {
+        var o = el("option", null, c.label);
+        o.value = c.value;
+        if (c.value === item.value) { o.selected = true; }
+        sel.appendChild(o);
+      });
+      apply.type = "button";
+      apply.setAttribute("aria-label", "Apply " + name);
+      apply.setAttribute("data-key", row.entry + ":" + key + ":apply");
+      apply.addEventListener("click", function () {
+        if (sel.value === item.value) { return; }
+        profileSet({ entry: row.entry, setting: key, value: sel.value },
+                   item.label + " is now " + sel.options[sel.selectedIndex].text + ".");
+      });
+      cell.appendChild(sel);
+      cell.appendChild(document.createTextNode(" "));
+      cell.appendChild(apply);
+      return cell;
+    }
+    cell.appendChild(el("span", "facts", why || "not changeable here"));
+    return cell;
+  }
+
+  function settingsTable(row) {
+    var table = el("table"), headRow = el("tr");
+    table.appendChild(el("caption", "muted", "Settings of " + (row.display_name || row.entry)));
+    ["Setting", "Approved", "In force", "Change"].forEach(function (h) {
+      var th = el("th", null, h);
+      th.setAttribute("scope", "col");
+      headRow.appendChild(th);
+    });
+    table.appendChild(headRow);
+    Object.keys(row.settings).forEach(function (key) {
+      var item = row.settings[key], tr = el("tr");
+      tr.appendChild(el("td", null, item.label));
+      tr.appendChild(el("td", null, item.approved_display || "none"));
+      tr.appendChild(el("td", null, item.display + " (" + item.source + ")"));
+      tr.appendChild(settingControl(row, key, item));
+      table.appendChild(tr);
+    });
+    return table;
+  }
+
+  /* The runtime case (user decision 2026-11-23): approved is the whole tested combination,
+     so settings that match cannot make a profile approved on an untested runtime. */
+  var RUNTIME_WHY = { "too-old": "is older than this profile allows",
+                      "not-approved": "is not one this profile was tested on",
+                      "not-installed": "is selected but its folder is missing" };
+
+  function runtimeText(row) {
+    var rt = row.runtime, why = rt && RUNTIME_WHY[rt.tier];
+    if (!why) { return ""; }
+    var tested = rt.tested.length ? rt.tested.join(", ") : "no runtime recorded";
+    var fix = (profiles && profiles.runtime_fix) || "";
+    return "Approved means the whole tested combination: the model, its settings, LM Studio's " +
+      "runtime and the GPU class. LM Studio's runtime, " + (rt.selected || "unknown") + ", " +
+      why + " (tested: " + tested + "), so matching settings alone do not make it approved. " +
+      "To fix it, " + fix + ", or record a passing test of this runtime; " + RESET_LABEL +
+      " cannot change the runtime.";
+  }
+
+  function profileEntry(row) {
+    var box = el("div", "profile-entry"), head = el("h3", null, row.display_name || row.entry);
+    head.appendChild(document.createTextNode(" "));
+    head.appendChild(el("span", PROFILE_KIND[row.status] || "badge", profileWord(row)));
+    box.appendChild(head);
+    (row.diffs || []).forEach(function (d) {
+      box.appendChild(el("p", "facts", d.label + ": " + d.effective_display + " (" + d.source +
+                          "), approved " + d.approved_display));
+    });
+    /* feature_vram_tiers FR-7: a capped tier profile's tier and measured-on caveat. */
+    if (row.tier) {
+      box.appendChild(el("p", "facts", row.tier.label +
+                          (row.tier.caveat ? ": " + row.tier.caveat : "")));
+    }
+    var why = runtimeText(row);
+    if (why) { box.appendChild(el("p", "muted", why)); }
+    var more = el("details"), summary = el("summary", null, "Configuration");
+    more.setAttribute("data-entry", row.entry);
+    more.appendChild(summary);
+    more.appendChild(settingsTable(row));
+    box.appendChild(more);
+    if (row.reset) {
+      var btn = el("button", null, RESET_LABEL);
+      btn.type = "button";
+      btn.setAttribute("aria-label", RESET_LABEL + ": " + (row.display_name || row.entry));
+      btn.setAttribute("data-key", row.entry + ":reset");
+      btn.addEventListener("click", function () {
+        profileSet({ entry: row.entry }, (row.display_name || row.entry) +
+                   " uses its approved settings again.");
+      });
+      box.appendChild(btn);
+    }
+    return box;
+  }
+
+  /* What a rebuild must keep (WCAG 2.4.3): the open disclosures and the focused control. */
+  function editorState(box) {
+    var open = [].map.call(box.querySelectorAll("details[open]"), function (d) {
+      return d.getAttribute("data-entry");
+    });
+    var focused = box.contains(document.activeElement) ?
+      document.activeElement.getAttribute("data-key") : null;
+    return { open: open, focused: focused };
+  }
+
+  function restoreEditor(box, kept) {
+    [].forEach.call(box.querySelectorAll("details[data-entry]"), function (d) {
+      if (kept.open.indexOf(d.getAttribute("data-entry")) >= 0) { d.open = true; }
+    });
+    if (!kept.focused) { return; }
+    var again = [].filter.call(box.querySelectorAll("[data-key]"), function (n) {
+      return n.getAttribute("data-key") === kept.focused;
+    })[0];
+    if (again) { again.focus(); }
+  }
+
+  function renderProfiles() {
+    var box = $("profiles-list"), kept = editorState(box);
+    clear(box);
+    if (!profiles) { return; }
+    profiles.models.forEach(function (row) { box.appendChild(profileEntry(row)); });
+    restoreEditor(box, kept);
+    (profiles.notes || []).forEach(function (n) { box.appendChild(el("p", "muted", n)); });
+    var vision = profiles.models.filter(function (r) { return r.in_use === "vision"; })[0];
+    var item = vision && vision.settings.vision_placement, rec = profiles.placement;
+    $("vision-runs").textContent = !item ? "" : "Runs on: " +
+      (rec ? rec.target_label + " now, placement " : "placement ") + item.display + " (" +
+      item.source + "). Change it under Model configuration below or on Home.";
+    /* the CPU vision engine's host-RAM refusal while it stands (bug_vision_cpu_host_ram FR-8) */
+    var ram = profiles.vision_ram;
+    if (ram) { message($("vision-ram"), "warn", ram.text); } else { show($("vision-ram"), false); }
+  }
+
+  function load() {
+    loadProfiles();
+    return S.fetchInto("/settings/api/state", $("errors"), setState);
+  }
+
+  function setState(s) {
+    state = s;
+    var items = {};
+    s.models.forEach(function (m) { items[m.name] = m; });
+    list = s.selection.entries.map(function (e) {
+      return { entry: JSON.parse(JSON.stringify(e)), item: items[e.name] || {} };
+    });
+    candidates = s.models.filter(function (m) { return !m.in_selection; });
+    fillSelect($("spread"), s.spreads, s.selection.spread);
+    var visions = s.vision_choices.slice();
+    if (visions.indexOf(s.selection.vision) < 0) { visions.push(s.selection.vision); }
+    fillSelect($("vision"), visions, s.selection.vision);
+    $("conn").value = (s.selection.connection || {}).url || "";
+    $("conn").placeholder = s.connection_default || "";
+    $("source").textContent = s.source === "saved"
+      ? "Saved model list, version " + s.version + "."
+      : "Not saved yet: this list is backends.toml and the routing mode. Saving makes it yours.";
+    if (s.note) { message($("note"), "warn", s.note); } else { show($("note"), false); }
+    render();
+    if (pendingPlan) {                  /* an Add pressed before this tab first loaded */
+      var plan = pendingPlan;
+      pendingPlan = null;
+      applyCatalogAdd(plan);
+    }
+  }
+
+  /* The catalog's Add (slice 3b): the plan from catalog_panel.add_plan(), applied to the list
+     shown (unsaved edits kept), then the review. Nothing is saved until Save. */
+  function applyCatalogAdd(plan) {
+    var model = plan.entry.model, holder = null;
+    if (list.some(function (x) { return x.entry.model === model; })) {
+      message($("result"), "warn", model + " is already in the list: enable it and Save.");
+      S.announce(model + " is already in the list: enable it and Save.");
+      focusSaveWhenShown(20);
+      return;
+    }
+    list.forEach(function (x) {
+      if (plan.disable.indexOf(x.entry.name) >= 0) { x.entry.enabled = false; }
+      if (x.entry.autoload) { holder = x.entry.name; x.entry.autoload = false; }
+    });
+    list.unshift({ entry: JSON.parse(JSON.stringify(plan.entry)),
+                   item: { model: model, location: "local", badge: "this machine",
+                           context_budget: plan.entry.context_budget,
+                           fast_method: "reasoning-effort" } });
+    render();
+    var lines = ["Review, then press Save (nothing is saved yet):"].concat(plan.review);
+    if (holder && holder !== plan.autoload_from) { lines.push("autoload moved from " + holder); }
+    message($("result"), "warn", lines);
+    S.announce("Models: " + model + " added at the top, not saved yet. Review the changes, " +
+               "then press Save.");
+    focusSaveWhenShown(20);
+  }
+
+  /* The plan may arrive while this tab is still hidden (the catalog switches tabs by its
+     hash, which is applied a moment later): focus Save once the panel is shown. */
+  function focusSaveWhenShown(tries) {
+    if (!$("panel-models").hidden) { $("save").focus(); return; }
+    if (tries > 0) { setTimeout(function () { focusSaveWhenShown(tries - 1); }, 50); }
+  }
+
+  S.catalogAdd = function (plan) {
+    if (state) { applyCatalogAdd(plan); } else { pendingPlan = plan; }
+  };
+
+  function fillSelect(sel, values, current) {
+    clear(sel);
+    values.forEach(function (v) {
+      var o = el("option", null, v);
+      o.value = v;
+      if (v === current) { o.selected = true; }
+      sel.appendChild(o);
+    });
+  }
+
+  function render() { renderList(); renderCandidates(); renderPrivacy(); }
+
+  function move(from, to) {
+    if (from < 0 || from >= list.length || to < 0 || to >= list.length || from === to) { return; }
+    var moved = list.splice(from, 1)[0];
+    list.splice(to, 0, moved);
+    render();
+  }
+
+  function renderList() {
+    var ol = $("list");
+    clear(ol);
+    list.forEach(function (x, i) {
+      var e = x.entry, m = x.item, li = el("li", "row" + (e.enabled ? "" : " disabled"));
+      li.draggable = true;
+      li.addEventListener("dragstart", function () { dragFrom = i; li.classList.add("dragging"); });
+      li.addEventListener("dragend", function () { li.classList.remove("dragging"); dragFrom = -1; });
+      li.addEventListener("dragover", function (ev) { ev.preventDefault(); });
+      li.addEventListener("drop", function (ev) {
+        ev.preventDefault();
+        var from = dragFrom;
+        dragFrom = -1;
+        move(from, i);
+      });
+      li.appendChild(el("span", "handle", "≡"));
+      var arrows = el("span");
+      var up = el("button", "small", "↑"), down = el("button", "small", "↓");
+      up.title = "Move up"; down.title = "Move down";
+      up.addEventListener("click", function () { move(i, i - 1); });
+      down.addEventListener("click", function () { move(i, i + 1); });
+      arrows.appendChild(up); arrows.appendChild(down);
+      li.appendChild(arrows);
+      var box = el("input");
+      box.type = "checkbox"; box.checked = !!e.enabled; box.title = "Enabled";
+      box.addEventListener("change", function () { e.enabled = box.checked; render(); });
+      li.appendChild(box);
+      li.appendChild(el("span", "name", (e.label || m.label || e.name) + (e.autoload ? " • autoload" : "")));
+      li.appendChild(el("span", "model wide", m.model || e.model || "(missing from backends.toml)"));
+      var loc = m.location || e.location || "unknown";
+      var badgeCell = el("span", "wide");
+      badgeCell.appendChild(el("span", "badge " + badgeClass(loc), m.badge || loc));
+      catalogBadge(badgeCell, m);
+      li.appendChild(badgeCell);
+      li.appendChild(el("span", "facts wide", presence(m)));
+      li.appendChild(contextCell(e, m));
+      ol.appendChild(li);
+    });
+  }
+
+  function presence(m) {
+    if (m.present === true) { return m.loaded ? "loaded" : "downloaded"; }
+    if (m.present === false) { return "not listed"; }
+    return "presence unknown";
+  }
+
+  function contextCell(e, m) {
+    var cell = el("span", "facts wide");
+    if (e.model !== undefined && !e.context_budget && !m.context_budget) {
+      var inp = el("input");
+      inp.type = "number"; inp.min = "1"; inp.placeholder = "context";
+      inp.title = "LM Studio reports no context length: enter one";
+      inp.addEventListener("change", function () {
+        var n = parseInt(inp.value, 10);
+        if (n > 0) { e.context_budget = n; } else { delete e.context_budget; }
+      });
+      cell.appendChild(inp);
+      return cell;
+    }
+    var parts = [];
+    var ctx = e.context_budget || m.context_budget;
+    if (ctx) { parts.push("ctx " + ctx + (m.budget_source ? " (" + m.budget_source + ")" : "")); }
+    if (m.live_context) { parts.push("live " + m.live_context + (m.live_source ? " (" + m.live_source + ")" : "")); }
+    parts.push("fast: " + (m.fast_method || "smart only"));
+    if (m.healthy === false) { parts.push("cooling down"); }
+    cell.textContent = parts.join(" · ");
+    return cell;
+  }
+
+  function renderCandidates() {
+    var ul = $("candidates"), d = state.discovery;
+    clear(ul);
+    var how = !d ? "Discovery is unavailable." :
+      (d.lms ? "From lms on this machine" : "From LM Studio's HTTP listing (locations unknown)") +
+      " at " + d.url + "." + ((d.errors || []).length ? " Some listings failed: " + d.errors.join("; ") : "");
+    $("discovery").textContent = how + " Nothing here is used until you add and enable it.";
+    if (!candidates.length) { ul.appendChild(el("li", "muted", "Nothing else to add.")); return; }
+    candidates.forEach(function (m, i) {
+      var li = el("li", "row");
+      li.appendChild(el("span"));
+      var add = el("button", "small", "Add");
+      add.addEventListener("click", function () { addCandidate(i); });
+      li.appendChild(add);
+      li.appendChild(el("span"));
+      li.appendChild(el("span", "name", m.name));
+      li.appendChild(el("span", "model wide", m.model || ""));
+      var b = el("span", "wide");
+      b.appendChild(el("span", "badge " + badgeClass(m.location), m.badge));
+      catalogBadge(b, m);
+      li.appendChild(b);
+      li.appendChild(el("span", "facts wide", (m.loaded ? "loaded" : "downloaded") + (m.vision ? " · vision" : "")));
+      li.appendChild(el("span", "facts wide", (m.context_budget ? "ctx " + m.context_budget + " · " : "") + "fast: " + (m.fast_method || "smart only")));
+      ul.appendChild(li);
+    });
+  }
+
+  function addCandidate(i) {
+    var m = candidates.splice(i, 1)[0];
+    var entry = { name: m.name, enabled: false, autoload: false };
+    if (m.kind === "discovered") {
+      entry.model = m.model; entry.url = m.url;
+      if (m.context_budget) { entry.context_budget = m.context_budget; }
+      if (m.parallel) { entry.parallel = m.parallel; }
+    }
+    list.push({ entry: entry, item: m });
+    render();
+  }
+
+  function renderPrivacy() {
+    var remote = list.filter(function (x) {
+      var loc = x.item.location || x.entry.location || "unknown";
+      return x.entry.enabled && loc !== "local";
+    }).map(function (x) { return x.entry.label || x.entry.name; });
+    if (!remote.length) { show($("privacy"), false); return; }
+    message($("privacy"), "warn", "Enabled and not on this machine (" + remote.join(", ") + "): " +
+            state.privacy_warning + ".");
+  }
+
+  function selection() {
+    var url = $("conn").value.trim();
+    return { connection: url ? { url: url } : {}, spread: $("spread").value,
+             vision: $("vision").value,
+             entries: list.map(function (x) { return x.entry; }) };
+  }
+
+  function save() {
+    show($("errors"), false); show($("result"), false);
+    api("/settings/api/selection", { version: state.version, selection: selection() }).then(function (r) {
+      var d = r.data;
+      if (r.status === 200) {
+        var o = d.outcome, lines = [o.message].concat(d.warnings || []);
+        if (d.kick === "started") {
+          lines.push("IgorLM starts loading now; the Model catalog card shows how it goes.");
+        } else if (d.kick === "queued") {
+          lines.push("IgorLM loads it after the current repair; the Model catalog card " +
+                     "shows how it goes.");
+        }
+        message($("result"), o.status === "applied" ? "ok" : "warn", lines);
+        setState(d.state);
+      } else if (r.status === 400) {
+        message($("errors"), "err", d.errors || [d.error || "refused"]);
+        if ((d.warnings || []).length) { message($("result"), "warn", d.warnings); }
+      } else if (r.status === 409 && d.state) {
+        message($("errors"), "err", d.error + " The page now shows the current list.");
+        setState(d.state);
+      } else {
+        message($("errors"), "err", d.error || ("HTTP " + r.status));
+      }
+    }).catch(function (e) { message($("errors"), "err", "IgorLM did not answer: " + e); });
+  }
+
+  function testConnection() {
+    var url = $("conn").value.trim() || $("conn").placeholder;
+    $("test-result").textContent = "testing…";
+    api("/settings/api/test", { url: url }).then(function (r) {
+      var d = r.data;
+      $("test-result").textContent = r.status !== 200 ? (d.error || "refused") :
+        (d.ok ? "reachable: " + d.models + " models listed" : "unreachable: " + d.error);
+    }).catch(function (e) { $("test-result").textContent = "IgorLM did not answer: " + e; });
+  }
+
+  $("save").addEventListener("click", save);
+  $("reload").addEventListener("click", function () { show($("result"), false); load(); });
+  $("test").addEventListener("click", testConnection);
+  S.panels.register("models", { load: load });
+})();
+</script>

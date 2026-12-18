@@ -1,0 +1,334 @@
+[
+ {
+  "absent": [
+   {
+    "any": [
+     "\\btriangle"
+    ],
+    "id": "triangle"
+   },
+   {
+    "any": [
+     "\\bsquare"
+    ],
+    "id": "square"
+   }
+  ],
+  "counts": {},
+  "file": "images/red_circle.png",
+  "present": [
+   {
+    "any": [
+     "\\bred"
+    ],
+    "id": "red"
+   },
+   {
+    "any": [
+     "\\bcircle"
+    ],
+    "id": "circle"
+   }
+  ]
+ },
+ {
+  "absent": [
+   {
+    "any": [
+     "\\bcircle"
+    ],
+    "id": "circle"
+   }
+  ],
+  "counts": {},
+  "file": "images/square_triangle.png",
+  "present": [
+   {
+    "any": [
+     "\\bblue"
+    ],
+    "id": "blue"
+   },
+   {
+    "any": [
+     "\\byellow"
+    ],
+    "id": "yellow"
+   },
+   {
+    "any": [
+     "\\btriangle"
+    ],
+    "id": "triangle"
+   }
+  ]
+ },
+ {
+  "absent": [
+   {
+    "any": [
+     "\\bcircle"
+    ],
+    "id": "circle"
+   },
+   {
+    "any": [
+     "\\bred"
+    ],
+    "id": "red"
+   }
+  ],
+  "counts": {},
+  "file": "images/green_triangle.png",
+  "present": [
+   {
+    "any": [
+     "\\bgreen"
+    ],
+    "id": "green"
+   },
+   {
+    "any": [
+     "\\btriangle"
+    ],
+    "id": "triangle"
+   }
+  ]
+ },
+ {
+  "absent": [
+   {
+    "any": [
+     "\\bcircle"
+    ],
+    "id": "circle"
+   }
+  ],
+  "counts": {
+   "bars": 3
+  },
+  "file": "images/bars.png",
+  "present": [
+   {
+    "any": [
+     "\\bbars?\\b",
+     "\\bcolumns?\\b",
+     "chart"
+    ],
+    "id": "bar"
+   },
+   {
+    "any": [
+     "\\borange"
+    ],
+    "id": "orange"
+   }
+  ]
+ },
+ {
+  "absent": [
+   {
+    "any": [
+     "\\btriangle"
+    ],
+    "id": "triangle"
+   }
+  ],
+  "counts": {
+   "circles": 2
+  },
+  "file": "images/two_circles.png",
+  "present": [
+   {
+    "any": [
+     "\\bred"
+    ],
+    "id": "red"
+   },
+   {
+    "any": [
+     "\\bblue"
+    ],
+    "id": "blue"
+   },
+   {
+    "any": [
+     "\\bcircle"
+    ],
+    "id": "circle"
+   }
+  ]
+ },
+ {
+  "absent": [
+   {
+    "any": [
+     "\\bcircle"
+    ],
+    "id": "circle"
+   },
+   {
+    "any": [
+     "\\btriangle"
+    ],
+    "id": "triangle"
+   }
+  ],
+  "counts": {},
+  "file": "images/grid.png",
+  "present": [
+   {
+    "any": [
+     "\\bgrid",
+     "tic-?tac-?toe",
+     "\\blines\\b"
+    ],
+    "id": "grid"
+   }
+  ]
+ },
+ {
+  "absent": [
+   {
+    "any": [
+     "\\bcircle"
+    ],
+    "id": "circle"
+   }
+  ],
+  "counts": {
+   "stripes": 3
+  },
+  "file": "images/stripes.png",
+  "present": [
+   {
+    "any": [
+     "stripe",
+     "band",
+     "flag"
+    ],
+    "id": "stripes"
+   },
+   {
+    "any": [
+     "\\bred"
+    ],
+    "id": "red"
+   },
+   {
+    "any": [
+     "\\bblue"
+    ],
+    "id": "blue"
+   }
+  ]
+ },
+ {
+  "absent": [
+   {
+    "any": [
+     "\\bcircle"
+    ],
+    "id": "circle"
+   },
+   {
+    "any": [
+     "\\btriangle"
+    ],
+    "id": "triangle"
+   }
+  ],
+  "counts": {},
+  "file": "images/cross.png",
+  "present": [
+   {
+    "any": [
+     "\\bcross"
+    ],
+    "id": "cross"
+   },
+   {
+    "any": [
+     "\\bred"
+    ],
+    "id": "red"
+   }
+  ]
+ },
+ {
+  "absent": [
+   {
+    "any": [
+     "\\bcircle"
+    ],
+    "id": "circle"
+   },
+   {
+    "any": [
+     "\\btriangle"
+    ],
+    "id": "triangle"
+   }
+  ],
+  "counts": {},
+  "file": "images/purple_square.png",
+  "present": [
+   {
+    "any": [
+     "\\bpurple",
+     "\\bviolet",
+     "\\bmagenta"
+    ],
+    "id": "purple"
+   },
+   {
+    "any": [
+     "\\bsquare",
+     "\\brectangle"
+    ],
+    "id": "square"
+   }
+  ]
+ },
+ {
+  "absent": [
+   {
+    "any": [
+     "\\btriangle"
+    ],
+    "id": "triangle"
+   }
+  ],
+  "counts": {
+   "lights": 3
+  },
+  "file": "images/traffic.png",
+  "present": [
+   {
+    "any": [
+     "traffic",
+     "signal"
+    ],
+    "id": "traffic"
+   },
+   {
+    "any": [
+     "\\bred"
+    ],
+    "id": "red"
+   },
+   {
+    "any": [
+     "\\byellow"
+    ],
+    "id": "yellow"
+   },
+   {
+    "any": [
+     "\\bgreen"
+    ],
+    "id": "green"
+   }
+  ]
+ }
+]

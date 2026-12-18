@@ -1,0 +1,7 @@
+{
+  "_note": "Read at the export tag by tools/release/export_public.py (OD-11). author_email is the address the export writes as the author of every public commit: a GitHub noreply address (GitHub > Settings > Emails, <id>+<username>@users.noreply.github.com). The export refuses a value that holds FILL-ME-IN.",
+  "author_name": "Blake Azuela",
+  "author_email": "163666164+blakelton@users.noreply.github.com",
+  "repo_url": "https://github.com/AmelioratesDevelopment/IgorLM",
+  "default_branch": "main"
+}

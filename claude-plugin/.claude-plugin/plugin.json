@@ -1,0 +1,14 @@
+{
+  "name": "igorlm",
+  "version": "1.0.0",
+  "description": "IgorLM, created by Blake Azuela — the Read, Bash and clew gate hooks, the subagent briefing and the IgorLM doctrine for Claude Code. Needs the IgorLM daemon on this machine (./install.sh --plugin in an IgorLM checkout).",
+  "author": {
+    "name": "Blake Azuela"
+  },
+  "license": "MIT",
+  "keywords": [
+    "igorlm",
+    "local-llm",
+    "hooks"
+  ]
+}

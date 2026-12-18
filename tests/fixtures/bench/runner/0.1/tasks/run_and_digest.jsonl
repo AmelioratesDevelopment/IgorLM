@@ -1,0 +1,1 @@
+{"id": "run-rad-1", "tool": "run_and_digest", "size_class": "S", "args": {"script": "python3 {corpus}/scripts/count.py", "question": "How many kinds of item are there?"}, "checks": [{"kind": "exit_code", "expected": 0}, {"kind": "numbers", "values": [{"id": "items", "value": 3, "near": "item"}]}]}

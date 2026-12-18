@@ -1,0 +1,5 @@
+_source: Synthetic: the CPU-hold flags a llama.cpp Vulkan build's `llama-server --help` lists, one line per flag as 'supports: <flag>' (the shape tests/vision_check.sh prints after grepping --help for device, list-devices, no-mmproj-offload and no-op-offload). The flag names are llama.cpp's.
+supports: --device
+supports: --list-devices
+supports: --no-mmproj-offload
+supports: --no-op-offload

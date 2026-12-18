@@ -1,0 +1,65 @@
+{
+ "_source": "Synthetic `lms ls --json` rows (LM Studio 0.4 shape): the Q4_K_M and Q8_0 files of qwen3-vl-4b-instruct on disk, listed as `key@quant` with no bare-key row, plus an LM Link peer's bare-key Q4_K_M copy (deviceIdentifier set, path prefixed with it). The peer's device hash is an illustrative value. Every other field follows tests/fixtures/lms_ls_vision.json row 0; indexedModelIdentifier follows path, quantization follows the file name, and the Q8_0 row's sizeBytes is null (nothing in igorlm/ reads it).",
+ "rows": [
+  {
+   "type": "llm",
+   "modelKey": "qwen3-vl-4b-instruct@q4_k_m",
+   "format": "gguf",
+   "displayName": "Qwen3 VL 4B Instruct",
+   "publisher": "lmstudio-community",
+   "path": "lmstudio-community/Qwen3-VL-4B-Instruct-GGUF/Qwen3-VL-4B-Instruct-Q4_K_M.gguf",
+   "sizeBytes": 3333461728,
+   "indexedModelIdentifier": "lmstudio-community/Qwen3-VL-4B-Instruct-GGUF/Qwen3-VL-4B-Instruct-Q4_K_M.gguf",
+   "deviceIdentifier": null,
+   "paramsString": "4B",
+   "architecture": "qwen3vl",
+   "quantization": {
+    "name": "Q4_K_M",
+    "bits": 4
+   },
+   "vision": true,
+   "trainedForToolUse": true,
+   "maxContextLength": 262144
+  },
+  {
+   "type": "llm",
+   "modelKey": "qwen3-vl-4b-instruct@q8_0",
+   "format": "gguf",
+   "displayName": "Qwen3 VL 4B Instruct",
+   "publisher": "lmstudio-community",
+   "path": "lmstudio-community/Qwen3-VL-4B-Instruct-GGUF/Qwen3-VL-4B-Instruct-Q8_0.gguf",
+   "sizeBytes": null,
+   "indexedModelIdentifier": "lmstudio-community/Qwen3-VL-4B-Instruct-GGUF/Qwen3-VL-4B-Instruct-Q8_0.gguf",
+   "deviceIdentifier": null,
+   "paramsString": "4B",
+   "architecture": "qwen3vl",
+   "quantization": {
+    "name": "Q8_0",
+    "bits": 8
+   },
+   "vision": true,
+   "trainedForToolUse": true,
+   "maxContextLength": 262144
+  },
+  {
+   "type": "llm",
+   "modelKey": "qwen3-vl-4b-instruct",
+   "format": "gguf",
+   "displayName": "Qwen3 VL 4B Instruct",
+   "publisher": "lmstudio-community",
+   "path": "a1b2c3d4e5f60718293a4b5c6d7e8f90:lmstudio-community/Qwen3-VL-4B-Instruct-GGUF/Qwen3-VL-4B-Instruct-Q4_K_M.gguf",
+   "sizeBytes": 3333461728,
+   "indexedModelIdentifier": "a1b2c3d4e5f60718293a4b5c6d7e8f90:lmstudio-community/Qwen3-VL-4B-Instruct-GGUF/Qwen3-VL-4B-Instruct-Q4_K_M.gguf",
+   "deviceIdentifier": "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+   "paramsString": "4B",
+   "architecture": "qwen3vl",
+   "quantization": {
+    "name": "Q4_K_M",
+    "bits": 4
+   },
+   "vision": true,
+   "trainedForToolUse": true,
+   "maxContextLength": 262144
+  }
+ ]
+}

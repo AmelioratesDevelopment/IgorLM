@@ -1,0 +1,8 @@
+NAME                                                 LATEST LOCAL    AVAILABLE    STATUS
+llama.cpp-linux-x86_64-avx2                          2.73.0          2.80.1       update available
+llama.cpp-linux-x86_64-nvidia-cuda-avx2              2.73.0          2.80.1       update available
+llama.cpp-linux-x86_64-nvidia-cuda12-avx2            2.80.1          2.80.1       up-to-date
+llama.cpp-linux-x86_64-nvidia-cuda13-avx2            2.73.0          2.80.1       update available
+llama.cpp-linux-x86_64-vulkan-avx2                   2.73.0          2.80.1       update available
+harmony-linux-x86_64-avx2                            0.3.5           0.3.5        up-to-date
+office-document-processor-linux-x86_64-avx2          1.0.0           1.0.0        up-to-date

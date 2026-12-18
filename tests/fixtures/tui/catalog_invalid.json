@@ -1,0 +1,279 @@
+{
+ "_fixture": {
+  "base": "catalog.json",
+  "edit": "two problems, no entries"
+ },
+ "about": {
+  "commit": "587bd8e",
+  "credit": "IgorLM, created by Blake Azuela",
+  "docs": {
+   "file": "/srv/igorlm/README.md",
+   "section": "Settings: the ordered model list"
+  },
+  "licence": "MIT"
+ },
+ "actions": {
+  "ok": false,
+  "reason": "LM Studio's API is not answering at http://127.0.0.1:49929: start LM Studio, then reload this page"
+ },
+ "catalog": {
+  "candidates": {
+   "env": "IGORLM_CATALOG_CANDIDATES",
+   "file": "/tmp/igorlm-staged/home/.local/state/igorlm/catalog-candidates",
+   "hidden": 1,
+   "note": "",
+   "on": false
+  },
+  "file": "/srv/igorlm/igorlm/approved_models.json",
+  "problems": [
+   "entries[0]: size must be a positive integer",
+   "schema 2 is not supported (this IgorLM reads schema 1)"
+  ]
+ },
+ "entries": [],
+ "job": null,
+ "lmstudio": {
+  "api": "http://127.0.0.1:49929",
+  "api_up": false,
+  "app": null,
+  "found": false,
+  "guidance": {
+   "bootstrap": "~/.lmstudio/bin/lms bootstrap",
+   "download_page": "https://lmstudio.ai",
+   "headless": "curl -fsSL https://lmstudio.ai/install.sh | bash",
+   "note": "You need to run LM Studio at least once before you can use lms.",
+   "supported": true,
+   "system": "Linux",
+   "text": "Download LM Studio from https://lmstudio.ai, or install it headless with:\n  curl -fsSL https://lmstudio.ai/install.sh | bash\nThen add lms to your PATH with:\n  ~/.lmstudio/bin/lms bootstrap\nYou need to run LM Studio at least once before you can use lms."
+  },
+  "home": "/tmp/igorlm-lms-home",
+  "installs": [],
+  "kind": null,
+  "lms": null,
+  "machine": {
+   "accelerator": {
+    "gpu": null,
+    "kind": "unknown",
+    "unified_mib": null,
+    "vram_mib": null
+   },
+   "os": "linux"
+  },
+  "models_dir": "/tmp/igorlm-lms-home/models",
+  "running": false,
+  "runtime": null,
+  "supported": true
+ },
+ "setup": {
+  "checks": [
+   {
+    "blocking": true,
+    "detail": "This OS is supported by setup",
+    "fix": null,
+    "held_back": false,
+    "id": "S0",
+    "status": "ok",
+    "title": "This OS is supported by setup"
+   },
+   {
+    "blocking": true,
+    "detail": "2 engines configured",
+    "fix": null,
+    "held_back": false,
+    "id": "S1a",
+    "status": "ok",
+    "title": "IgorLM has an engine configured"
+   },
+   {
+    "blocking": false,
+    "detail": "IgorLM manages the LM Studio on this machine",
+    "fix": null,
+    "held_back": false,
+    "id": "S1b",
+    "status": "ok",
+    "title": "This machine's LM Studio is the one IgorLM uses"
+   },
+   {
+    "blocking": true,
+    "detail": "LM Studio was not found on this machine",
+    "fix": {
+     "kind": "guide",
+     "text": "Download LM Studio from https://lmstudio.ai, or install it headless with:\n  curl -fsSL https://lmstudio.ai/install.sh | bash\nThen add lms to your PATH with:\n  ~/.lmstudio/bin/lms bootstrap\nYou need to run LM Studio at least once before you can use lms.\nThe download page: https://lmstudio.ai/download\nIgorLM never runs these steps: copy them and run them yourself.",
+     "url": "https://lmstudio.ai/download"
+    },
+    "held_back": false,
+    "id": "S2",
+    "status": "fail",
+    "title": "LM Studio is installed"
+   },
+   {
+    "blocking": true,
+    "detail": "Waiting for S2 (LM Studio is installed)",
+    "fix": null,
+    "held_back": true,
+    "id": "S3",
+    "status": "waiting",
+    "title": "LM Studio has been opened once (its lms command exists)"
+   },
+   {
+    "blocking": false,
+    "detail": "Waiting for S3 (LM Studio has been opened once (its lms command exists))",
+    "fix": null,
+    "held_back": true,
+    "id": "S4",
+    "status": "waiting",
+    "title": "lms is on your PATH"
+   },
+   {
+    "blocking": false,
+    "detail": "Waiting for S2 (LM Studio is installed)",
+    "fix": null,
+    "held_back": true,
+    "id": "S5",
+    "status": "waiting",
+    "title": "LM Studio is running"
+   },
+   {
+    "blocking": true,
+    "detail": "2 of 2 enabled engines do not answer: local engine at http://127.0.0.1:49929, remote engine at http://127.0.0.1:49929",
+    "engines": [
+     {
+      "detail": "does not answer (waited up to 0.75 s)",
+      "label": "local engine",
+      "status": "fail",
+      "url": "http://127.0.0.1:49929"
+     },
+     {
+      "detail": "does not answer (waited up to 0.75 s)",
+      "label": "remote engine",
+      "status": "fail",
+      "url": "http://127.0.0.1:49929"
+     }
+    ],
+    "fix": null,
+    "held_back": false,
+    "id": "S6",
+    "status": "fail",
+    "title": "LM Studio's server answers"
+   },
+   {
+    "blocking": true,
+    "detail": "Waiting for S6 (LM Studio's server answers)",
+    "engines": [
+     {
+      "detail": "does not answer",
+      "label": "local engine",
+      "status": "waiting",
+      "url": "http://127.0.0.1:49929"
+     },
+     {
+      "detail": "does not answer",
+      "label": "remote engine",
+      "status": "waiting",
+      "url": "http://127.0.0.1:49929"
+     }
+    ],
+    "fix": null,
+    "held_back": true,
+    "id": "S7",
+    "status": "waiting",
+    "title": "LM Studio is 0.4 or later"
+   },
+   {
+    "blocking": false,
+    "detail": "This is not checked yet: see the LM Studio Developer tab",
+    "fix": {
+     "kind": "guide",
+     "text": "In LM Studio, open Developer and its server settings, and make sure \"Serve on Local Network\" is off. IgorLM cannot read this setting yet, and it never changes it."
+    },
+    "held_back": false,
+    "id": "S8",
+    "status": "unknown",
+    "title": "LM Studio's server listens on this machine only"
+   },
+   {
+    "blocking": false,
+    "detail": "LM Link is on: IgorLM uses it for remote engine",
+    "fix": null,
+    "held_back": false,
+    "id": "S9",
+    "link_engines": [
+     "remote engine"
+    ],
+    "status": "ok",
+    "title": "LM Link is off, or on only for IgorLM's own engines"
+   },
+   {
+    "blocking": false,
+    "detail": "This is not checked yet: see the LM Studio Developer tab",
+    "fix": {
+     "kind": "guide",
+     "text": "In LM Studio, open Developer and its server settings to see whether models load on demand (JIT loading). IgorLM cannot read this setting yet, and it never changes it."
+    },
+    "held_back": false,
+    "id": "S10",
+    "status": "unknown",
+    "title": "JIT model loading"
+   },
+   {
+    "blocking": true,
+    "detail": "This machine's GPU is not known: no GPU query answered",
+    "fix": {
+     "kind": "guide",
+     "text": "Install the NVIDIA driver:\n  sudo ubuntu-drivers install\nthen reboot. IgorLM never runs this: it needs root and a reboot."
+    },
+    "held_back": false,
+    "id": "S11",
+    "status": "unknown",
+    "title": "The NVIDIA GPU and driver are visible"
+   },
+   {
+    "blocking": true,
+    "detail": "Waiting for S2 (LM Studio is installed)",
+    "fix": null,
+    "held_back": true,
+    "id": "S12",
+    "status": "waiting",
+    "title": "LM Studio's runtime is the right one and new enough"
+   },
+   {
+    "blocking": true,
+    "detail": "Waiting for S2 (LM Studio is installed)",
+    "fix": null,
+    "held_back": true,
+    "id": "S13",
+    "status": "waiting",
+    "title": "There is room in the models folder for the approved model"
+   },
+   {
+    "blocking": true,
+    "detail": "Waiting for S2 (LM Studio is installed)",
+    "fix": null,
+    "held_back": true,
+    "id": "S14",
+    "status": "waiting",
+    "title": "The approved chat model is downloaded and verified"
+   },
+   {
+    "blocking": true,
+    "detail": "Waiting for S6 (LM Studio's server answers)",
+    "fix": null,
+    "held_back": true,
+    "id": "S15",
+    "status": "waiting",
+    "title": "The approved model is in your list and loaded"
+   }
+  ],
+  "counts": {
+   "fail": 2,
+   "n/a": 0,
+   "ok": 4,
+   "unknown": 3,
+   "waiting": 8,
+   "warn": 0
+  },
+  "fingerprint": "776beec1e4992ac76157e581171b7f0b14ddc67dcfda77a5d4c94deb963578f4",
+  "ready": false,
+  "system": "Linux"
+ }
+}

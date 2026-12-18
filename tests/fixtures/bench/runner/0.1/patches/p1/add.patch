@@ -1,0 +1,7 @@
+diff --git a/greet.py b/greet.py
+new file mode 100644
+--- /dev/null
++++ b/greet.py
+@@ -0,0 +1,2 @@
++def greet(name):
++    return "hello " + name

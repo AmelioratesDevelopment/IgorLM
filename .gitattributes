@@ -1,0 +1,5 @@
+# The benchmark corpus is pinned by sha256 (igorlm/bench_corpus.py): git must never
+# rewrite its line endings (core.autocrlf on Windows), or every hash breaks.
+igorlm/bench_corpus/** -text
+tests/fixtures/bench/** -text
+tests/fixtures/release/** -text

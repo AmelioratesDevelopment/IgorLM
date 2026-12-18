@@ -1,0 +1,63 @@
+# IgorLM cost reporting — copy to ~/.config/igorlm/pricing.toml and edit.
+# Everything here has a built-in default (igorlm/cost.py DEFAULTS); this file only
+# overrides. `igorlmctl cost` works with no file at all.
+
+# "subscription" — you pay a flat monthly fee. Dollar figures are then reported as
+#   API-EQUIVALENT VALUE: what the usage would have cost at API rates. They are not
+#   money off a bill, and the report never calls them savings.
+# "api"          — metered per token, so avoided tokens are money you did not spend.
+billing = "subscription"
+
+# The date the rates below were captured. Shown on every report so a stale table is
+# visible instead of silent. Check the live pricing page before trusting the dollars.
+rates_asof = "2026-10-06"
+
+# USD per 1M tokens. Models with no entry here are REPORTED AS UNPRICED, never counted
+# as free — add a rate if you see that warning. A rate needs BOTH input and output; a
+# table with only one of them is refused. A dated id (claude-haiku-4-5-20251001) uses the
+# undated id's rate when it has none of its own.
+#
+# `cache_read` (optional) is that model's own cache-read multiplier and overrides the
+# global [cache] read below: opus-5-5 reads cache at $0.20 (0.05x its input rate) and
+# fable-5-1 at $0.25 (0.025x), where most older models read at 0.10x.
+[rates.claude-opus-5-5]
+input = 4.00
+output = 20.00
+cache_read = 0.05
+
+[rates.claude-opus-5]
+input = 5.00
+output = 25.00
+
+[rates.claude-fable-5-1]
+input = 10.00
+output = 50.00
+cache_read = 0.025
+
+[rates.claude-sonnet-5]
+input = 2.00
+output = 10.00
+
+# Multipliers on that model's INPUT rate. These dominate the bill: on the machine this
+# was built for, cache traffic was ~90% of it, so getting these wrong is the whole
+# answer wrong. A 1h cache write costs double fresh input; a read costs a tenth, unless
+# the model's own `cache_read` above says otherwise.
+[cache]
+read = 0.10
+write_5m = 1.25
+write_1h = 2.00
+
+# Fast mode bills the same model at a multiple of its base rates (opus-5-5 fast is
+# $8/$40). A response whose usage says speed "fast" on any of its lines is priced at
+# this multiple, applied to every token class, cache included (the docs state only the
+# input/output prices, so the cache part is an assumption).
+[speed]
+fast = 2.0
+
+# What IgorLM itself costs to run. Hardware is treated as sunk — this is marginal
+# energy while the GPU generates, and it is SUBTRACTED from the offset.
+# gpu_watts is THIS machine's GPU draw. Calls served by an LM Link peer or another
+# machine's engine spend their energy there, on that machine's meter, not this one's.
+[local]
+gpu_watts = 140
+usd_per_kwh = 0.15

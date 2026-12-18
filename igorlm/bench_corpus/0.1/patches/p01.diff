@@ -1,0 +1,26 @@
+diff --git a/src/shop/cart.py b/src/shop/cart.py
+--- a/src/shop/cart.py
++++ b/src/shop/cart.py
+@@ -12,6 +12,8 @@
+         self.items = {}
+ 
+     def add_item(self, sku, qty, price_cents):
++        if qty <= 0:
++            raise ValueError("qty must be positive")
+         held = self.items.get(sku, (0, price_cents))[0]
+         self.items[sku] = (held + qty, price_cents)
+ 
+diff --git a/tests/test_cart.py b/tests/test_cart.py
+--- a/tests/test_cart.py
++++ b/tests/test_cart.py
+@@ -5,3 +5,10 @@
+     c = Cart("south")
+     c.add_item("A1", 2, 500)
+     assert c.total_cents() == 1070
++
++
++def test_add_item_rejects_zero_and_negative():
++    import pytest
++    c = Cart("south")
++    with pytest.raises(ValueError):
++        c.add_item("A1", 0, 500)

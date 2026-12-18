@@ -1,0 +1,1 @@
+{"id": "run-com-1", "tool": "commit_message", "size_class": "S", "args": {}, "setup": {"base": "repos/base", "patch": "patches/p1/add.patch"}, "checks": [{"kind": "conventional_commit", "expect_types": ["feat", "fix", "chore"], "diff_files": ["greet.py"]}], "rubric": {"version": "r1", "reference": "feat(greet): add greet()"}}

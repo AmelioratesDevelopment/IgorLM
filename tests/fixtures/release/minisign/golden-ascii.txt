@@ -1,0 +1,2 @@
+IgorLM release verifier golden vector 1 (ASCII).
+Signed by the TEST-ONLY minisign key in this directory; never a release key.

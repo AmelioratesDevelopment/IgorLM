@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IgorLM cost</title>
+<style>
+  .viz-root { color-scheme: light;
+    --surface-1: #fcfcfb; --surface-2: #f3f2ef;
+    --text-primary: #0b0b0b; --text-secondary: #52514e;
+    --grid: #e4e3df;
+    --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a;
+    --series-4: #eda100; --series-5: #e87ba4; --series-6: #008300; }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root { color-scheme: dark;
+      --surface-1: #1a1a19; --surface-2: #232321;
+      --text-primary: #ffffff; --text-secondary: #c3c2b7;
+      --grid: #343431;
+      --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70;
+      --series-4: #c98500; --series-5: #d55181; --series-6: #008300; } }
+  :root[data-theme="dark"] .viz-root { color-scheme: dark;
+    --surface-1: #1a1a19; --surface-2: #232321;
+    --text-primary: #ffffff; --text-secondary: #c3c2b7;
+    --grid: #343431;
+    --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70;
+    --series-4: #c98500; --series-5: #d55181; --series-6: #008300; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface-1); }
+  .viz-root { background: var(--surface-1); color: var(--text-primary);
+    font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    padding: 28px 16px 48px; max-width: 980px; margin: 0 auto; }
+  h1 { font-size: 20px; font-weight: 600; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .sub { color: var(--text-secondary); font-size: 13px; margin: 0 0 24px; }
+  h2 { font-size: 13px; font-weight: 600; text-transform: uppercase;
+       letter-spacing: 0.06em; color: var(--text-secondary);
+       margin: 32px 0 12px; }
+  .kpis { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+  .kpi { background: var(--surface-2); border-radius: 10px; padding: 14px 16px; }
+  .kpi .label { color: var(--text-secondary); font-size: 12px; }
+  .kpi .value { font-size: 26px; font-weight: 600; letter-spacing: -0.02em;
+                margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .kpi .note { color: var(--text-secondary); font-size: 11px; margin-top: 2px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 10px 0 0;
+            color: var(--text-secondary); font-size: 12px; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  svg { display: block; width: 100%; height: auto; overflow: visible; }
+  svg text { font: 12px/1 ui-sans-serif, system-ui, sans-serif; fill: var(--text-secondary);
+             font-variant-numeric: tabular-nums; }
+  svg text.val { fill: var(--text-primary); }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 8px;
+          font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 7px 10px; border-bottom: 1px solid var(--grid); }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--text-secondary); font-weight: 600; font-size: 12px; }
+  .caveats { color: var(--text-secondary); font-size: 12px; margin-top: 28px;
+             border-top: 1px solid var(--grid); padding-top: 14px; }
+  .caveats li { margin: 4px 0; }
+  .warn { margin: 0 0 20px; padding: 10px 14px 10px 30px; border-radius: 10px;
+          background: var(--surface-2); border-left: 3px solid var(--series-2);
+          font-size: 13px; }
+  .warn li { margin: 3px 0; }
+  .foot { color: var(--text-secondary); font-size: 12px; margin: 8px 0 0; }
+  #tip { position: fixed; pointer-events: none; opacity: 0; transition: opacity .1s;
+         background: var(--text-primary); color: var(--surface-1); font-size: 12px;
+         padding: 5px 8px; border-radius: 6px; white-space: nowrap; z-index: 9; }
+  @media (max-width: 560px) { .viz-root { padding: 20px 16px 40px; } h1 { font-size: 18px; } }
+</style></head>
+<body><div class="viz-root">
+<h1>IgorLM cost</h1>
+<p class="sub">all time &middot; API-equivalent value &middot; rates as of 2026-10-06</p>
+
+<div class="kpis"><div class="kpi"><div class="label">Claude usage</div><div class="value">$8.62</div><div class="note">at API rates</div></div><div class="kpi"><div class="label">Avoided</div><div class="value">$43.50</div><div class="note">share not shown (partial history)*</div></div><div class="kpi"><div class="label">Net</div><div class="value">$43.50</div><div class="note">after $0.00 of GPU power</div></div><div class="kpi"><div class="label">Context re-read</div><div class="value">10.0×</div><div class="note">measured on this host</div></div></div>
+<h2>Claude spend by model</h2>
+<svg viewBox="0 0 940 34" role="img" aria-label="Claude spend by model"><path d="M0.0 0.0h934.0a4.0 4.0 0 0 1 4.0 4.0v26.0a4.0 4.0 0 0 1 -4.0 4.0h-934.0z" data-seg-width="938.00" fill="var(--series-1)" data-tip="claude-opus-5 — $8.62 (100.0%)"/></svg>
+<div class="legend"><span><i style="background:var(--series-1)"></i>claude-opus-5 · $8.62</span></div>
+<h2>Spend by session kind</h2>
+<table><thead><tr><th>Kind</th><th>Claude spend</th><th>Share</th></tr></thead><tbody><tr><td>main</td><td>$8.62</td><td>100.0%</td></tr><tr><td>subagent</td><td>$0.00</td><td>0.0%</td></tr><tr><td>workflow</td><td>$0.00</td><td>0.0%</td></tr></tbody></table>
+<h2>Per month &mdash; actual spend plus what IgorLM avoided</h2>
+<svg viewBox="0 0 940 112" role="img" aria-label="Cost per month, actual spend plus what IgorLM avoided"><line x1="455.0" y1="0" x2="455.0" y2="90" stroke="var(--grid)" stroke-width="1"/><text x="455.0" y="104" text-anchor="middle">$16.88</text><line x1="848.0" y1="0" x2="848.0" y2="90" stroke="var(--grid)" stroke-width="1"/><text x="848.0" y="104" text-anchor="middle">$33.75</text><g data-month="2026-07" data-bar-length="52.40"><text x="0" y="19">2026-07*</text><path d="M62.0 6.0h48.4a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-48.4z" fill="var(--series-1)" data-tip="2026-07 actual spend — $2.25"/><text class="val" x="940" y="19" text-anchor="end">—</text></g><g data-month="2026-08" data-bar-length="87.33"><text x="0" y="49">2026-08</text><path d="M62.0 36.0h85.3v18.0h-85.3z" fill="var(--series-1)" data-tip="2026-08 actual spend — $3.75"/><path d="M149.3 36.0h694.7a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-694.7z" fill="var(--series-2)" data-tip="2026-08 avoided — $30.00 (800.0% of that month)"/><text class="val" x="940" y="49" text-anchor="end">$30.00</text></g><g data-month="2026-09" data-bar-length="61.13"><text x="0" y="79">2026-09</text><path d="M62.0 66.0h59.1v18.0h-59.1z" fill="var(--series-1)" data-tip="2026-09 actual spend — $2.62"/><path d="M123.1 66.0h310.4a4.0 4.0 0 0 1 4.0 4.0v10.0a4.0 4.0 0 0 1 -4.0 4.0h-310.4z" fill="var(--series-2)" data-tip="2026-09 avoided — $13.50 (514.3% of that month)"/><text class="val" x="940" y="79" text-anchor="end">$13.50</text></g></svg>
+<div class="legend"><span><i style="background:var(--series-1)"></i>Actual Claude spend</span><span><i style="background:var(--series-2)"></i>Avoided by IgorLM</span><span>— = before IgorLM existed (not a measured zero)</span></div>
+<h2>The numbers</h2>
+<table><thead><tr><th>Month</th><th>Claude spend</th><th>Main</th><th>Subagent</th><th>Workflow</th><th>Avoided</th><th>Share</th><th>IgorLM calls</th><th>Re-read</th></tr></thead><tbody><tr><td>2026-07*</td><td>$2.25</td><td>$2.25</td><td>$0.00</td><td>$0.00</td><td>—</td><td>—</td><td>0</td><td>10.0×</td></tr><tr><td>2026-08</td><td>$3.75</td><td>$3.75</td><td>$0.00</td><td>$0.00</td><td>$30.00</td><td>800.0%</td><td>1</td><td>10.0×</td></tr><tr><td>2026-09</td><td>$2.62</td><td>$2.62</td><td>$0.00</td><td>$0.00</td><td>$13.50</td><td>514.3%</td><td>1</td><td>10.0×</td></tr></tbody></table>
+<p class="foot">* partial: transcripts before 2026-07-15 had been deleted by Claude Code before tracking began, so spend is incomplete and the share is not shown.</p>
+<h2>Effectiveness</h2>
+<p class="sub">not built — run `igorlmctl effectiveness --build`</p>
+<ul class="caveats"><li>You are on a subscription, so these are API-EQUIVALENT VALUE — what the usage would have cost at API rates, not money off a bill.</li><li>Claude spend is measured from its own transcripts (main sessions, subagents and workflows), one count per API response, per model and cache-aware; cache traffic is most of it.</li><li>Rates are a cached table (as of 2026-10-06) — verify against live pricing before quoting the dollars.</li><li>The avoided figure is an UPPER BOUND estimate (digest credits all source bytes): it multiplies the ledger's estimated avoided tokens by the re-read factor measured here (10.0×), at claude-opus-5 rates.</li><li>IgorLM's own GPU energy is already subtracted from Net.</li><li>Claude Code deletes transcripts after 30 days by default. The index keeps what it has seen, but usage deleted before the index first saw it cannot be rebuilt.</li></ul>
+</div><div id="tip"></div>
+<script>
+// Hover layer: an SVG chart is interactive by default, so every mark carries its own
+// tooltip. No library, no network.
+(function () {
+  var tip = document.getElementById("tip");
+  document.addEventListener("mouseover", function (e) {
+    var t = e.target.closest("[data-tip]");
+    if (!t) return;
+    tip.textContent = t.getAttribute("data-tip");
+    tip.style.opacity = "1";
+  });
+  document.addEventListener("mousemove", function (e) {
+    tip.style.left = Math.min(e.clientX + 12, innerWidth - tip.offsetWidth - 8) + "px";
+    tip.style.top = (e.clientY + 18) + "px";
+  });
+  document.addEventListener("mouseout", function (e) {
+    if (e.target.closest("[data-tip]")) tip.style.opacity = "0";
+  });
+})();
+</script></body></html>

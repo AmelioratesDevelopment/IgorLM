@@ -1,0 +1,565 @@
+<section role="tabpanel" id="panel-catalog" aria-labelledby="tab-catalog" tabindex="0">
+  <h2>Model catalog</h2>
+  <p class="muted">Model setups tested and approved for IgorLM: the exact files (checked by
+    size and SHA-256), the load settings they were tested with, and where they passed. Install
+    downloads a model through LM Studio and checks it; Verify checks a file that is already on
+    disk. Neither loads the model: once it is verified, Add to my list puts it in your model
+    list and IgorLM loads it with these settings.</p>
+  <div id="cat-error" class="msg err hidden" role="alert"></div>
+  <div id="cat-actions" class="msg warn hidden"></div>
+  <p id="cat-job" class="facts" role="status" aria-live="polite"></p>
+  <p id="cat-candidates" class="facts"></p>
+  <div id="cat-entries"></div>
+  <dialog id="cat-dialog" aria-labelledby="cat-dialog-title" aria-describedby="cat-dialog-text">
+    <h3 id="cat-dialog-title">Install this model?</h3>
+    <div id="cat-dialog-text">
+      <p id="cat-dialog-what"></p>
+      <p>IgorLM will download and verify it. It does not load it: after it is verified,
+        choose Add to my list to load it.</p>
+      <p class="muted">LM Studio may report a failure while it is still downloading; IgorLM
+        watches the file itself and says so only if the download really stops.</p>
+    </div>
+    <div class="confirm-buttons">
+      <button type="button" id="cat-dialog-cancel" autofocus>Cancel</button>
+      <button type="button" class="primary" id="cat-dialog-go">Install</button>
+    </div>
+  </dialog>
+</section>
+<script nonce="{{NONCE}}">
+/* The Model catalog panel (feature_lmstudio_model_catalog Phase 2, FR-5; Phase 3 slice 3a,
+   Task 3.5): one card per entry with its pins, tested-on chips, this machine's fit and state,
+   and its Install button (catalog_panel.install_state()). Install opens one confirmation
+   dialog (Cancel first and focused) that says what will happen; Verify (every file already on
+   disk: no download) starts at once, one click. Confirming posts {entry} to the install
+   route. While the job runs the panel polls every 2 s, the card shows its progress, and a
+   download offers Stop watching (LM Studio keeps downloading); a finished job is shown until
+   Dismiss. The job's state changes are announced in #cat-job (role=status); the progress
+   bytes are not, so a screen reader is not read a number every 2 s. Slice 3b: a verified entry
+   not in the list offers "Add to my list (loads it now)" (catalog_panel.add_state()), which
+   hands its plan to the Models tab (S.catalogAdd) for review and Save; a listed autoload entry
+   that is not loaded shows the healer's stack state and Load now (catalog_panel.load_now_state,
+   the load route), and the panel keeps polling while it is shown. Text only (textContent). */
+(function () {
+  "use strict";
+  var S = window.IgorLMSettings, $ = S.$, el = S.el, clear = S.clear, show = S.show;
+  var INSTALL = "/settings/api/catalog/install", STOP = "/settings/api/catalog/stop",
+      DISMISS = "/settings/api/catalog/dismiss", LOAD = "/settings/api/catalog/load";
+  var STATE_KIND = { "verified": "ok", "loaded as pinned": "ok", "in your list": "ok",
+                     "loaded differently": "warn", "downloaded, not verified": "warn",
+                     "verified, projector beside": "warn",
+                     "hash mismatch": "err", "wrong size": "err" };
+  /* The states whose files are all verified (catalog.PROJECTOR_BESIDE: every file is, but an
+     undeclared vision projector sits beside the model, bug_mmproj_beside_chat_entry OD-3). */
+  var FILES_PROVEN = ["verified", "verified, projector beside"];
+  var FIT_KIND = { "fits": "ok", "unknown": "warn" };
+  var JOB_WORDS = { "checking": "checking the file", "downloading": "downloading",
+                    "verifying": "verifying the SHA-256", "verified": "verified",
+                    "failed": "failed", "interrupted": "interrupted" };
+  var polling = false, announced = "", pendingCard = null, opener = null, lastShape = null;
+  var stackSaid = {};                 /* the healer's state last announced, per Load now card */
+  var PROGRESS_KEYS = ["bytes_done", "bytes_hashed", "updated_at", "last_progress_at",
+                       "lm_status"];
+  /* What a growing .part changes on every poll of a download, besides the job's bytes: the
+     files' partial size and the install block's bytes still to download and its note. */
+  var SHAPE_SKIP = { file: ["partial"], install: ["download_bytes", "note"],
+                     state: ["files", "projector_reason"] };
+
+  function gb(bytes) { return ((bytes || 0) / 1e9).toFixed(1) + " GB"; }
+  function pinned(v) { return v === null || v === undefined ? "not pinned" : String(v); }
+  function onOff(v) { return v === true ? "on" : (v === false ? "off" : "not pinned"); }
+  function running(job) { return Boolean(job) && ["checking", "downloading", "verifying"]
+    .indexOf(job.state) >= 0; }
+
+  function pinPairs(c) {
+    var l = c.load || {}, kv = l.kv_cache || {}, r = c.runtime || {}, q = c.requires || {};
+    var needs = [q.accelerator, q.min_vram_mib ? q.min_vram_mib + " MiB GPU memory" : null,
+                 q.min_free_disk_mib ? q.min_free_disk_mib + " MiB free disk" : null];
+    return [
+      ["Model key", c.model_key, "mono"],
+      ["Source", c.source.url + " (" + c.source.quantization + ")", "mono"],
+      ["Size", gb(c.size) + " in " + c.files.length + (c.files.length === 1 ? " file" : " files")],
+      ["Context length", pinned(l.context_length)],
+      ["Parallel requests", pinned(l.parallel)],
+      ["GPU offload", pinned(l.gpu)],
+      ["Flash attention", onOff(l.flash_attention)],
+      ["K/V cache", kv.k ? kv.k + " / " + kv.v : "not pinned"],
+      ["K/V cache on GPU", onOff(l.offload_kv_cache_to_gpu)],
+      ["Runtime", (r.engine || "") + " " + pinned(r.min_version) + " or later" +
+                  (r.why ? " (" + r.why + ")" : "")],
+      ["Needs", needs.filter(Boolean).join(", ") || "not pinned"]
+    ];
+  }
+
+  function testedChips(c) {
+    var ul = el("ul", "chips");
+    ul.setAttribute("aria-label", "Tested on");
+    if (!c.tested_on.length) { ul.appendChild(el("li", "facts", "No passing test record yet.")); }
+    c.tested_on.forEach(function (t) {
+      ul.appendChild(el("li", "badge", [t.os + " + " + t.accelerator, t.gpu, t.host, t.date]
+        .filter(Boolean).join(" · ")));
+    });
+    return ul;
+  }
+
+  function without(obj, keys) {
+    var out = {};
+    Object.keys(obj || {}).sort().forEach(function (k) {
+      if (keys.indexOf(k) < 0) { out[k] = obj[k]; }
+    });
+    return out;
+  }
+
+  function fileLine(f) {
+    var text = f.status + ": " + f.path;
+    if (f.status === "wrong_size") { text += " (" + f.size + " of " + f.pinned + " bytes)"; }
+    if (f.partial) { text += " (LM Studio's partial download: " + gb(f.partial) + ")"; }
+    return el("div", "mono", text);
+  }
+
+  var RESIDENCY = { "local": "loaded on this machine", "absent": "not loaded",
+                    "unknown": "whether it is loaded is unknown: lms ps failed" };
+
+  function residencyText(s) {
+    var r = s.residency || "";
+    return r.indexOf("peer:") === 0 ? "served by the LM Link device " + r.slice(5)
+      : (RESIDENCY[r] || "");
+  }
+
+  /* D-C22: the local instances loaded from the verified file, for a state whose files are all
+     verified ("" otherwise). */
+  function fileInstancesLine(s) {
+    return FILES_PROVEN.indexOf(s.state) >= 0 && (s.file_instances || []).length
+      ? "Loaded on this machine from the verified file as " + s.file_instances.join(", ") + "."
+      : "";
+  }
+
+  /* An undeclared projector beside the model (D-C19): the server's one verdict
+     (catalog.projector_refusal(): the file, its size, hedged, a .part read as still
+     downloading), never the raw path ("" without a projector). */
+  function projectorLine(s) {
+    if (!s.projector) { return ""; }
+    return (s.projector_reason || "A vision projector sits beside the model. This entry was " +
+            "measured without it and LM Studio may load it too") + ".";
+  }
+
+  function stateDetail(c) {
+    var s = c.state, box = el("div", "facts"), where = residencyText(s);
+    if (s.identifier) {
+      box.appendChild(el("div", null, "Its name on this machine: " + s.identifier +
+                         (where ? " (" + where + ")" : "") + "."));
+    }
+    if (s.kv_note) { box.appendChild(el("div", null, s.kv_note + ".")); }
+    if (s.other_instance) {
+      var o = s.other_instance;
+      box.appendChild(el("div", null, "Loaded as " + o.identifier + (o.same_file
+        ? " from the verified file" : " from " + (o.file || "an unknown file")) + ", not as " +
+        s.identifier + "."));
+    }
+    var used = fileInstancesLine(s);
+    if (used) { box.appendChild(el("div", null, used)); }
+    if (s.projector) {
+      var beside = el("div", "msg warn", projectorLine(s));
+      beside.setAttribute("data-projector", c.id);
+      box.appendChild(beside);
+    }
+    Object.keys(s.diff || {}).forEach(function (k) {
+      var d = s.diff[k];
+      box.appendChild(el("div", null, typeof d === "object" && d !== null
+        ? k + ": pinned " + d.pinned + ", loaded " + d.loaded : k + ": " + d));
+    });
+    (s.files || []).forEach(function (f, i) {
+      var line = fileLine(f);
+      line.setAttribute("data-file", c.id + ":" + i);
+      box.appendChild(line);
+    });
+    return box;
+  }
+
+  function button(text, key, handler, primary) {
+    var btn = el("button", primary ? "primary" : null, text);
+    btn.type = "button";
+    btn.setAttribute("data-key", key);
+    btn.addEventListener("click", handler);
+    return btn;
+  }
+
+  function progressOf(job) {
+    var total = job.bytes_total || 0;
+    if (job.state === "downloading") {
+      return [job.bytes_done, "Downloaded " + gb(job.bytes_done) + " of " + gb(total) +
+              (job.lm_status ? " (LM Studio says: " + job.lm_status + ")" : "")];
+    }
+    if (job.state === "verifying") {
+      return [job.bytes_hashed, "Checked " + gb(job.bytes_hashed) + " of " + gb(total)];
+    }
+    return [0, "Checking the file in LM Studio's models folder"];
+  }
+
+  function jobLine(job) {
+    return "Install job: " + JOB_WORDS[job.state] + (job.resuming ? " (resuming)" : "") +
+      ". " + progressOf(job)[1] + ".";
+  }
+
+  function jobBar(job) {
+    var p = progressOf(job);
+    return S.viz.bar(job.bytes_total ? p[0] / job.bytes_total : 0, p[1], "local", "ok");
+  }
+
+  /* A finished job's lines, [kind, text] each: verified, with the projector verdict it
+     recorded at verify time (job.projector, bug_mmproj_beside_chat_entry OD-3) as a warning,
+     or why it ended. */
+  function jobOutcome(job) {
+    if (job.state !== "verified") {
+      return [["err", "Install job " + job.state + ": " +
+               (job.error || "no reason was recorded") + "."]];
+    }
+    var lines = [["ok", "Install job: verified. Every file matches its SHA-256."]];
+    if (job.projector) { lines.push(["warn", "Found at verification: " + job.projector + "."]); }
+    return lines;
+  }
+
+  function jobBlock(c, job) {
+    var box = el("div", "facts");
+    box.setAttribute("data-job", c.id);
+    box.tabIndex = -1;                  /* where focus goes once Install or Verify started */
+    if (running(job)) {
+      var line = el("div", null, jobLine(job)), bar = el("div");
+      line.setAttribute("data-progress", c.id);
+      bar.setAttribute("data-bar", c.id);
+      bar.appendChild(jobBar(job));
+      box.appendChild(line);
+      box.appendChild(bar);
+      if (job.step_detail) { box.appendChild(el("div", "msg warn", job.step_detail + ".")); }
+      if (job.state === "downloading") {
+        var row = el("p");
+        row.appendChild(button("Stop watching", c.id + ":stop", function () {
+          act(STOP, {}, "Stopped watching. LM Studio keeps downloading.");
+        }));
+        row.appendChild(el("span", "facts", " LM Studio keeps downloading; press Install " +
+                           "later to watch it again."));
+        box.appendChild(row);
+      }
+      return box;
+    }
+    jobOutcome(job).forEach(function (line) {
+      box.appendChild(el("div", "msg " + line[0], line[1]));
+    });
+    var done = el("p");
+    done.appendChild(button("Dismiss", c.id + ":dismiss", function () {
+      act(DISMISS, {}, "Dismissed.");
+    }));
+    box.appendChild(done);
+    return box;
+  }
+
+  function installRow(c) {
+    var row = el("p"), why = el("span", "facts", " " + (c.install.reason || ""));
+    var btn = button(c.install.label, c.id + ":install", function () { askToInstall(c, btn); });
+    btn.disabled = !c.install.enabled;
+    why.id = "cat-why-" + c.id;
+    btn.setAttribute("aria-describedby", why.id);
+    row.appendChild(btn);
+    row.appendChild(why);
+    if (c.install.note) { row.appendChild(el("div", "facts", c.install.note + ".")); }
+    return row;
+  }
+
+  /* FR-21 (feature_model_profiles Task 4.5): how a vision model is served, with a link to
+     Model configuration; Install stays refused for it (ROLE_REFUSAL). */
+  function servedRow(c) {
+    var row = el("p", "facts", c.served.text + ": ");
+    var link = el("a", null, "open Home");
+    link.href = c.served.href;
+    row.appendChild(link);
+    return row;
+  }
+
+  function addRow(c) {
+    var row = el("p"), why = el("span", "facts", " " + (c.add.reason || ""));
+    var btn = button("Add to my list (loads it now)", c.id + ":add", function () {
+      addToList(c);
+    }, true);
+    btn.disabled = !c.add.enabled;
+    why.id = "cat-add-why-" + c.id;
+    btn.setAttribute("aria-describedby", why.id);
+    row.appendChild(btn);
+    row.appendChild(why);
+    if (c.add.note) { row.appendChild(el("div", "msg warn", c.add.note + ".")); }
+    return row;
+  }
+
+  /* Add is a reviewed save in the Models tab: the plan (the new entry at rank 1, autoload
+     moved, second copies disabled) goes there unsaved, and the tab opens on its review. */
+  function addToList(c) {
+    if (!S.catalogAdd) {
+      S.message($("cat-error"), "err", "The Models tab is not on this page; reload it.");
+      return;
+    }
+    location.hash = "#models";        /* the tab first, so its review is what gets focus */
+    S.catalogAdd(c.add.plan);
+  }
+
+  function loadNowRow(c) {
+    var box = el("div", "facts"), st = c.load_now.stack || {};
+    box.appendChild(el("div", st.state === "failed" ? "msg err" : "msg warn",
+      "In your list, not loaded yet. IgorLM's repair: " + (st.state || "not known") +
+      (st.detail ? ": " + st.detail : "") + "."));
+    var row = el("p"), why = el("span", "facts", " " + (c.load_now.reason || ""));
+    var btn = button("Load now", c.id + ":load", loadNow, true);
+    btn.disabled = !c.load_now.enabled;
+    why.id = "cat-load-why-" + c.id;
+    btn.setAttribute("aria-describedby", why.id);
+    row.appendChild(btn);
+    row.appendChild(why);
+    box.appendChild(row);
+    return box;
+  }
+
+  function loadNow() {
+    return S.api(LOAD, {}).then(function (r) {
+      if (r.status >= 300) {
+        S.message($("cat-error"), "err", r.data.error || ("HTTP " + r.status));
+      } else {
+        show($("cat-error"), false);
+        S.announce(r.data.kick === "started" ? "Loading it now."
+                                             : "IgorLM loads it after the current repair.");
+      }
+      return load().then(S.panels.reschedule);
+    }).catch(function (e) { S.message($("cat-error"), "err", "IgorLM did not answer: " + e); });
+  }
+
+  /* feature_vram_tiers FR-7: a capped tier entry's tier (and whether it is this machine's
+     pick) and the measured-on caveat, worded by vram_tiers.caveat(). */
+  function tierRow(c) {
+    var p = el("p", "facts");
+    p.appendChild(el("span", "badge" + (c.tier.pick ? " ok" : ""),
+                     c.tier.label + (c.tier.pick ? ", this machine's pick" : "")));
+    if (c.tier.caveat) { p.appendChild(document.createTextNode(" " + c.tier.caveat)); }
+    return p;
+  }
+
+  function card(c) {
+    var a = el("article", "card"), head = el("div", "card-head"), dl = el("dl", "facts-list");
+    a.setAttribute("aria-label", c.display_name);
+    a.setAttribute("data-tile", "local");          /* a model setup: the local engine's hue */
+    head.appendChild(el("h3", null, c.display_name));
+    head.appendChild(el("span", "badge " + (c.status === "approved" ? "ok" : "warn"),
+                        c.status === "approved" ? "approved" : "candidate, not approved"));
+    head.appendChild(el("span", "badge " + (STATE_KIND[c.state.state] || ""), c.state.state));
+    a.appendChild(head);
+    if (c.notes) { a.appendChild(el("p", "facts", c.notes)); }
+    if (c.tier) { a.appendChild(tierRow(c)); }
+    S.facts(dl, pinPairs(c));
+    a.appendChild(dl);
+    a.appendChild(el("div", "facts", "Tested on"));
+    a.appendChild(testedChips(c));
+    var fit = el("p");
+    fit.appendChild(document.createTextNode("On this machine: "));
+    fit.appendChild(el("span", "badge " + (FIT_KIND[c.fit.verdict] || "err"), c.fit.verdict));
+    if (c.fit.reason) { fit.appendChild(document.createTextNode(" " + c.fit.reason)); }
+    a.appendChild(fit);
+    a.appendChild(stateDetail(c));
+    if (c.screening) { a.appendChild(el("p", "msg warn", c.screening + ".")); }
+    if (c.job) { a.appendChild(jobBlock(c, c.job)); }
+    if (c.served) { a.appendChild(servedRow(c)); }
+    if (!running(c.job)) { a.appendChild(installRow(c)); }
+    if (c.add && c.add.shown) { a.appendChild(addRow(c)); }
+    if (c.load_now && c.load_now.shown) { a.appendChild(loadNowRow(c)); }
+    return a;
+  }
+
+  function candidatesLine(k) {
+    if (!k) { return ""; }
+    var text = k.on ? "Candidate entries (tested by no one yet, not approved) are shown." :
+      (k.hidden ? k.hidden + (k.hidden === 1 ? " candidate entry is" : " candidate entries are") +
+       " hidden. To see them, write on to " + k.file + " or set " + k.env + "=on." : "");
+    return text + (k.note ? " " + k.note : "");
+  }
+
+  /* A Load now card's healer state changes (loading, then ready or a refusal) are announced
+     once each, as job states are: a screen reader hears a later failure without looking. */
+  var STACK_WORDS = { "starting": "starting", "starting-server": "starting LM Studio",
+                      "loading-chat": "loading the model", "starting-balancer":
+                      "starting the balancer", "ready": "done", "failed": "failed" };
+  var LOADED = ["in your list", "loaded as pinned"];
+
+  function announceStacks(entries) {
+    entries.forEach(function (c) {
+      var st = c.load_now && c.load_now.shown && c.load_now.stack;
+      var text = st ? c.display_name + ": IgorLM's repair is " +
+        (STACK_WORDS[st.state] || st.state) + (st.detail ? ": " + st.detail : "") + "." : "";
+      var before = stackSaid[c.id];
+      if (text && before !== undefined && before !== text) {
+        S.announce(text);
+      } else if (!text && before && LOADED.indexOf(c.state.state) >= 0) {
+        S.announce(c.display_name + ": loaded.");       /* the Load now row went away */
+      }
+      stackSaid[c.id] = text;
+    });
+  }
+
+  /* What #cat-job says for `job` ("" without one): its state, why it failed, and a verified
+     job's projector verdict, so a screen reader hears that it cannot load yet. */
+  function jobSaid(job) {
+    return job ? "Install job for " + job.entry + ": " + (JOB_WORDS[job.state] || job.state) +
+      (job.error ? ": " + job.error : "") + (job.projector ? ". " + job.projector : "") + "."
+      : "";
+  }
+
+  function announceJob(job) {
+    var text = jobSaid(job);
+    if (text !== announced) {         /* state changes only: never the bytes every 2 s */
+      announced = text;
+      $("cat-job").textContent = text;
+    }
+  }
+
+  /* `row` (Add or Load now) without its reason when that reason is the projector verdict
+     `verdict`: it names the projector's size, which grows while LM Studio still downloads it. */
+  function steadyReason(row, verdict) {
+    return row && verdict && row.reason === verdict ? without(row, ["reason"]) : (row || null);
+  }
+
+  /* What a poll can change without a rebuild: a running job's byte counts, a partial
+     download's size and a projector verdict's size on disk. Anything else (a state, a button,
+     a card, the projector's path) rebuilds the list. */
+  function shapeOf(d) {
+    return JSON.stringify([d.catalog, d.actions, d.entries.map(function (c) {
+      var state = without(c.state, SHAPE_SKIP.state), verdict = c.state.projector_reason;
+      state.files = (c.state.files || []).map(function (f) {
+        return without(f, SHAPE_SKIP.file); });
+      /* the install row is hidden while a job runs: only then may its numbers move unseen */
+      return [c.id, state, running(c.job) ? without(c.install, SHAPE_SKIP.install) : c.install,
+              c.fit, steadyReason(c.add, verdict), steadyReason(c.load_now, verdict),
+              c.job ? without(c.job, PROGRESS_KEYS) : null];
+    })]);
+  }
+
+  /* The card list's nodes whose `attr` is `key`. */
+  function keyed(attr, key) {
+    return [].filter.call($("cat-entries").querySelectorAll("[" + attr + "]"), function (n) {
+      return n.getAttribute(attr) === key; });
+  }
+
+  /* An in-place update writes only a text that changed, so a screen reader's virtual cursor
+     is not moved off an unchanged line by a poll. */
+  function setText(node, text) {
+    if (node.textContent !== text) { node.textContent = text; }
+  }
+
+  /* A projector still downloading: its verdict's size moved (state.projector, the .part,
+     did not), so its line and the Add / Load now reasons that repeat it change in place. */
+  function updateProjector(c) {
+    var verdict = c.state.projector_reason;
+    if (!verdict) { return; }
+    keyed("data-projector", c.id).forEach(function (n) { setText(n, projectorLine(c.state)); });
+    [["cat-add-why-", c.add], ["cat-load-why-", c.load_now]].forEach(function (pair) {
+      var why = document.getElementById(pair[0] + c.id);
+      if (why && pair[1] && pair[1].reason === verdict) { setText(why, " " + verdict); }
+    });
+  }
+
+  /* The same cards with only the bytes moved: update the progress line and bar in place, so a
+     screen reader's reading position survives the 2 s polls of a long download. */
+  function updateProgress(d) {
+    d.entries.forEach(function (c) {
+      (c.state.files || []).forEach(function (f, i) {
+        keyed("data-file", c.id + ":" + i).forEach(function (n) {
+          setText(n, fileLine(f).textContent);
+        });
+      });
+      updateProjector(c);
+      if (!running(c.job)) { return; }
+      keyed("data-progress", c.id).forEach(function (n) { n.textContent = jobLine(c.job); });
+      keyed("data-bar", c.id).forEach(function (n) { clear(n); n.appendChild(jobBar(c.job)); });
+    });
+  }
+
+  function render(d) {
+    var cat = d.catalog || {}, box = $("cat-entries"), shape = shapeOf(d);
+    polling = Boolean(d.poll);
+    if (shape === lastShape) { updateProgress(d); return; }
+    lastShape = shape;
+    var focused = document.activeElement, inside = focused && box.contains(focused);
+    var key = inside ? focused.getAttribute("data-key") : null;
+    var jobBox = inside ? focused.closest("[data-job]") : null;   /* the block, or Stop */
+    var jobKey = jobBox ? jobBox.getAttribute("data-job") : null;
+    if ((cat.problems || []).length) {
+      S.message($("cat-error"), "err", ["The catalog file " + cat.file +
+        " is invalid, so it offers nothing:"].concat(cat.problems));
+    } else { show($("cat-error"), false); }
+    if (d.actions && !d.actions.ok) {
+      S.message($("cat-actions"), "warn", "View only: " + d.actions.reason + ".");
+    } else { show($("cat-actions"), false); }
+    announceJob(d.job);
+    announceStacks(d.entries);
+    $("cat-candidates").textContent = candidatesLine(cat.candidates);
+    clear(box);
+    if (!d.entries.length && !(cat.problems || []).length) {
+      box.appendChild(el("p", "muted", "The catalog has no entries to show."));
+    }
+    d.entries.forEach(function (c) { box.appendChild(card(c)); });
+    /* A re-render every 2 s must not take the keyboard focus away from a card's button. */
+    var again = key ? [].filter.call(box.querySelectorAll("button[data-key]"), function (b) {
+      return b.getAttribute("data-key") === key; })[0] : null;
+    var block = jobKey ? [].filter.call(box.querySelectorAll("[data-job]"), function (b) {
+      return b.getAttribute("data-job") === jobKey; })[0] : null;
+    if (again && !again.disabled) {
+      again.focus();
+    } else if (block) {
+      block.focus();                    /* the job block, rebuilt for the job's next state */
+    } else if (key || jobKey) {
+      $("panel-catalog").focus();
+    }
+  }
+
+  function load() { return S.fetchInto("/settings/api/catalog", $("cat-error"), render); }
+
+  function act(path, body, done) {
+    return S.api(path, body).then(function (r) {
+      if (r.status >= 300) {
+        S.message($("cat-error"), "err", r.data.error || ("HTTP " + r.status));
+      } else {
+        show($("cat-error"), false);
+        if (done) { S.announce(done); }   /* a started job is announced by #cat-job instead */
+      }
+      /* the poll interval follows the new answer: a job that just started is polled every
+         2 s from now, though the panel was quiet when it was shown */
+      return load().then(S.panels.reschedule);
+    }).catch(function (e) { S.message($("cat-error"), "err", "IgorLM did not answer: " + e); });
+  }
+
+  function start(c) {
+    return act(INSTALL, { entry: c.id }, null).then(function () {
+      var block = keyed("data-job", c.id)[0];
+      if (block) { block.focus(); }     /* the Install row is hidden while the job runs */
+    });
+  }
+
+  function askToInstall(c, btn) {
+    if (c.install.label === "Verify") { start(c); return; }   /* no download: one click */
+    pendingCard = c;
+    opener = btn;
+    $("cat-dialog-title").textContent = "Install " + c.display_name + "?";
+    $("cat-dialog-what").textContent = "Size to download: " + gb(c.install.download_bytes) +
+      ". Folder: " + (c.install.folder || "LM Studio's models folder") + ".";
+    $("cat-dialog").showModal();
+    $("cat-dialog-cancel").focus();   /* Cancel is the default: Enter does not start it */
+  }
+
+  $("cat-dialog-cancel").addEventListener("click", function () { $("cat-dialog").close(); });
+  $("cat-dialog-go").addEventListener("click", function () {
+    var c = pendingCard;
+    $("cat-dialog").close();
+    if (c) { start(c); }
+  });
+  $("cat-dialog").addEventListener("close", function () {
+    pendingCard = null;
+    if (opener && document.body.contains(opener)) { opener.focus(); }
+    opener = null;
+  });
+
+  S.panels.register("catalog", { load: load, poll: load,
+                                 every: function () { return polling ? 2000 : 0; } });
+})();
+</script>

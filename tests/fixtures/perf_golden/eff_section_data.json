@@ -1,0 +1,1008 @@
+{
+ "bash": {
+  "after_redirect": 0,
+  "bash": 18,
+  "direct": 18,
+  "direct_share": 100.0,
+  "pre_emptive_of_bash": 100.0,
+  "pre_emptive_of_direct": 100.0,
+  "with_reason": 0.0
+ },
+ "breakdowns": {
+  "gate": {
+   "": {
+    "acted_directly": 50.0,
+    "calls": 78,
+    "ok": 72,
+    "rr_k": 25.0
+   }
+  },
+  "join": {
+   "none": {
+    "acted_directly": 100.0,
+    "calls": 42,
+    "ok": 36,
+    "rr_k": 0.0
+   },
+   "ts": {
+    "acted_directly": 0.0,
+    "calls": 36,
+    "ok": 36,
+    "rr_k": 50.0
+   }
+  },
+  "kind": {
+   "main": {
+    "acted_directly": 33.33,
+    "calls": 60,
+    "ok": 54,
+    "rr_k": 33.33
+   },
+   "subagent": {
+    "acted_directly": 100.0,
+    "calls": 18,
+    "ok": 18,
+    "rr_k": 0.0
+   }
+  },
+  "model": {
+   "claude-opus-5-5": {
+    "acted_directly": 50.0,
+    "calls": 78,
+    "ok": 72,
+    "rr_k": 25.0
+   }
+  },
+  "ms_model": {
+   "fast": {
+    "acted_directly": 50.0,
+    "calls": 78,
+    "ok": 72,
+    "rr_k": 25.0
+   }
+  },
+  "origin": {
+   "chosen": {
+    "acted_directly": 50.0,
+    "calls": 78,
+    "ok": 72,
+    "rr_k": 25.0
+   }
+  },
+  "project": {
+   "proj0": {
+    "acted_directly": 50.0,
+    "calls": 22,
+    "dir": "proj0",
+    "ok": 20,
+    "rr_k": 25.0
+   },
+   "proj1": {
+    "acted_directly": 50.0,
+    "calls": 21,
+    "dir": "proj1",
+    "ok": 20,
+    "rr_k": 25.0
+   },
+   "proj2": {
+    "acted_directly": 50.0,
+    "calls": 17,
+    "dir": "proj2",
+    "ok": 16,
+    "rr_k": 25.0
+   },
+   "proj3": {
+    "acted_directly": 50.0,
+    "calls": 18,
+    "dir": "proj3",
+    "ok": 16,
+    "rr_k": 25.0
+   }
+  },
+  "week": {
+   "2026-W40": {
+    "acted_directly": 50.0,
+    "calls": 17,
+    "ok": 16,
+    "rr_k": 25.0
+   },
+   "2026-W41": {
+    "acted_directly": 50.0,
+    "calls": 30,
+    "ok": 28,
+    "rr_k": 25.0
+   },
+   "2026-W42": {
+    "acted_directly": 50.0,
+    "calls": 31,
+    "ok": 28,
+    "rr_k": 25.0
+   }
+  }
+ },
+ "caveats": [
+  "Reads made by a subagent Claude spawns after a call are not linked to that call (they live in a separate transcript).",
+  "A re-read or fallback more than 10 tool calls after the answer counts as 'acted directly' in the @10 view; reads through python -c, git show or an editor are missed.",
+  "Claude Code deletes transcripts after 30 days: anything older than the first build cannot be measured, and the history kept is what the index has settled since.",
+  "The ledger's avoided-token claim assumes Claude would have read every source byte, so it is an upper bound; the capped view applies the harness's output limits.",
+  "A call joins its ledger row exactly by the answer's [ms:<id>] footer (written since Phase 5); older calls join by time and note (about 94% did). Unjoined calls are left out of NET."
+ ],
+ "confounder": "Re-read @10 by Claude model \u00d7 session kind: opus-5-5 main 33.3% (n=54), opus-5-5 subagent 0.0% (n=18); no-flag answers 25.0% vs all 25.0% \u2014 re-reads are not driven by flagged answers.",
+ "controls": {
+  "grep_calls": 18,
+  "grep_cited_rr": 0.0,
+  "grep_loose_rr": 100.0,
+  "read_full_rr": 0.0,
+  "read_ranged_rr": null,
+  "searches": 18,
+  "sweep_cited_rr": null,
+  "sweep_direct": null,
+  "sweep_ratio": 0.0,
+  "sweeps": 0
+ },
+ "doctrine_fit": {
+  "digest_joined": 18,
+  "digest_style": {
+   "a_code": {
+    "rr_k": null,
+    "share": 0.0
+   },
+   "q_cite": {
+    "rr_k": null,
+    "share": 0.0
+   },
+   "q_exact": {
+    "rr_k": null,
+    "share": 0.0
+   },
+   "q_long": {
+    "rr_k": null,
+    "share": 0.0
+   },
+   "q_parts4": {
+    "rr_k": null,
+    "share": 0.0
+   },
+   "q_short": {
+    "rr_k": 50.0,
+    "share": 100.0
+   }
+  },
+  "edited_later": 0.0,
+  "grep_cheaper": 100.0,
+  "le_32k": 100.0,
+  "le_8k": 100.0,
+  "read_cheaper": 0.0,
+  "search_joined": 18
+ },
+ "engines": {
+  "by_engine": {
+   "local": {
+    "failed": 0,
+    "fast_reasoned": 0,
+    "latency": {
+     "<=2s": 12
+    },
+    "p50_ms": 1580,
+    "p90_ms": 1660,
+    "rows": 12,
+    "share": 33.33
+   },
+   "pre": {
+    "failed": 18,
+    "fast_reasoned": 0,
+    "latency": {
+     "<=2s": 18
+    },
+    "p50_ms": null,
+    "p90_ms": null,
+    "rows": 18,
+    "share": 50.0
+   },
+   "remote": {
+    "failed": 0,
+    "fast_reasoned": 0,
+    "latency": {
+     "<=2s": 6
+    },
+    "p50_ms": 1560,
+    "p90_ms": 1650,
+    "rows": 6,
+    "share": 16.67
+   }
+  },
+  "fast_reasoned": 0,
+  "rows": 36
+ },
+ "errors": {
+  "ledger_failed_by_kind": {
+   "HTTPError": 18
+  },
+  "per_tool": {
+   "describe_image": {
+    "calls": 6,
+    "err": 6,
+    "err_rate": 100.0,
+    "no_result": 0
+   },
+   "digest": {
+    "calls": 36,
+    "err": 0,
+    "err_rate": 0.0,
+    "no_result": 0
+   },
+   "run_and_digest": {
+    "calls": 18,
+    "err": 0,
+    "err_rate": 0.0,
+    "no_result": 0
+   },
+   "search": {
+    "calls": 18,
+    "err": 0,
+    "err_rate": 0.0,
+    "no_result": 0
+   }
+  },
+  "signatures": {
+   "describe_image": [
+    {
+     "n": 6,
+     "signature": "no such file: <path>"
+    }
+   ]
+  }
+ },
+ "evidence_ab": {
+  "arms": {
+   "holdout": {
+    "acted_directly": null,
+    "bare_line_refs": 0,
+    "m2_hit": null,
+    "m2_n": 0,
+    "n": 0,
+    "net_kept": null,
+    "rr_edit_k": null,
+    "rr_k": null
+   },
+   "on": {
+    "acted_directly": null,
+    "bare_line_refs": 0,
+    "m2_hit": null,
+    "m2_n": 0,
+    "n": 0,
+    "net_kept": null,
+    "rr_edit_k": null,
+    "rr_k": null
+   },
+   "pre": {
+    "acted_directly": 0.0,
+    "bare_line_refs": null,
+    "m2_hit": 100.0,
+    "m2_n": 18,
+    "n": 36,
+    "net_kept": 107.22,
+    "rr_edit_k": 0.0,
+    "rr_k": 50.0
+   }
+  },
+  "min_n": 100,
+  "rr_k_diff_pp": null,
+  "status": "too early",
+  "tools": [
+   "digest",
+   "search",
+   "clew_digest",
+   "clew_explore"
+  ],
+  "window": null,
+  "window_status": "no stamp"
+ },
+ "flags": {
+  "flagged_n": 0,
+  "incidence": {
+   "ERROR": 7.69
+  },
+  "lift": {
+   "acted_directly": {
+    "flagged": null,
+    "no_flag": 50.0
+   },
+   "requery_strict_k": {
+    "flagged": null,
+    "no_flag": 0.0
+   },
+   "rr_k": {
+    "flagged": null,
+    "no_flag": 25.0
+   },
+   "sf_k": {
+    "flagged": null,
+    "no_flag": 25.0
+   }
+  },
+  "no_flag_n": 72,
+  "per_tool": {
+   "describe_image": {
+    "flagged_n": 0,
+    "incidence": {
+     "ERROR": 100.0
+    },
+    "lift": {
+     "acted_directly": {
+      "flagged": null,
+      "no_flag": null
+     },
+     "requery_strict_k": {
+      "flagged": null,
+      "no_flag": null
+     },
+     "rr_k": {
+      "flagged": null,
+      "no_flag": null
+     },
+     "sf_k": {
+      "flagged": null,
+      "no_flag": null
+     }
+    },
+    "no_flag_n": 0
+   },
+   "digest": {
+    "flagged_n": 0,
+    "incidence": {},
+    "lift": {
+     "acted_directly": {
+      "flagged": null,
+      "no_flag": 50.0
+     },
+     "requery_strict_k": {
+      "flagged": null,
+      "no_flag": 0.0
+     },
+     "rr_k": {
+      "flagged": null,
+      "no_flag": 50.0
+     },
+     "sf_k": {
+      "flagged": null,
+      "no_flag": 0.0
+     }
+    },
+    "no_flag_n": 36
+   },
+   "run_and_digest": {
+    "flagged_n": 0,
+    "incidence": {},
+    "lift": {
+     "acted_directly": {
+      "flagged": null,
+      "no_flag": 100.0
+     },
+     "requery_strict_k": {
+      "flagged": null,
+      "no_flag": 0.0
+     },
+     "rr_k": {
+      "flagged": null,
+      "no_flag": 0.0
+     },
+     "sf_k": {
+      "flagged": null,
+      "no_flag": 0.0
+     }
+    },
+    "no_flag_n": 18
+   },
+   "search": {
+    "flagged_n": 0,
+    "incidence": {},
+    "lift": {
+     "acted_directly": {
+      "flagged": null,
+      "no_flag": 0.0
+     },
+     "requery_strict_k": {
+      "flagged": null,
+      "no_flag": 0.0
+     },
+     "rr_k": {
+      "flagged": null,
+      "no_flag": 0.0
+     },
+     "sf_k": {
+      "flagged": null,
+      "no_flag": 100.0
+     }
+    },
+    "no_flag_n": 18
+   }
+  }
+ },
+ "gate": {
+  "by_gate": {},
+  "bypass": null,
+  "complied": null,
+  "denials": 0,
+  "responses": {}
+ },
+ "headline": "Last 30 days: Claude acted directly on 50.0% of 72 IgorLM answers. After 25.0% it read the cited file anyway (25.0% full-file; 100% at the cited lines), so IgorLM works as a locator (too few comparable re-reads, n=18, to say how precise). Net kept: 107.2% of the claim (capped view; the claim is an upper bound).",
+ "index": {
+  "background": {},
+  "built_at": 1792416554.3245332,
+  "days": 18,
+  "files": 36,
+  "last_scan": null,
+  "path": "/tmp/eff-golden/eff.json",
+  "provisional_calls": 0,
+  "provisional_files": 0,
+  "scan": {
+   "bytes_read": 80754,
+   "files": {
+    "main": 18,
+    "subagent": 18,
+    "workflow": 0
+   },
+   "files_read": 36,
+   "gone": 0,
+   "parse_errors": 0,
+   "pruned": 0,
+   "resets": 0,
+   "rows": 300,
+   "settled": 36,
+   "unclassifiable": 0,
+   "unrecognized": 0
+  },
+  "series": "1",
+  "series_breaks": [],
+  "stats": {
+   "segments_settled": 36
+  },
+  "status": "ok",
+  "warnings": []
+ },
+ "intake": {
+  "Bash_direct": {
+   "n": 18,
+   "share": 1.16,
+   "tokens": 13
+  },
+  "Grep": {
+   "n": 18,
+   "share": 3.48,
+   "tokens": 40
+  },
+  "IgorLM": {
+   "n": 78,
+   "share": 18.04,
+   "tokens": 210
+  },
+  "Read": {
+   "n": 36,
+   "share": 77.32,
+   "tokens": 900
+  }
+ },
+ "join": {
+  "by_method": {
+   "none": 42,
+   "ts": 36
+  },
+  "calls": 78,
+  "err_unlogged": 6,
+  "exact_pct": 0.0,
+  "join_pct": 46.15,
+  "joined": 36,
+  "ledger_matched": 36,
+  "ledger_matched_pct": 100.0,
+  "ledger_rows": 36,
+  "ts_pct": 46.15
+ },
+ "local": {
+  "digest": {
+   "avoided": 16200,
+   "completion_tokens": 360,
+   "latency": {
+    "<=2s": 18
+   },
+   "local_per_avoided": 0.1333,
+   "prompt_tokens": 1800,
+   "rows": 18
+  },
+  "search": {
+   "avoided": 0,
+   "completion_tokens": 0,
+   "latency": {
+    "<=2s": 18
+   },
+   "local_per_avoided": null,
+   "prompt_tokens": 0,
+   "rows": 18
+  }
+ },
+ "per_tool": {
+  "ALL": {
+   "acted_directly": 50.0,
+   "calls": 78,
+   "edit_read_tokens": 0,
+   "err": 6,
+   "err_rate": 7.69,
+   "err_unlogged": 6,
+   "join_pct": 46.15,
+   "joined": 36,
+   "loose_fallback_k": 50.0,
+   "m2_hit": 100.0,
+   "m2_n": 18,
+   "miss_tokens": 504,
+   "net": {
+    "capped": 17820,
+    "capped_net2": 17370,
+    "capped_pct": 107.22,
+    "claim": 16200,
+    "n": 18,
+    "net2": 15750,
+    "net2_pct": 97.22
+   },
+   "no_result": 0,
+   "ok": 72,
+   "outcomes": {
+    "direct": 50.0,
+    "fbs": 25.0,
+    "reread_full": 25.0,
+    "reread_ranged": 0.0,
+    "rfe": 0.0,
+    "rqs": 0.0
+   },
+   "requery_loose_k": 33.33,
+   "requery_strict_k": 0.0,
+   "rfe_any": 0.0,
+   "rfe_k": 0.0,
+   "rr_any": 25.0,
+   "rr_bash_k": 0.0,
+   "rr_full_k": 25.0,
+   "rr_k": 25.0,
+   "rr_read_k": 25.0,
+   "sf_k": 25.0
+  },
+  "describe_image": {
+   "acted_directly": null,
+   "calls": 6,
+   "edit_read_tokens": 0,
+   "err": 6,
+   "err_rate": 100.0,
+   "err_unlogged": 6,
+   "join_pct": 0.0,
+   "joined": 0,
+   "loose_fallback_k": null,
+   "m2_hit": null,
+   "m2_n": 0,
+   "miss_tokens": 0,
+   "net": {
+    "capped": 0,
+    "capped_net2": 0,
+    "capped_pct": null,
+    "claim": 0,
+    "n": 0,
+    "net2": 0,
+    "net2_pct": null
+   },
+   "no_result": 0,
+   "ok": 0,
+   "outcomes": {
+    "direct": null,
+    "fbs": null,
+    "reread_full": null,
+    "reread_ranged": null,
+    "rfe": null,
+    "rqs": null
+   },
+   "requery_loose_k": null,
+   "requery_strict_k": null,
+   "rfe_any": null,
+   "rfe_k": null,
+   "rr_any": null,
+   "rr_bash_k": null,
+   "rr_full_k": null,
+   "rr_k": null,
+   "rr_read_k": null,
+   "sf_k": null
+  },
+  "digest": {
+   "acted_directly": 50.0,
+   "calls": 36,
+   "edit_read_tokens": 0,
+   "err": 0,
+   "err_rate": 0.0,
+   "err_unlogged": 0,
+   "join_pct": 50.0,
+   "joined": 18,
+   "loose_fallback_k": 50.0,
+   "m2_hit": 100.0,
+   "m2_n": 18,
+   "miss_tokens": 504,
+   "net": {
+    "capped": 17820,
+    "capped_net2": 17370,
+    "capped_pct": 107.22,
+    "claim": 16200,
+    "n": 18,
+    "net2": 15750,
+    "net2_pct": 97.22
+   },
+   "no_result": 0,
+   "ok": 36,
+   "outcomes": {
+    "direct": 50.0,
+    "fbs": 0.0,
+    "reread_full": 50.0,
+    "reread_ranged": 0.0,
+    "rfe": 0.0,
+    "rqs": 0.0
+   },
+   "requery_loose_k": 50.0,
+   "requery_strict_k": 0.0,
+   "rfe_any": 0.0,
+   "rfe_k": 0.0,
+   "rr_any": 50.0,
+   "rr_bash_k": 0.0,
+   "rr_full_k": 50.0,
+   "rr_k": 50.0,
+   "rr_read_k": 50.0,
+   "sf_k": 0.0
+  },
+  "run_and_digest": {
+   "acted_directly": 100.0,
+   "calls": 18,
+   "edit_read_tokens": 0,
+   "err": 0,
+   "err_rate": 0.0,
+   "err_unlogged": 0,
+   "join_pct": 0.0,
+   "joined": 0,
+   "loose_fallback_k": 0.0,
+   "m2_hit": null,
+   "m2_n": 0,
+   "miss_tokens": 0,
+   "net": {
+    "capped": 0,
+    "capped_net2": 0,
+    "capped_pct": null,
+    "claim": 0,
+    "n": 0,
+    "net2": 0,
+    "net2_pct": null
+   },
+   "no_result": 0,
+   "ok": 18,
+   "outcomes": {
+    "direct": 100.0,
+    "fbs": 0.0,
+    "reread_full": 0.0,
+    "reread_ranged": 0.0,
+    "rfe": 0.0,
+    "rqs": 0.0
+   },
+   "requery_loose_k": 0.0,
+   "requery_strict_k": 0.0,
+   "rfe_any": 0.0,
+   "rfe_k": 0.0,
+   "rr_any": 0.0,
+   "rr_bash_k": 0.0,
+   "rr_full_k": 0.0,
+   "rr_k": 0.0,
+   "rr_read_k": 0.0,
+   "sf_k": 0.0
+  },
+  "search": {
+   "acted_directly": 0.0,
+   "calls": 18,
+   "edit_read_tokens": 0,
+   "err": 0,
+   "err_rate": 0.0,
+   "err_unlogged": 0,
+   "join_pct": 100.0,
+   "joined": 18,
+   "loose_fallback_k": 100.0,
+   "m2_hit": null,
+   "m2_n": 0,
+   "miss_tokens": 0,
+   "net": {
+    "capped": 0,
+    "capped_net2": 0,
+    "capped_pct": null,
+    "claim": 0,
+    "n": 0,
+    "net2": 0,
+    "net2_pct": null
+   },
+   "no_result": 0,
+   "ok": 18,
+   "outcomes": {
+    "direct": 0.0,
+    "fbs": 100.0,
+    "reread_full": 0.0,
+    "reread_ranged": 0.0,
+    "rfe": 0.0,
+    "rqs": 0.0
+   },
+   "requery_loose_k": 33.33,
+   "requery_strict_k": 0.0,
+   "rfe_any": 0.0,
+   "rfe_k": 0.0,
+   "rr_any": 0.0,
+   "rr_bash_k": 0.0,
+   "rr_full_k": 0.0,
+   "rr_k": 0.0,
+   "rr_read_k": 0.0,
+   "sf_k": 100.0
+  }
+ },
+ "r4": {
+  "briefed": {},
+  "by_agent": {
+   "unknown": {
+    "calls": 18,
+    "n": 18,
+    "status": "insufficient data",
+    "value": null
+   }
+  },
+  "by_agent_briefed": {},
+  "by_kind": {
+   "main": {
+    "calls": 60,
+    "n": 54,
+    "status": "insufficient data",
+    "value": null
+   },
+   "subagent": {
+    "calls": 18,
+    "n": 18,
+    "status": "insufficient data",
+    "value": null
+   }
+  },
+  "definition": "IgorLM calls per 100 direct reads (Read, Bash, Grep, Glob results); the headline pools subagent and workflow transcripts",
+  "deploy": null,
+  "headline": {
+   "baseline": 5.1,
+   "calls": 18,
+   "good": 8.0,
+   "grade": "insufficient data",
+   "metric": "R4",
+   "n": 18,
+   "poor": 5.0,
+   "rule": "good \u22658 \u00b7 poor <5",
+   "trend": "",
+   "value": null
+  },
+  "reference": {
+   "analyzer_check": {
+    "main_per_100": 7.95,
+    "n": 68634,
+    "per_100": 4.89,
+    "source": "live effectiveness index, read-only, 2026-10-13"
+   },
+   "date": "2026-10-13",
+   "per_100": {
+    "main": 8.9,
+    "subagents (pooled)": 5.1
+   },
+   "source": "orchestrator's transcript measurement (plan feature_subagent_briefing)",
+   "subagent_direct_reads": 63224,
+   "subagents": 2401,
+   "window": "2026-09-13 to 2026-10-13",
+   "workflow_subagents": 1807
+  }
+ },
+ "scorecard": {
+  "a5": {
+   "describe_image": {
+    "baseline": null,
+    "good": 5.0,
+    "grade": "insufficient data",
+    "metric": "A5",
+    "n": 6,
+    "poor": 15.0,
+    "rule": "good \u22645% \u00b7 poor >15%",
+    "trend": "",
+    "value": 100.0
+   },
+   "digest": {
+    "baseline": null,
+    "good": 5.0,
+    "grade": "GOOD",
+    "metric": "A5",
+    "n": 36,
+    "poor": 15.0,
+    "rule": "good \u22645% \u00b7 poor >15%",
+    "trend": "",
+    "value": 0.0
+   },
+   "run_and_digest": {
+    "baseline": null,
+    "good": 5.0,
+    "grade": "insufficient data",
+    "metric": "A5",
+    "n": 18,
+    "poor": 15.0,
+    "rule": "good \u22645% \u00b7 poor >15%",
+    "trend": "",
+    "value": 0.0
+   },
+   "search": {
+    "baseline": null,
+    "good": 5.0,
+    "grade": "insufficient data",
+    "metric": "A5",
+    "n": 18,
+    "poor": 15.0,
+    "rule": "good \u22645% \u00b7 poor >15%",
+    "trend": "",
+    "value": 0.0
+   }
+  },
+  "alert": false,
+  "answer_value": {
+   "n": 72,
+   "rule": "POOR if A1, A2 or A4 is POOR; GOOD if all three are GOOD and no tool is POOR on A5; else MIXED",
+   "verdict": "insufficient data"
+  },
+  "m2": {
+   "baseline": 82.6,
+   "n": 18,
+   "value": 100.0
+  },
+  "metrics": {
+   "A1": {
+    "baseline": 53.0,
+    "good": 60.0,
+    "grade": "insufficient data",
+    "metric": "A1",
+    "n": 72,
+    "poor": 45.0,
+    "rule": "good \u226560% \u00b7 poor <45%",
+    "trend": "",
+    "value": 50.0
+   },
+   "A2": {
+    "baseline": 25.9,
+    "good": 20.0,
+    "grade": "POOR",
+    "metric": "A2",
+    "n": 36,
+    "poor": 35.0,
+    "rule": "good \u226420% \u00b7 poor >35%",
+    "trend": "",
+    "value": 50.0
+   },
+   "A3": {
+    "baseline": 1.8,
+    "good": -10.0,
+    "grade": "insufficient data",
+    "metric": "A3",
+    "n": 18,
+    "poor": 5.0,
+    "rule": "good \u2264-10pp \u00b7 poor >5pp",
+    "trend": "",
+    "value": null
+   },
+   "A4": {
+    "baseline": 60.7,
+    "good": 70.0,
+    "grade": "insufficient data",
+    "metric": "A4",
+    "n": 18,
+    "poor": 50.0,
+    "rule": "good \u226570% \u00b7 poor <50%",
+    "trend": "",
+    "value": 107.22
+   },
+   "R1": {
+    "baseline": 39.1,
+    "good": 15.0,
+    "grade": "insufficient data",
+    "metric": "R1",
+    "n": 0,
+    "poor": 30.0,
+    "rule": "good \u226415% \u00b7 poor >30%",
+    "trend": "",
+    "value": null
+   },
+   "R2": {
+    "baseline": 30.0,
+    "good": 10.0,
+    "grade": "insufficient data",
+    "metric": "R2",
+    "n": 18,
+    "poor": 20.0,
+    "rule": "good \u226410% \u00b7 poor >20%",
+    "trend": "",
+    "value": 100.0
+   },
+   "R3": {
+    "baseline": 2.8,
+    "good": 1.0,
+    "grade": "insufficient data",
+    "metric": "R3",
+    "n": 18,
+    "poor": 2.0,
+    "rule": "good \u22641\u00d7 \u00b7 poor >2\u00d7",
+    "trend": "",
+    "value": 0.0
+   }
+  },
+  "routing": {
+   "n": 72,
+   "rule": "POOR if any of R1-R3 is POOR; GOOD if all are GOOD; else MIXED",
+   "verdict": "insufficient data"
+  }
+ },
+ "trend": [
+  {
+   "acted_directly": null,
+   "complete": false,
+   "current": false,
+   "n": 0,
+   "rr_k": null,
+   "week": "2026-W36"
+  },
+  {
+   "acted_directly": null,
+   "complete": false,
+   "current": false,
+   "n": 0,
+   "rr_k": null,
+   "week": "2026-W37"
+  },
+  {
+   "acted_directly": null,
+   "complete": false,
+   "current": false,
+   "n": 0,
+   "rr_k": null,
+   "week": "2026-W38"
+  },
+  {
+   "acted_directly": null,
+   "complete": false,
+   "current": false,
+   "n": 0,
+   "rr_k": null,
+   "week": "2026-W39"
+  },
+  {
+   "acted_directly": 50.0,
+   "complete": false,
+   "current": false,
+   "n": 16,
+   "rr_k": 25.0,
+   "week": "2026-W40"
+  },
+  {
+   "acted_directly": 50.0,
+   "complete": true,
+   "current": false,
+   "n": 28,
+   "rr_k": 25.0,
+   "week": "2026-W41"
+  },
+  {
+   "acted_directly": 50.0,
+   "complete": true,
+   "current": false,
+   "n": 28,
+   "rr_k": 25.0,
+   "week": "2026-W42"
+  },
+  {
+   "acted_directly": null,
+   "complete": false,
+   "current": true,
+   "n": 0,
+   "rr_k": null,
+   "week": "2026-W43"
+  }
+ ],
+ "window_days": 30
+}

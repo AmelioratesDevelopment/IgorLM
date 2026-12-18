@@ -1,0 +1,440 @@
+<section role="tabpanel" id="panel-lmstudio" aria-labelledby="tab-lmstudio" tabindex="0">
+  <h2>LM Studio</h2>
+  <p class="muted">Is LM Studio installed, and can IgorLM use it. This tab shows LM Studio's
+    version, its runtimes and their updates, and how to update LM Studio. IgorLM never installs
+    LM Studio and never runs anything as administrator. It can start LM Studio's server, turn
+    LM Link off or on, and check for runtime updates, each only after you confirm what it will
+    run.</p>
+  <p class="muted">To unload its models or quit LM Studio, use the App Control card on the
+    <a href="#home">Home tab</a>.</p>
+  <div id="lms-error" class="msg err hidden" role="alert"></div>
+  <div id="lms-act-result" class="msg hidden" role="status"></div>
+  <div id="lms-setup" class="card" data-tile="remote">
+    <h3 class="part">Setup</h3>
+    <p id="lms-setup-summary"></p>
+    <ol class="setup-list" id="lms-setup-list"></ol>
+    <p class="muted">✓ ok · ! warning · ✗ needs a fix · … waiting (on an earlier check, or on
+      IgorLM itself) · ? not known · – does not apply</p>
+  </div>
+  <div id="lms-details" class="card" data-tile="local">
+    <h3 class="part">Details</h3>
+    <p id="lms-status"></p>
+    <dl class="facts-list" id="lms-facts"></dl>
+    <div id="lms-missing" hidden>
+      <h3 class="part">Installing LM Studio</h3>
+      <p class="muted">Copy these steps and run them yourself; IgorLM never runs them.</p>
+      <pre class="copy" id="lms-guidance"></pre>
+    </div>
+  </div>
+  <div class="cards" id="lms-cards">
+  <article class="card" id="lms-version" aria-labelledby="lms-version-title" data-tile="local">
+    <div class="card-title"><h3 id="lms-version-title">LM Studio</h3></div>
+    <p class="big" id="lms-version-line">…</p>
+    <dl class="facts-list" id="lms-version-facts"></dl>
+    <h4 class="part">How to update</h4>
+    <pre class="copy" id="lms-version-guidance"></pre>
+  </article>
+  <article class="card" id="lms-runtimes" aria-labelledby="lms-runtimes-title" data-tile="local"
+           data-drill="runtimes">
+    <div class="card-title"><h3 id="lms-runtimes-title">Runtimes</h3>
+      <a class="drill-hint drill-link" href="#lmstudio/runtimes"
+        aria-label="Runtimes details">Details ›</a></div>
+    <p class="big" id="lms-runtimes-line">…</p>
+    <ul class="setup-engines" id="lms-runtimes-list"></ul>
+    <p class="muted" id="lms-check-line"></p>
+    <div class="restart-row">
+      <button type="button" id="lms-check" aria-describedby="lms-check-why">Check for
+        updates</button>
+      <span class="state" id="lms-check-why"></span>
+    </div>
+  </article>
+  <article class="card" id="lms-server" aria-labelledby="lms-server-title" data-tile="local">
+    <div class="card-title"><h3 id="lms-server-title">Server settings</h3></div>
+    <dl class="facts-list" id="lms-server-facts"></dl>
+    <p class="muted" id="lms-server-where"></p>
+  </article>
+  </div>
+  <div id="lms-detail" hidden>
+    <div class="detail-head">
+      <button type="button" id="lms-detail-back">← Back to LM Studio</button>
+      <h3 id="lms-detail-title" tabindex="-1"></h3>
+    </div>
+    <div id="lms-detail-body"></div>
+  </div>
+  <dialog id="lms-confirm" aria-labelledby="lms-confirm-title">
+    <h3 id="lms-confirm-title">Run this?</h3>
+    <p class="muted">IgorLM will run:</p>
+    <pre class="copy" id="lms-confirm-will"></pre>
+    <p class="muted">To undo:</p>
+    <pre class="copy" id="lms-confirm-undo"></pre>
+    <fieldset id="lms-confirm-when" hidden>
+      <legend>When should it run?</legend>
+      <label><input type="radio" name="lms-when" value="now"
+        aria-describedby="lms-confirm-busy"> Now</label>
+      <label><input type="radio" name="lms-when" value="when-idle" checked> When LM Studio is
+        idle (it waits for a quiet moment, up to 30 minutes)</label>
+      <label><input type="radio" name="lms-when" value="unload-first"> Unload this machine's
+        models first, then run</label>
+      <p class="muted" id="lms-confirm-busy"></p>
+    </fieldset>
+    <div class="confirm-buttons">
+      <button type="button" id="lms-confirm-cancel" autofocus>Cancel</button>
+      <button type="button" class="primary" id="lms-confirm-run">Run it</button>
+    </div>
+  </dialog>
+</section>
+<script nonce="{{NONCE}}">
+/* The LM Studio panel. Setup (feature_lmstudio_setup_assistant FR-S5, D-S6): the read-only
+   checklist from the catalog payload's `setup` key, one row per check with its status, detail
+   and fix. A guide is copyable text and a link opens another Settings tab. An act (Phase 3,
+   Task 3.4) is a button: disabled with its reason when it cannot run, otherwise it opens one
+   confirmation dialog that shows what IgorLM will run and how to undo it, verbatim, with
+   Cancel focused first. Confirming posts {action, fingerprint} to the setup act route, the
+   one thing this tab posts; the answer's fresh checklist is shown at once, then the panel
+   reloads. A refusal (a stale confirmation, a view-only host) says why, and nothing runs. A
+   check that carries `engines`
+   (S6 and S7) shows one line per enabled engine under its detail: the label, the address and
+   what was found there. On a view-only host the payload's `note` (IgorLM does not manage LM
+   Studio here, and which engines were asked) follows the summary line. Details
+   (feature_lmstudio_model_catalog FR-3, FR-4): where LM Studio is, whether its API answers,
+   the runtime, this machine's GPU, and the install guidance when it is missing, shown as
+   copyable text and never run (D-C14; D-M1 keeps first install guide-only). Text only
+   (textContent).
+
+   feature_lmstudio_management (the parts Phase 0 unblocked): the payload's `manage` block
+   fills three cards. LM Studio: the app files' version, dpkg's "package record" only when it
+   differs (D-P0-1), and how to update (D-P0-2: LM Studio's in-app updater first; the sudo apt
+   line is text the user runs, IgorLM never does). Runtimes: the selected runtime, one line
+   per family with LM Studio's own "Update available" status (D-P0-4), the last check's time
+   or why it failed, and the confirmed "Check for updates" (M1); its Details view (the shared
+   S.drilldown, #lmstudio/runtimes) lists every installed version with its marks and size, and
+   the other LM Studio extensions read-only (D-P0-5). Server settings: S8/S10's facts. The
+   confirm dialog is shared: a management offer posts to its own `route` with the dialog's
+   "when" (Now / When idle / Unload first, FR-14), shown only for a disruptive action; Now is
+   disabled with LM Studio's busy reasons. Every button follows its offer's `enabled`, so a
+   view-only host shows the reason and posts nothing. */
+(function () {
+  "use strict";
+  var S = window.IgorLMSettings, $ = S.$, show = S.show;
+  var STATES = { "ok": ["✓", "ok"], "warn": ["!", "warning"], "fail": ["✗", "needs a fix"],
+                 "waiting": ["…", "waiting"], "unknown": ["?", "not known"],
+                 "n/a": ["–", "does not apply"] };
+  var TAB_HASH = /^#[a-z]+$/;
+
+  function statusText(lm) {
+    if (lm.supported === false) { return lm.reason; }
+    if (!lm.found) { return "LM Studio was not found on this machine."; }
+    return "LM Studio is installed" + (lm.running ? " and running." : ", and not running now.");
+  }
+
+  function machineText(m) {
+    var acc = m.accelerator || {};
+    var gpu = acc.kind === "unknown" ? "GPU not known" :
+      [acc.gpu, acc.vram_mib ? acc.vram_mib + " MiB GPU memory" : null].filter(Boolean).join(", ");
+    return [m.os, gpu].filter(Boolean).join(", ");
+  }
+
+  function tabLink(href) {
+    var tab = TAB_HASH.test(href || "") ? $("tab-" + href.slice(1)) : null;
+    if (!tab) { return null; }
+    var a = S.el("a", null, "Open the " + tab.textContent.trim() + " tab");
+    a.setAttribute("href", href);
+    return a;
+  }
+
+  var pending = null;                 /* the act fix the open dialog confirms */
+
+  function resultLines(r) {
+    var out = r.data.outcome || {};
+    if (r.status === 200) {
+      return [(out.outcome === "ran" ? "Done: " : "It did not work: ") + out.detail];
+    }
+    if (out.why) { return ["Nothing was run (" + out.why + "): " + out.detail]; }
+    return [r.data.error || ("HTTP " + r.status)];
+  }
+
+  function whenChoice() {
+    var picked = document.querySelector('input[name="lms-when"]:checked');
+    return picked ? picked.value : "when-idle";
+  }
+
+  function askToRun(fix) {
+    pending = fix;
+    $("lms-confirm-title").textContent = fix.label;
+    $("lms-confirm-will").textContent = fix.will_run;
+    $("lms-confirm-undo").textContent = fix.undo;
+    var whens = fix.whens || [], busy = fix.busy || [];
+    $("lms-confirm-when").hidden = !whens.length;
+    var now = document.querySelector('input[name="lms-when"][value="now"]');
+    now.disabled = busy.length > 0;           /* Now only while LM Studio is idle (FR-14) */
+    if (now.disabled && now.checked) {
+      document.querySelector('input[name="lms-when"][value="when-idle"]').checked = true;
+    }
+    $("lms-confirm-busy").textContent = busy.length ? "Not now: " + busy.join("; ") : "";
+    $("lms-confirm-run").disabled = false;
+    $("lms-confirm").showModal();
+    $("lms-confirm-cancel").focus();   /* Cancel is the default: Enter does not run it */
+  }
+
+  function runConfirmed() {
+    var fix = pending, note = $("lms-act-result");
+    if (!fix) { return; }
+    $("lms-confirm-run").disabled = true;
+    $("lms-confirm").close();
+    S.message(note, "warn", "Running: " + fix.label + " (this can take a minute)");
+    var body = { action: fix.action, fingerprint: fix.fingerprint };
+    if ((fix.whens || []).length) { body.when = whenChoice(); }
+    S.api(fix.route || "/settings/api/setup/act", body)
+      .then(function (r) {
+        var ran = r.status === 200 && (r.data.outcome || {}).outcome === "ran";
+        S.message(note, ran ? "ok" : "err", resultLines(r));
+        if (r.data.setup) { renderSetup(r.data.setup); }
+        if (r.data.manage) { renderManage(r.data.manage); }
+        load();
+      })
+      .catch(function (e) { S.message(note, "err", "IgorLM did not answer: " + e); });
+  }
+
+  function fixNode(fix) {
+    var box = S.el("div", "setup-fix");
+    if (fix.kind === "link") {
+      box.appendChild(S.el("div", null, fix.text));
+      var a = tabLink(fix.href);
+      if (a) { box.appendChild(a); }
+      return box;
+    }
+    box.appendChild(S.el("pre", "copy", fix.text));
+    if (fix.kind === "act") {
+      var btn = S.el("button", null, fix.label || "Do this for me");
+      btn.type = "button";
+      btn.disabled = !fix.enabled;    /* a disabled action shows why beside it */
+      box.appendChild(btn);
+      if (fix.enabled) {
+        btn.addEventListener("click", function () { askToRun(fix); });
+      } else {
+        box.appendChild(S.el("span", "state", fix.reason));
+      }
+    }
+    return box;
+  }
+
+  function engineList(engines) {
+    var ul = S.el("ul", "setup-engines");
+    engines.forEach(function (e) {
+      var state = STATES[e.status] || ["?", e.status];
+      var li = S.el("li", "st-" + (e.status === "n/a" ? "na" : e.status));
+      li.appendChild(S.el("span", "glyph", state[0]));
+      li.appendChild(S.el("span", null, e.label));
+      li.appendChild(S.el("span", "mono", e.url));
+      li.appendChild(S.el("span", "muted", e.detail));
+      ul.appendChild(li);
+    });
+    return ul;
+  }
+
+  function checkRow(c) {
+    var state = STATES[c.status] || ["?", c.status];
+    var li = S.el("li", "st-" + (c.status === "n/a" ? "na" : c.status));
+    li.appendChild(S.el("span", "glyph", state[0]));
+    li.appendChild(S.el("span", "muted", c.id));
+    var body = S.el("div", "detail");
+    var head = S.el("div");
+    head.appendChild(S.el("strong", null, c.title));
+    head.appendChild(S.el("span", "state", state[1] + (c.blocking ? "" : " (optional)")));
+    body.appendChild(head);
+    body.appendChild(S.el("div", "muted", c.detail));
+    if (c.engines && c.engines.length) { body.appendChild(engineList(c.engines)); }
+    if (c.fix) { body.appendChild(fixNode(c.fix)); }
+    li.appendChild(body);
+    return li;
+  }
+
+  function renderSetup(setup) {
+    show($("lms-setup"), Boolean(setup));
+    if (!setup) { return; }
+    /* setup.summary is setup_check.summary(): the one count (Task 3.3), and on a view-only
+       host its note */
+    $("lms-setup-summary").textContent = setup.summary ? S.setupSentence(setup.summary) : "";
+    var list = $("lms-setup-list");
+    S.clear(list);
+    (setup.checks || []).forEach(function (c) { list.appendChild(checkRow(c)); });
+  }
+
+  var manage = null;                  /* the last `manage` block, for the Details view */
+
+  function when(t) { return t ? new Date(t * 1000).toLocaleString() : null; }
+
+  function badgeFor(update) {
+    if (update === true) { return S.el("span", "badge warn", "Update available"); }
+    if (update === false) { return S.el("span", "badge ok", "Up to date"); }
+    return null;
+  }
+
+  /* bug_bench_lmstudio_version_null FR-7: llmster's version is its install folder's name, so
+     it is named as llmster, never as "LM Studio" or the app's files. */
+  function renderVersion(v) {
+    var llmster = v.kind === "llmster";
+    $("lms-version-line").textContent = v.app_files ?
+      (llmster ? "llmster " : "LM Studio ") + v.app_files : "Version not known";
+    S.facts($("lms-version-facts"), [
+      [llmster ? "Version (install folder)" : "Version (app files)",
+       v.app_files ? v.app_files + " (" + v.source + ")" : "not known", "mono"],
+      v.package_record ? ["Package record (dpkg)", v.package_record +
+        ": differs from the app's files (LM Studio's own updater changes them)"] : null,
+      ["Install", v.kind_text],
+      ["Where", v.path || "not found", "mono"]
+    ].filter(Boolean));
+    $("lms-version-guidance").textContent = (v.guidance || []).join("\n");
+  }
+
+  /* The merge gate's L1: versions the approved profile was tested on (each family's
+     "tested", and the card's "tested_missing" for those not installed), marked in words on
+     the card and in its Details view. */
+  var TESTED_MARK = "tested for the approved profile";
+
+  function familyLine(f) {
+    var li = S.el("li");
+    li.appendChild(S.el("span", "mono", f.name));
+    var have = f.versions.length ? f.versions[0] + (f.older_count ? " (+" + f.older_count +
+      " older)" : "") : "not installed";
+    li.appendChild(S.el("span", "muted", f.selected ? "selected " + f.selected : have));
+    if ((f.tested || []).length) {
+      li.appendChild(S.el("span", "badge ok", TESTED_MARK + ": " + f.tested.join(", ")));
+    }
+    var b = badgeFor(f.update);
+    if (b) {
+      if (f.update && f.available) { b.textContent = "Update available: " + f.available; }
+      li.appendChild(b);
+    }
+    return li;
+  }
+
+  function renderRuntimes(rt, offer) {
+    var sel = rt.selected;
+    $("lms-runtimes-line").textContent = sel ? "Selected: " + sel.name + " " + sel.version +
+      (sel.installed === false ? " (its folder is missing)" : "") :
+      (rt.problem || "No runtime is selected");
+    var list = $("lms-runtimes-list");
+    S.clear(list);
+    rt.families.forEach(function (f) { list.appendChild(familyLine(f)); });
+    (rt.tested_missing || []).forEach(function (t) {
+      var li = S.el("li");
+      li.appendChild(S.el("span", "mono", t));
+      li.appendChild(S.el("span", "muted", TESTED_MARK + ", not installed"));
+      list.appendChild(li);
+    });
+    var line = rt.checked_at ? "Last checked " + when(rt.checked_at) +
+      (rt.error ? ": " + rt.error + (rt.ok_at ? " (the list is from " + when(rt.ok_at) + ")" :
+        "") : "") : "Not checked yet: Check for updates asks LM Studio which versions it offers.";
+    $("lms-check-line").textContent = line;
+    var btn = $("lms-check");
+    btn.disabled = !offer || !offer.enabled;
+    $("lms-check-why").textContent = offer && !offer.enabled ? offer.reason : "";
+  }
+
+  function onOff(v, on, off) { return v === true ? on : v === false ? off : "not known"; }
+
+  function renderServer(sv) {
+    var ttl = sv.jit_ttl_s ? " (a model it loads unloads after " + sv.jit_ttl_s + " s idle)" : "";
+    S.facts($("lms-server-facts"), [
+      ["Serve on Local Network", onOff(sv.local_network, "on: other devices can reach it",
+                                       "off: this machine only")],
+      ["Listening on", sv.listen.length ? sv.listen.join(", ") : "not read", "mono"],
+      ["Just-in-Time Model Loading", onOff(sv.jit, "on", "off") + ttl],
+      sv.problem ? ["Not read", sv.problem] : null
+    ].filter(Boolean));
+    $("lms-server-where").textContent = "IgorLM reads these settings; change them in " +
+      sv.where + ".";
+  }
+
+  function renderManage(m) {
+    manage = m;
+    show($("lms-version"), Boolean(m));
+    show($("lms-runtimes"), Boolean(m));
+    show($("lms-server"), Boolean(m));
+    if (!m) { return; }
+    renderVersion(m.lmstudio || {});
+    renderRuntimes(m.runtimes || { families: [] }, (m.offers || {}).M1);
+    renderServer(m.server || { listen: [] });
+    drills.refresh();
+  }
+
+  function drawDetail(sub, body) {
+    var rt = (manage || {}).runtimes || { families: [], other_extensions: [] };
+    rt.families.forEach(function (f) {
+      body.appendChild(S.el("h4", "part", f.name));
+      var b = badgeFor(f.update);
+      if (b) { body.appendChild(b); }
+      var ul = S.el("ul", "setup-engines");
+      f.versions.forEach(function (v) {
+        var marks = [v === f.selected ? "selected" : null,
+                     f.in_use.indexOf(v) >= 0 ? "in use" : null,
+                     (f.tested || []).indexOf(v) >= 0 ? TESTED_MARK : null].filter(Boolean);
+        var li = S.el("li");
+        li.appendChild(S.el("span", "mono", v));
+        li.appendChild(S.el("span", "muted", marks.join(", ")));
+        ul.appendChild(li);
+      });
+      if (!f.versions.length) { ul.appendChild(S.el("li", "muted", "not installed")); }
+      body.appendChild(ul);
+      if (f.size_text) { body.appendChild(S.el("p", "muted", f.size_text)); }
+    });
+    body.appendChild(S.el("h4", "part", "Other LM Studio extensions"));
+    var others = S.el("ul", "setup-engines");
+    rt.other_extensions.forEach(function (o) {
+      var li = S.el("li");
+      li.appendChild(S.el("span", "mono", o.name));
+      li.appendChild(S.el("span", "muted", (o.latest_local || "not installed") +
+        (o.status ? ": " + o.status : "")));
+      others.appendChild(li);
+    });
+    if (!rt.other_extensions.length) {
+      others.appendChild(S.el("li", "muted", "None listed (Check for updates lists them)."));
+    }
+    body.appendChild(others);
+    body.appendChild(S.el("p", "muted", "Read only: IgorLM does not download, select or " +
+      "remove runtimes yet."));
+  }
+
+  function titleOf(sub) { return sub === "runtimes" ? "Runtimes" : null; }
+
+  function render(d) {
+    var lm = d.lmstudio || {}, rt = lm.runtime, actions = d.actions || {};
+    show($("lms-error"), false);
+    renderSetup(d.setup);
+    renderManage(d.manage || null);
+    $("lms-status").textContent = statusText(lm);
+    S.facts($("lms-facts"), [
+      ["Install kind", lm.kind || (lm.found ? "unknown" : "none")],
+      ["lms (command line)", lm.lms || "not found", "mono"],
+      ["LM Studio home", lm.home, "mono"],
+      ["App", lm.app, "mono"],
+      ["Models folder", lm.models_dir, "mono"],
+      ["API", (lm.api || "") + (lm.api_up ? ": answering" : ": not answering"), "mono"],
+      ["Runtime", rt ? rt.name + " " + rt.version : "not known"],
+      ["This machine", machineText(lm.machine || {})],
+      ["Catalog actions", actions.ok ? "allowed" : actions.reason]
+    ]);
+    var guidance = lm.guidance;
+    $("lms-missing").hidden = !guidance;
+    $("lms-guidance").textContent = guidance ? guidance.text : "";
+  }
+
+  function load() { return S.fetchInto("/settings/api/catalog", $("lms-error"), render); }
+
+  $("lms-confirm-cancel").addEventListener("click", function () { $("lms-confirm").close(); });
+  $("lms-confirm-run").addEventListener("click", runConfirmed);
+  $("lms-confirm").addEventListener("close", function () { pending = null; });
+  $("lms-check").addEventListener("click", function () {
+    var offer = ((manage || {}).offers || {}).M1;
+    if (offer && offer.enabled) { askToRun(offer); }
+  });
+
+  var drills = S.drilldown({ panel: "lmstudio", cards: "lms-cards", detail: "lms-detail",
+                             title: "lms-detail-title", body: "lms-detail-body",
+                             back: "lms-detail-back", home: "LM Studio", titleOf: titleOf,
+                             render: drawDetail });
+
+  S.panels.register("lmstudio", { load: load, poll: load, route: drills.route });
+})();
+</script>

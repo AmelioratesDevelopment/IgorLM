@@ -1,0 +1,33 @@
+<section role="tabpanel" id="panel-about" aria-labelledby="tab-about" tabindex="0">
+  <h2>About</h2>
+  <div id="about-error" class="msg err hidden" role="alert"></div>
+  <section data-tile="accent">
+    <p><strong>{{CREDIT}}</strong></p>
+    <dl class="facts-list">
+      <div><dt>Licence</dt><dd>MIT</dd></div>
+      <div><dt>Commit</dt><dd class="mono" id="about-commit">…</dd></div>
+      <div><dt>Documentation</dt><dd id="about-docs">…</dd></div>
+    </dl>
+  </section>
+</section>
+<script nonce="{{NONCE}}">
+/* The About panel (feature_lmstudio_model_catalog FR-11): the credit (filled from
+   igorlm/credit.py when the page is assembled) and the licence are static text;
+   the commit (read once at daemon start) and the README's location come from the API. */
+(function () {
+  "use strict";
+  var S = window.IgorLMSettings, $ = S.$;
+
+  function render(d) {
+    var a = d.about;
+    S.show($("about-error"), false);
+    $("about-commit").textContent = a.commit;
+    $("about-docs").textContent = "README.md, section “" + a.docs.section + "” (" +
+                                  a.docs.file + ")";
+  }
+
+  function load() { return S.fetchInto("/settings/api/catalog", $("about-error"), render); }
+
+  S.panels.register("about", { load: load });
+})();
+</script>

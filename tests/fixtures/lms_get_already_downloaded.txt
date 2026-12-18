@@ -1,0 +1,9 @@
+lving download plan...[0K
+
+[0K
+
+   ✓ Satisfied Qwen3 VL 4B Instruct Q4_K_M [GGUF][0K
+
+[0K
+[?25hModel already downloaded. To use, run: lms load qwen3-vl-4b-instruct@q4_k_m
+If you wish to download a variant, run: lms get https://huggingface.co/lmstudio-community/Qwen3-VL-4B-Instruct-GGUF --select

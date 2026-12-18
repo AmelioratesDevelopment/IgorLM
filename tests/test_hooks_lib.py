@@ -1,0 +1,375 @@
+#!/usr/bin/env python3
+"""Tests for lib/hooks.sh and install.sh step 10 (feature_subagent_briefing, Phase 2).
+
+~/.claude/settings.json belongs to Claude Code and to everything else the operator runs;
+a real one measured 132 KB. IgorLM adds four hooks to it (the Read, Bash and clew gates and
+the SubagentStart briefing), so every edit must be additive, idempotent, backed up, and
+removable without touching anyone else's entries. The properties pinned here:
+
+  * hooks_ensure registers a hook once on an absent, empty or foreign-populated file, takes
+    a backup on the first run only, and changes nothing on the second (T-7..T-9),
+  * hooks_remove drops only our command, prunes only the groups it emptied, and leaves a
+    file without our hook byte-identical (T-10, EC-7),
+  * a malformed settings.json is reported, never rewritten, and leaves no tmp file (EC-6),
+  * moving step 10 onto lib/hooks.sh changes nothing for the gates: the refactored step and
+    the shipped one (tests/fixtures/install_step10_pre_hooks_lib.sh) leave identical gate
+    entries, and an already-registered host gains only the SubagentStart entry and, since
+    feature_offset_gaps_round2 Phase 3, the clew gate (RT-1),
+  * the clew gate (T-3.9): step 10 registers it once as a PreToolUse hook with its regex
+    matcher, and hooks_remove takes it out again leaving the file as it was (the same
+    lib, so install and removal stay symmetric).
+
+Every case sources the real lib in a real bash over real temp files under a temp HOME;
+nothing is mocked and the real ~/.claude/settings.json is never opened.
+
+Run: python3 tests/test_hooks_lib.py
+"""
+import copy
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LIB = os.path.join(ROOT, "lib", "hooks.sh")
+INSTALL = os.path.join(ROOT, "install.sh")
+FROZEN_STEP10 = os.path.join(ROOT, "tests", "fixtures", "install_step10_pre_hooks_lib.sh")
+CMD = "/opt/igorlm/igorlm/gates/subagent_brief.py"
+LABEL = "igorlm subagent briefing"
+OURS = {"hooks": [{"type": "command", "command": CMD, "timeout": 5, "statusMessage": LABEL}]}
+FOREIGN_START = {"matcher": "Explore", "hooks": [{"type": "command", "command": "/x/other.sh"}]}
+FOREIGN_PRE = {"matcher": "Edit", "hooks": [{"type": "command", "command": "/x/lint.sh",
+                                             "timeout": 30}]}
+
+
+def _bash(script, *args, home=None):
+    """Run `script` in bash with lib/hooks.sh sourced; returns (rc, stdout + stderr)."""
+    env = dict(os.environ, HOME=home or tempfile.gettempdir())
+    r = subprocess.run(["bash", "-c", 'set -uo pipefail; . "$0" || exit 99; ' + script, LIB,
+                        *args], capture_output=True, text=True, timeout=30, env=env)
+    return r.returncode, r.stdout + r.stderr
+
+
+def _ensure(settings, bdir):
+    return _bash('hooks_ensure "$1" "$2" SubagentStart "" "$3" 5 "$4"', settings, bdir, CMD,
+                 LABEL)
+
+
+def _write(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(obj, f, indent=2)
+        f.write("\n")
+
+
+def _read(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+def _raw(path):
+    with open(path, "rb") as f:
+        return f.read()
+
+
+def _snap(path):
+    return _raw(path), os.stat(path).st_mtime_ns
+
+
+def _backups(bdir):
+    return sorted(glob.glob(os.path.join(bdir, "settings.json.*.bak")))
+
+
+def _check_registers_once(start):
+    """T-7..T-9 core: one entry after run 1 (with a backup when there was a file to keep),
+    nothing changed and no new backup after run 2, foreign entries preserved."""
+    with tempfile.TemporaryDirectory() as home:
+        settings = os.path.join(home, ".claude", "settings.json")
+        bdir = os.path.join(home, ".local", "state", "igorlm", "backups")
+        if start is not None:
+            _write(settings, start)
+        rc, out = _ensure(settings, bdir)
+        assert rc == 0 and out.startswith("added"), out
+        after = _read(settings)
+        assert after["hooks"]["SubagentStart"][-1] == OURS, after
+        assert "matcher" not in after["hooks"]["SubagentStart"][-1], "every agent: no matcher"
+        want = copy.deepcopy(start or {})
+        want.setdefault("hooks", {}).setdefault("SubagentStart", []).append(OURS)
+        assert after == want, f"only our entry may be added:\n{after}"
+        assert len(_backups(bdir)) == 1, _backups(bdir)
+        snap = _snap(settings)
+        rc, out = _ensure(settings, bdir)
+        assert rc == 0 and out.strip() == "present", out
+        assert _snap(settings) == snap, "a second run must not touch the file"
+        assert len(_backups(bdir)) == 1, "a second run must not take another backup"
+        assert not os.path.exists(settings + ".tmp")
+
+
+def t7_an_absent_settings_file_gets_the_hook_once():
+    """T-7: no settings.json yet."""
+    _check_registers_once(None)
+
+
+def t8_an_empty_settings_object_gets_the_hook_once():
+    """T-8: settings.json is {}."""
+    _check_registers_once({})
+
+
+def t9_foreign_hooks_are_kept_and_ours_is_added_once():
+    """T-9: someone else's PreToolUse and SubagentStart hooks, plus unrelated settings."""
+    _check_registers_once({"model": "opus", "permissions": {"allow": ["Bash(ls:*)"]},
+                           "hooks": {"PreToolUse": [FOREIGN_PRE],
+                                     "SubagentStart": [FOREIGN_START]}})
+
+
+def m2_backups_taken_in_the_same_second_never_overwrite_each_other():
+    """M2 (quality gate): step 10 backs up up to three times within one second; each copy
+    keeps its own file, so the first one is still the pre-install settings.json."""
+    with tempfile.TemporaryDirectory() as home:
+        settings, bdir = os.path.join(home, "settings.json"), os.path.join(home, "bak")
+        _write(settings, {"v": 1})
+        rc, out = _bash('for v in 1 2 3; do hooks_backup "$1" "$2" || exit 1; done',
+                        settings, bdir)
+        assert rc == 0, out
+        made = out.split()
+        assert len(set(made)) == 3 and _backups(bdir) == sorted(made), (made, _backups(bdir))
+        assert all(oct(os.stat(b).st_mode & 0o777) == oct(os.stat(settings).st_mode & 0o777)
+                   for b in made)
+
+
+def t10_remove_drops_only_our_command_and_prunes_only_emptied_groups():
+    """T-10: our entry goes; a group we shared with a foreign hook keeps that hook; the
+    foreign SubagentStart and PreToolUse entries are unchanged; an emptied event is pruned."""
+    shared = {"hooks": [{"type": "command", "command": CMD, "timeout": 5},
+                        {"type": "command", "command": "/x/keep.sh"}]}
+    start = {"hooks": {"PreToolUse": [FOREIGN_PRE],
+                       "SubagentStart": [FOREIGN_START, OURS, shared]}}
+    with tempfile.TemporaryDirectory() as home:
+        settings = os.path.join(home, ".claude", "settings.json")
+        _write(settings, start)
+        rc, out = _bash('hooks_remove "$1" SubagentStart "$2"', settings, CMD)
+        assert rc == 0, out
+        after = _read(settings)
+        assert after["hooks"]["SubagentStart"] == [
+            FOREIGN_START, {"hooks": [{"type": "command", "command": "/x/keep.sh"}]}], after
+        assert json.dumps(after["hooks"]["PreToolUse"]) == json.dumps([FOREIGN_PRE])
+        assert json.dumps(after["hooks"]["SubagentStart"][0]) == json.dumps(FOREIGN_START)
+        _write(settings, {"hooks": {"PreToolUse": [FOREIGN_PRE], "SubagentStart": [OURS]}})
+        rc, out = _bash('hooks_remove "$1" SubagentStart "$2"', settings, CMD)
+        assert rc == 0, out
+        assert _read(settings) == {"hooks": {"PreToolUse": [FOREIGN_PRE]}}, _read(settings)
+        assert not os.path.exists(settings + ".tmp")
+
+
+def ec7_remove_without_our_hook_changes_nothing():
+    """EC-7 (lib side): hook absent -> rc 0, says so, the file is byte- and mtime-identical."""
+    with tempfile.TemporaryDirectory() as home:
+        settings = os.path.join(home, ".claude", "settings.json")
+        _write(settings, {"hooks": {"SubagentStart": [FOREIGN_START]}})
+        snap = _snap(settings)
+        rc, out = _bash('hooks_remove "$1" SubagentStart "$2"', settings, CMD)
+        assert rc == 0 and out.strip() == "absent", out
+        assert _snap(settings) == snap
+        rc, out = _bash('hooks_remove "$1" SubagentStart "$2"',
+                        os.path.join(home, "missing.json"), CMD)
+        assert rc == 0 and out.strip() == "absent", out
+
+
+def ec6_a_malformed_settings_file_is_never_rewritten():
+    """EC-6 (lib side): hooks_ensure fails, the file is byte-identical, no tmp is left."""
+    with tempfile.TemporaryDirectory() as home:
+        settings = os.path.join(home, ".claude", "settings.json")
+        os.makedirs(os.path.dirname(settings))
+        with open(settings, "w") as f:
+            f.write('{"hooks": {"PreToolUse": [ broken\n')
+        before = _raw(settings)
+        rc, out = _ensure(settings, os.path.join(home, "bak"))
+        assert rc != 0, out
+        assert _raw(settings) == before
+        assert not os.path.exists(settings + ".tmp")
+
+
+# --- install.sh step 10, run in isolation --------------------------------------------------
+def _install_text():
+    with open(INSTALL) as f:
+        return f.read()
+
+
+def _step10(text):
+    """Step 10's block: from its banner up to step 11's."""
+    start = text.index('echo "[10/11]')
+    return text[start:text.index('echo "[11/11]', start)]
+
+
+def _helpers(text):
+    """install.sh's own output helpers and backup_file, so messages match the real run."""
+    lines = [ln for ln in text.splitlines()
+             if re.match(r"^(ok|todo|bad|collision|act)\(\) ", ln)]
+    backup = re.search(r"^BACKUP_DIR=.*?^backup_file\(\) \{.*?^\}$", text, re.S | re.M)
+    assert backup, "install.sh lost backup_file"
+    return "\n".join(lines) + "\n" + backup.group(0) + "\n"
+
+
+def _fake_repo(tmp):
+    """A checkout holding only the four hook commands (step 10 chmods them)."""
+    repo = os.path.join(tmp, "repo")
+    for name in ("read_gate.sh", "bash_gate.py", "subagent_brief.py", "clew_gate.py"):
+        path = os.path.join(repo, "igorlm", "gates", name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "w").close()
+    return repo
+
+
+def _run_step10(block, home, repo, check=0, no_hook=0):
+    """One step-10 block in bash with install.sh's helpers and lib/hooks.sh, as the real
+    installer has them; returns (rc, output)."""
+    script = (f'set -uo pipefail\nREPO="$1"; CHECK={check}; NO_HOOK={no_hook}; HAVE_CLAUDE=1\n'
+              'MISSING=0; WARNINGS=0\n'
+              f'if [ -f "$2" ]; then . "$2"; fi\n{_helpers(_install_text())}{block}\n'
+              'echo "MISSING=$MISSING"\n')
+    r = subprocess.run(["bash", "-c", script, "_", repo, LIB], capture_output=True, text=True,
+                       timeout=60, env=dict(os.environ, HOME=home))
+    return r.returncode, r.stdout + r.stderr
+
+
+def _gates(repo):
+    """The two gate groups exactly as the shipped installer writes them."""
+    def group(matcher, name, label):
+        return {"matcher": matcher, "hooks": [{
+            "type": "command", "command": os.path.join(repo, "igorlm", "gates", name),
+            "timeout": 10, "statusMessage": label}]}
+    return [group("Read", "read_gate.sh", "igorlm read gate"),
+            group("Bash", "bash_gate.py", "igorlm bash gate")]
+
+
+CLEW_MATCHER = "mcp__(plugin_clew_)?clew__dossier"
+
+
+def _clew_gate(repo):
+    """The clew gate's group exactly as step 10 writes it (FR-3.3)."""
+    return {"matcher": CLEW_MATCHER, "hooks": [{
+        "type": "command", "command": os.path.join(repo, "igorlm", "gates", "clew_gate.py"),
+        "timeout": 10, "statusMessage": "igorlm clew gate"}]}
+
+
+def _without_our_briefing(settings, repo):
+    """settings with our SubagentStart entry and our clew gate (if any) taken out, an
+    emptied event pruned: what the shipped (frozen) step 10 wrote."""
+    out = copy.deepcopy(settings)
+    gates = os.path.join(repo, "igorlm", "gates")
+    for event, name in (("SubagentStart", "subagent_brief.py"), ("PreToolUse", "clew_gate.py")):
+        groups = out.get("hooks", {}).get(event)
+        if groups is not None:
+            mine = [os.path.join(gates, name)]
+            groups[:] = [g for g in groups if [h.get("command") for h in g["hooks"]] != mine]
+            if not groups:
+                del out["hooks"][event]
+    return out
+
+
+def rt1_the_step10_refactor_leaves_the_gates_exactly_as_shipped():
+    """RT-1: (a) on a settings.json with foreign hooks only, the current step 10 and the
+    frozen shipped one write identical gate entries, and the current one adds at most our
+    SubagentStart group; (b) on a host with both gates already registered, the gates are
+    not duplicated and nothing but our SubagentStart group is added."""
+    with open(FROZEN_STEP10) as f:
+        frozen = f.read()
+    start = {"model": "opus", "hooks": {"PreToolUse": [FOREIGN_PRE],
+                                        "SubagentStart": [FOREIGN_START]}}
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = _fake_repo(tmp)
+        homes = {}
+        for name, block in (("frozen", frozen), ("current", _step10(_install_text()))):
+            homes[name] = os.path.join(tmp, name)
+            _write(os.path.join(homes[name], ".claude", "settings.json"), start)
+            rc, out = _run_step10(block, homes[name], repo)
+            assert rc == 0 and "MISSING=0" in out, f"{name}:\n{out}"
+        old = _read(os.path.join(homes["frozen"], ".claude", "settings.json"))
+        new = _read(os.path.join(homes["current"], ".claude", "settings.json"))
+        assert old["hooks"]["PreToolUse"] == [FOREIGN_PRE] + _gates(repo), old
+        assert new["hooks"]["PreToolUse"] == [FOREIGN_PRE] + _gates(repo) + [_clew_gate(repo)]
+        assert json.dumps(_without_our_briefing(new, repo)) == json.dumps(old), \
+            f"the refactor changed the gates:\nold {old}\nnew {new}"
+        registered = dict(start, hooks=dict(start["hooks"],
+                                            PreToolUse=[FOREIGN_PRE] + _gates(repo)))
+        settings = os.path.join(tmp, "host", ".claude", "settings.json")
+        _write(settings, registered)
+        rc, out = _run_step10(_step10(_install_text()), os.path.join(tmp, "host"), repo)
+        assert rc == 0 and "MISSING=0" in out, out
+        after = _read(settings)
+        cmds = [h["command"] for g in after["hooks"]["PreToolUse"] for h in g["hooks"]]
+        assert len(cmds) == len(set(cmds)) == 4, f"a gate was duplicated: {cmds}"
+        assert _without_our_briefing(after, repo) == registered, after
+
+
+def ec6_step10_reports_a_malformed_settings_file_and_leaves_it():
+    """EC-6 (installer side): step 10 prints a failure, sets MISSING, leaves the file
+    byte-identical and leaves no tmp file."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, home = _fake_repo(tmp), os.path.join(tmp, "home")
+        settings = os.path.join(home, ".claude", "settings.json")
+        os.makedirs(os.path.dirname(settings))
+        with open(settings, "w") as f:
+            f.write("{ not json\n")
+        rc, out = _run_step10(_step10(_install_text()), home, repo)
+        assert "✗" in out and "failed to update" in out and "MISSING=1" in out, out
+        with open(settings) as f:
+            assert f.read() == "{ not json\n"
+        assert not os.path.exists(settings + ".tmp")
+
+
+def t39_the_clew_gate_registers_once_and_removes_cleanly():
+    """T-3.9 (FR-3.3): the hook table step 10 registers (lib/hooks.sh's hooks_table since
+    feature_claude_code_plugin Task 1.3) carries the clew gate's spec; step 10 adds it once (a
+    second run says registered and edits nothing); hooks_remove takes exactly it out, leaving
+    the file as it was before step 10 added it."""
+    spec = ("PreToolUse|mcp__(plugin_clew_)?clew__dossier|/r/igorlm/gates/clew_gate.py|"
+            "Clew gate|igorlm clew gate|10")
+    rc, table = _bash('hooks_table "$1"', "/r")
+    assert rc == 0 and spec in table.splitlines(), f"hooks_table lost the clew gate:\n{table}"
+    assert 'hooks_table "$REPO"' in _step10(_install_text()), "step 10 must read hooks_table"
+    with tempfile.TemporaryDirectory() as tmp:
+        repo, home = _fake_repo(tmp), os.path.join(tmp, "home")
+        settings = os.path.join(home, ".claude", "settings.json")
+        _write(settings, {"model": "opus", "hooks": {"PreToolUse": [FOREIGN_PRE]}})
+        rc, out = _run_step10(_step10(_install_text()), home, repo)
+        assert rc == 0 and "MISSING=0" in out and "Clew gate registered" in out, out
+        added = _read(settings)
+        assert added["hooks"]["PreToolUse"][-1] == _clew_gate(repo), added
+        assert os.access(_clew_gate(repo)["hooks"][0]["command"], os.X_OK), "step 10 chmods it"
+        snap = _snap(settings)
+        rc, out = _run_step10(_step10(_install_text()), home, repo)
+        assert rc == 0 and "Clew gate hook registered" in out and _snap(settings) == snap, out
+        before = copy.deepcopy(added)
+        before["hooks"]["PreToolUse"].pop()
+        rc, out = _bash('hooks_remove "$1" PreToolUse "$2"', settings,
+                        _clew_gate(repo)["hooks"][0]["command"])
+        assert rc == 0 and out.strip() == "removed", out
+        assert _read(settings) == before, _read(settings)
+
+
+TESTS = [t7_an_absent_settings_file_gets_the_hook_once,
+         t8_an_empty_settings_object_gets_the_hook_once,
+         t9_foreign_hooks_are_kept_and_ours_is_added_once,
+         m2_backups_taken_in_the_same_second_never_overwrite_each_other,
+         t10_remove_drops_only_our_command_and_prunes_only_emptied_groups,
+         ec7_remove_without_our_hook_changes_nothing,
+         ec6_a_malformed_settings_file_is_never_rewritten,
+         rt1_the_step10_refactor_leaves_the_gates_exactly_as_shipped,
+         ec6_step10_reports_a_malformed_settings_file_and_leaves_it,
+         t39_the_clew_gate_registers_once_and_removes_cleanly]
+
+if __name__ == "__main__":
+    failed = 0
+    for t in TESTS:
+        try:
+            t()
+            print(f"PASS {t.__name__}")
+        except Exception as e:
+            failed += 1
+            print(f"FAIL {t.__name__}: {type(e).__name__}: {e}")
+    print(f"{len(TESTS) - failed}/{len(TESTS)} passed")
+    sys.exit(1 if failed else 0)

@@ -1,0 +1,968 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="igorlm-token" content="{{TOKEN}}">
+{{FAVICON}}<title>IgorLM</title>
+<style nonce="{{NONCE}}">
+/* The look (feature_dashboard Phase 8, FR-40/FR-41): the palette of a Homepage-style dashboard.
+   Identity hues: the local engine aqua, an LM Link engine purple, vision orange; savings, links
+   and single-series charts blue. The status colours are reserved for status and never used as
+   an identity hue; a status word always stays beside its colour. Bars and charts use the hues
+   as they are; text uses the -ink / --link / --muted tokens, which keep 4.5:1 on the page and
+   card surfaces in both themes. Light is :root, dark is the prefers-color-scheme block (the
+   page has no theme switch). No external font, image or URL: the CSP is default-src 'none'. */
+:root {
+  color-scheme: light dark;
+  --viz-local: #1baf7a;
+  --viz-remote: #a13fc0;
+  --viz-vision: #eb6834;
+  --viz-accent: #2a78d6;
+  --st-good: #0ca30c;
+  --st-warn: #fab219;
+  --st-crit: #d03b3b;
+  --viz-mark: #d03b3b;
+  --panel-ring: rgb(15 23 42 / .12);
+  --track: rgb(15 23 42 / .10);
+  --bg: #f1f5f9;
+  --card: #ffffff;
+  --row: rgb(15 23 42 / .045);
+  --fg: #0f172a;
+  --muted: #4b5567;
+  --line: rgb(15 23 42 / .12);
+  --link: #1f5fb4;
+  --accent: #2a78d6;
+  --good-ink: #08790a;
+  --warn-ink: #8a5700;
+  --crit-ink: #b42323;
+  --primary-bg: #1f5fb4;
+  --primary-fg: #ffffff;
+  --warn-bg: #fdf1d3;
+  --warn-fg: #6b4400;
+  --err-bg: #fbe3e3;
+  --err-fg: #8a1c1c;
+  --ok-bg: #dff3e2;
+  --ok-fg: #155a22;
+  --topbar: rgb(241 245 249 / .94);
+  --lift: 0 1px 2px rgb(15 23 42 / .06), 0 6px 18px rgb(15 23 42 / .06);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --viz-local: #199e70;
+    --viz-remote: #c56bd6;
+    --viz-vision: #d95926;
+    --viz-accent: #3987e5;
+    --viz-mark: #f06a6a;                 /* the outage mark: 3:1 or more on the dark card */
+    --panel-ring: rgb(255 255 255 / .08);
+    --track: rgb(255 255 255 / .10);
+    --bg: #1a2332;
+    --card: #232f42;
+    --row: rgb(15 23 42 / .30);
+    --fg: #e2e8f0;
+    --muted: #a3adbd;
+    --line: rgb(255 255 255 / .08);
+    --link: #7cb0f5;
+    --accent: #3987e5;
+    --good-ink: #4cc94c;
+    --warn-ink: #fab219;
+    --crit-ink: #ff8080;
+    --primary-bg: #7cb0f5;
+    --primary-fg: #0b1220;
+    --warn-bg: #3b3218;
+    --warn-fg: #f7d27a;
+    --err-bg: #43222a;
+    --err-fg: #ffb8b8;
+    --ok-bg: #1c3a2a;
+    --ok-fg: #a6e3b5;
+    --topbar: rgb(26 35 50 / .94);
+    --lift: 0 1px 2px rgb(0 0 0 / .25), 0 8px 24px rgb(0 0 0 / .18);
+  }
+  :root .card, :root [data-tile] {      /* outranks the light rule below */
+    background-image: linear-gradient(to right, color-mix(in srgb, var(--tile, var(--viz-accent)) 14%, transparent), transparent 45%);
+  }
+  /* The lockup's dark tile would merge with the dark page. One hairline edge that follows the
+     image's shape (the tile and the lettering, not a box around both); the size stays in the
+     class rule below. */
+  .brand-lockup { filter: drop-shadow(0 0 1px var(--muted)); }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg);
+       font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, Ubuntu, "Helvetica Neue", sans-serif; }
+a { color: var(--link); }
+header, .layout, footer { max-width: 1260px; margin-left: auto; margin-right: auto; }
+header.topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px;
+                margin-bottom: 14px; }
+header.topbar #page-stopped { flex: 1 1 100%; margin: 0; }
+.layout { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 20px;
+          align-items: start; }
+nav[role=tablist] { display: flex; flex-direction: column; gap: 3px; position: sticky; top: 16px; }
+button[role=tab] { text-align: left; padding: 7px 12px; border: 1px solid transparent;
+                   border-radius: 8px; background: transparent; color: var(--fg); }
+button[role=tab]:hover { background: var(--card); border-color: var(--panel-ring); }
+button[role=tab][aria-selected=true] { background: var(--card); border-color: var(--panel-ring);
+                   font-weight: 600; box-shadow: inset 3px 0 0 var(--viz-accent), var(--lift); }
+button[role=tab]:focus-visible, section[role=tabpanel]:focus-visible {
+                   outline: 2px solid var(--accent); outline-offset: 2px; }
+main { min-width: 0; }
+h1 { display: flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 600;
+     margin: 0; letter-spacing: .01em; }
+.brand-lockup { height: 40px; width: auto; flex: none; }
+h2 { display: flex; align-items: center; gap: .55rem; font-size: 17px; font-weight: 600;
+     margin: 24px 0 10px; }
+/* The section heading's accent bar (the Homepage-style group headings). */
+h2::before, h3.part::before, .heading::before {
+  content: ""; flex: none;
+  width: 3px;
+  height: 1.05em;
+  border-radius: 2px;
+  background: linear-gradient(to bottom, var(--viz-accent), var(--viz-remote));
+}
+.card h2, [data-tile] h2 { font-size: 15px; margin: 0 0 8px; }
+h4 { font-size: 14px; font-weight: 600; margin: 0 0 6px; }
+h3 { font-size: 15px; font-weight: 600; margin: 0 0 6px; }
+.muted { color: var(--muted); }
+/* A card: a hairline ring, an 8 px radius, a 3 px left border in its identity hue (--tile,
+   from data-tile) and a left-edge tint of that hue (9 % light, 14 % dark). */
+[data-tile="local"] { --tile: var(--viz-local); }
+[data-tile="remote"] { --tile: var(--viz-remote); }
+[data-tile="vision"] { --tile: var(--viz-vision); }
+[data-tile="accent"] { --tile: var(--viz-accent); }
+.card, [data-tile] {
+  background-color: var(--card);
+  background-image: linear-gradient(to right, color-mix(in srgb, var(--tile, var(--viz-accent)) 9%, transparent), transparent 45%);
+  border: 1px solid var(--panel-ring);
+  border-left: 3px solid var(--tile, var(--viz-accent));
+  border-radius: 8px;
+  box-shadow: var(--lift);
+  padding: 12px 14px; margin: 0 0 14px; min-width: 0;
+}
+section[role=tabpanel] { background: none; border: 0; border-radius: 0; padding: 0; margin: 0; }
+section[role=tabpanel] > h2:first-child { margin-top: 0; }
+.card-title { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; }
+.card-title h3 { margin: 0; }
+.card-icon { width: 22px; height: 22px; flex: none; fill: none; stroke: var(--tile, var(--viz-accent));
+             stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+ol, ul.plain { list-style: none; margin: 0; padding: 0; }
+/* Rows: compact label/value rows on a translucent track. */
+li.row { display: grid; grid-template-columns: 24px 56px 24px minmax(120px, 1.2fr) minmax(140px, 1.6fr) 110px 110px 1fr;
+         gap: 8px; align-items: center; padding: 6px 8px; margin: 0 0 4px; border-radius: 6px;
+         background: var(--row); }
+li.row.dragging { opacity: .4; }
+li.row.disabled .name, li.row.disabled .model { color: var(--muted); }
+.handle { cursor: grab; color: var(--muted); user-select: none; text-align: center; }
+.name { font-weight: 600; overflow-wrap: anywhere; }
+.model, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px;
+         overflow-wrap: anywhere; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px;
+         border: 1px solid var(--panel-ring); white-space: nowrap; background: var(--row); }
+.badge.local, .badge.ok { background: var(--ok-bg); color: var(--ok-fg); }
+.badge.link, .badge.unknown, .badge.warn { background: var(--warn-bg); color: var(--warn-fg); }
+.badge.err { background: var(--err-bg); color: var(--err-fg); }
+.facts { font-size: 12px; color: var(--muted); }
+.value-good { color: var(--good-ink); }
+.value-warn { color: var(--warn-ink); }
+.value-crit { color: var(--crit-ink); font-weight: 600; }
+button { font: inherit; padding: 4px 11px; border-radius: 6px; border: 1px solid var(--panel-ring);
+         background: var(--row); color: var(--fg); cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button:disabled, button[aria-disabled="true"] { cursor: not-allowed; opacity: .55; }
+button:disabled:hover, button[aria-disabled="true"]:hover { border-color: var(--panel-ring); }
+button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.primary { background: var(--primary-bg); color: var(--primary-fg); border-color: var(--primary-bg); }
+button[aria-pressed="true"] { background: var(--primary-bg); color: var(--primary-fg);
+         border-color: var(--primary-bg); }
+.choices { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.choice-why { display: block; font-size: 12px; color: var(--muted); }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 0 14px;
+         grid-auto-flow: row dense; }
+.cards > .tall { grid-row: span 2; }
+.restart-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; margin-top: 8px; }
+.restart-why { flex: 1 1 260px; min-width: 0; }
+.restart-why .msg { margin: 0 0 6px; }
+.big { font-size: 17px; font-weight: 600; margin: 0 0 6px; }
+ul.app-actions > li { margin: 0 0 6px; padding: 6px 8px; border-radius: 6px; background: var(--row); }
+iframe.report { width: 100%; height: 75vh; border: 1px solid var(--panel-ring); border-radius: 8px;
+                background: #fff; margin-top: 8px; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+           overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+button.small { padding: 0 6px; }
+input[type=text], input[type=number], select { font: inherit; padding: 3px 6px; color: var(--fg);
+         background: var(--card); border: 1px solid var(--panel-ring); border-radius: 6px; }
+input[type=number] { width: 100px; }
+.knobs { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
+.knobs label { display: flex; gap: 6px; align-items: center; }
+.conn input { width: 260px; }
+.msg { padding: 8px 12px; border-radius: 6px; margin: 8px 0; }
+.msg.warn { background: var(--warn-bg); color: var(--warn-fg); }
+.msg.err { background: var(--err-bg); color: var(--err-fg); }
+.msg.ok { background: var(--ok-bg); color: var(--ok-fg); }
+.hidden { display: none; }
+dl.facts-list { display: grid; gap: 4px; margin: 8px 0; }
+dl.facts-list > div {
+  display: grid; grid-template-columns: minmax(7.5em, 34%) minmax(0, 1fr); gap: 12px;
+  padding: 4px 10px; border-radius: 6px;
+  background: var(--row);
+}
+dl.facts-list dt { color: var(--muted); }
+dl.facts-list dd { margin: 0; overflow-wrap: anywhere; }
+.card-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+ul.chips { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; padding: 0; }
+pre.copy, pre.log { background: var(--row); border: 1px solid var(--panel-ring); border-radius: 6px;
+           padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+pre.copy { user-select: all; }
+pre.log { max-height: 14em; overflow: auto; font-size: 12px; margin: 6px 0; }
+h3.part { display: flex; align-items: center; gap: .55rem; margin: 20px 0 6px; }
+h3.part:first-child { margin-top: 0; }
+ol.setup-list { list-style: none; margin: 8px 0 4px; padding: 0; }
+ol.setup-list > li { display: grid; grid-template-columns: 20px 40px minmax(0, 1fr);
+                     gap: 2px 8px; padding: 7px 8px; margin: 0 0 4px; border-radius: 6px;
+                     background: var(--row); }
+ol.setup-list .glyph { font-weight: 700; text-align: center; color: var(--muted); }
+ol.setup-list .st-ok .glyph { color: var(--good-ink); }
+ol.setup-list .st-warn .glyph { color: var(--warn-ink); }
+ol.setup-list .st-fail .glyph { color: var(--crit-ink); }
+ol.setup-list .state { color: var(--muted); font-size: 12px; margin-left: 8px; }
+ol.setup-list .detail { overflow-wrap: anywhere; }
+ul.setup-engines { list-style: none; margin: 4px 0 0; padding: 0; }
+ul.setup-engines > li { display: flex; flex-wrap: wrap; gap: 0 8px; }
+ol.setup-list ul.setup-engines li .glyph { color: var(--muted); }
+ol.setup-list ul.setup-engines li.st-ok .glyph { color: var(--good-ink); }
+ol.setup-list ul.setup-engines li.st-warn .glyph { color: var(--warn-ink); }
+ol.setup-list ul.setup-engines li.st-fail .glyph { color: var(--crit-ink); }
+.setup-fix { margin-top: 6px; }
+.setup-fix pre.copy { margin: 4px 0; }
+dialog { max-width: min(640px, 92vw); border: 1px solid var(--panel-ring);
+         border-left: 3px solid var(--viz-accent); border-radius: 8px;
+         background: var(--card); color: var(--fg); padding: 16px 18px; box-shadow: var(--lift); }
+dialog::backdrop { background: rgba(0, 0, 0, .5); }
+dialog pre.copy { white-space: pre-wrap; overflow-wrap: anywhere; }
+dialog ul.commits { max-height: 12em; overflow: auto; margin: 8px 0; }
+.confirm-buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+footer { margin-top: 28px; margin-bottom: 8px; font-size: 12px; color: var(--muted);
+         text-align: center; }
+/* The sticky summary bar on Home (FR-42e): an icon, a value over a label and a thin bar under
+   each; a bar takes warn at 75 % and crit at 90 % (data-level), state beating identity. */
+.summary-bar {
+  position: sticky; top: 0; z-index: 5;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px 22px;
+  padding: 12px 16px; margin: 0 0 16px;
+  background: var(--topbar); border: 1px solid var(--panel-ring); border-radius: 8px;
+  box-shadow: var(--lift); backdrop-filter: blur(6px);
+}
+.sum { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 2px 10px; align-items: center; }
+.sum-icon { width: 22px; height: 22px; fill: none; stroke: var(--hue, var(--viz-accent));
+            stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.sum-text { display: flex; justify-content: space-between; align-items: baseline; gap: 8px;
+            min-width: 0; }
+.sum-value { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sum-label { font-size: 12px; color: var(--muted); text-align: right; white-space: nowrap;
+             overflow: hidden; text-overflow: ellipsis; }
+.sum-icon { grid-row: span 2; }
+.sum-bar { grid-column: 2; min-height: 4px; }
+/* Charts (FR-42): inline SVG built by the shell's S.viz, coloured here. */
+[data-hue="local"] { --hue: var(--viz-local); }
+[data-hue="remote"] { --hue: var(--viz-remote); }
+[data-hue="vision"] { --hue: var(--viz-vision); }
+[data-hue="accent"] { --hue: var(--viz-accent); }
+svg.viz { display: block; overflow: visible; }
+svg.viz-bar { width: 100%; height: 5px; }
+.viz-track { fill: var(--track); }
+.viz-fill { fill: var(--hue, var(--viz-accent)); }
+[data-level="good"] .viz-fill { fill: var(--st-good); }
+[data-level="warn"] .viz-fill { fill: var(--st-warn); }
+[data-level="crit"] .viz-fill { fill: var(--st-crit); }
+svg.viz-ring { width: 64px; height: 64px; flex: none; }
+.viz-ring-track { fill: none; stroke: var(--track); stroke-width: 4; }
+.viz-arc { fill: none; stroke: var(--hue, var(--viz-accent)); stroke-width: 4; stroke-linecap: round; }
+[data-level="good"] .viz-arc { stroke: var(--st-good); }
+[data-level="warn"] .viz-arc { stroke: var(--st-warn); }
+[data-level="crit"] .viz-arc { stroke: var(--st-crit); }
+.viz-ring-text { fill: var(--fg); font-size: 9px; font-weight: 600; }
+svg.viz-spark { width: 168px; height: 44px; flex: none; }
+svg.viz-columns { width: 100%; height: auto; }
+svg.viz-spark.wide { width: 100%; height: auto; max-height: 96px; }
+.viz-grid { fill: var(--track); }
+.viz-axis { fill: var(--muted); font-size: 12px; }
+/* Home's drill-downs (FR-44): a card with data opens its detail view on a click or Enter. */
+[data-drill] { cursor: pointer; transition: border-color .12s, box-shadow .12s; }
+[data-drill]:hover { border-color: color-mix(in srgb, var(--tile, var(--viz-accent)) 55%, var(--panel-ring)); }
+[data-drill]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.drill-hint { margin-left: auto; font-size: 12px; color: var(--muted); }
+.detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 12px; }
+.detail-head h3 { margin: 0; font-size: 17px; }
+.detail-head h3:focus { outline: none; }
+.detail-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 0 14px; }
+table.data { border-collapse: separate; border-spacing: 0 3px; width: 100%; max-width: 640px;
+             font-variant-numeric: tabular-nums; }
+table.data th { text-align: left; font-weight: 600; color: var(--muted); font-size: 12px; padding: 2px 10px; }
+table.data td { background: var(--row); padding: 3px 10px; }
+table.data td.num, table.data th.num { text-align: right; }
+table.data caption { text-align: left; color: var(--muted); font-size: 12px; padding: 0 0 4px; }
+.viz-area { fill: color-mix(in srgb, var(--hue, var(--viz-accent)) 22%, transparent); stroke: none; }
+.viz-line { fill: none; stroke: var(--hue, var(--viz-accent)); stroke-width: 1.6;
+            stroke-linejoin: round; stroke-linecap: round; }
+.viz-dot { fill: var(--hue, var(--viz-accent)); }
+.viz-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin: 4px 0 8px; }
+.viz-row > p { flex: 1 1 160px; margin: 0; }
+ul.engine-rows > li { padding: 6px 8px; margin: 0 0 4px; border-radius: 6px; background: var(--row); }
+ul.engine-rows .engine-head { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; }
+ul.engine-rows .engine-meta { font-size: 12.5px; margin: 1px 0 5px; }
+/* The Performance tab (FR-61): its header (Refresh, built, progress), its cards and the report
+   frame's container. A stacked bar's parts each take their own hue (data-hue on the part); a
+   timeline strip marks its spans (outages) in the crit status colour, and says so in words. */
+[data-hue="muted"] { --hue: var(--muted); }
+svg.viz-stack { width: 100%; height: 12px; }
+svg.viz-stack.tall { height: 22px; }
+svg.viz-strip { width: 100%; height: 18px; }
+.viz-mark { fill: var(--viz-mark, var(--st-crit)); }
+ul.legend { list-style: none; display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 6px 0 0;
+            padding: 0; font-size: 12.5px; }
+.swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px;
+          background: var(--hue, var(--viz-accent)); vertical-align: -1px; }
+.headline-num { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums;
+                margin: 2px 0 6px; }
+ul.bar-rows { list-style: none; margin: 6px 0 0; padding: 0; }
+ul.bar-rows > li { display: grid; grid-template-columns: minmax(9.5em, 40%) minmax(0, 1fr);
+                   gap: 2px 10px; align-items: center; padding: 4px 8px; margin: 0 0 4px;
+                   border-radius: 6px; background: var(--row); }
+ul.bar-rows .bar-meta { grid-column: 1 / -1; font-size: 12px; color: var(--muted);
+                        font-variant-numeric: tabular-nums; }
+ul.caveats { margin: 6px 0 0; padding-left: 18px; }
+.metric-code { margin-left: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+               font-size: 11.5px; color: var(--muted); }
+ul.caveats > li { margin: 0 0 4px; }
+.table-wrap { overflow-x: auto; }
+table.data td.label, table.data th.label { white-space: nowrap; }
+table.data tbody th { background: var(--row); color: var(--fg); font-weight: 400; font-size: inherit;
+                      padding: 3px 10px; }
+details.fold { margin: 6px 0 0; }
+details.fold > summary { cursor: pointer; color: var(--link); padding: 2px 0; }
+details.fold > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.block-line { display: block; }
+.toolbar { padding: 10px 14px; margin: 0 0 12px; background: var(--card);
+           border: 1px solid var(--panel-ring); border-left: 3px solid var(--viz-accent);
+           border-radius: 8px; box-shadow: var(--lift); }
+.toolbar-progress { margin: 6px 0 0; }
+.frame-box:not(:empty) { padding: 6px; background: var(--card); border: 1px solid var(--panel-ring);
+             border-radius: 8px; box-shadow: var(--lift); }
+.frame-box iframe.report { margin-top: 0; border-color: var(--panel-ring); }
+.update-box { margin-top: 10px; }
+.chart-slot { margin: 6px 0; }
+@media (max-width: 760px) {
+  .layout { grid-template-columns: 1fr; }
+  nav[role=tablist] { flex-direction: row; flex-wrap: wrap; position: static; }
+  li.row { grid-template-columns: 24px 56px 24px 1fr; }
+  li.row > .wide { grid-column: 4 / -1; }
+  .summary-bar { position: static; }
+}
+</style>
+<script nonce="{{NONCE}}">
+/* The shared helpers and the panels registry. Runs before any panel's script: each panel
+   registers {load, poll, every}; load runs the first time its tab is shown, poll on each later
+   showing. A panel that gives `every` (milliseconds, or a function giving them; 0 for none)
+   is also polled on one page-wide timer, only while its tab is the one shown and the page is
+   not hidden (feature_dashboard Task 3.1, NFR-3); the next poll is scheduled when the last
+   one has answered, and coming back to a hidden page polls at once. All dynamic text goes in
+   with textContent.
+
+   A daemon restart gives a new process: its token is new, so the old page's POSTs are
+   refused. api() reloads the page on that refusal (EC-13), sameDaemon() reloads it when
+   Home reports another boot_id (a restart from another tab, EC-3), and reconnect() waits
+   for the new daemon after this page asked for the restart (FR-4).
+
+   A stop is different (Phase 7 FR-30): IgorLM is going away. It answers until its units
+   have stopped (about 10 s after Stop everything, which closes LM Studio first), so
+   waitGone() asks Home until the old daemon no longer answers, reloading the page if another
+   daemon answers meanwhile (IgorLM was opened again; bug_stop_everything_relaunch_race
+   Phase C). Once it is gone, halt() shows the fixed message page-wide and ends every poll for
+   good. Nothing is polled, loaded or reconnected after it; opening IgorLM from the app grid
+   opens a new page. */
+window.IgorLMSettings = (function () {
+  "use strict";
+  var TOKEN = document.querySelector('meta[name="igorlm-token"]').getAttribute("content");
+  var HOME_API = "/settings/api/home";
+  var TOKEN_REFUSAL = /token/;           /* settings_page.guard's token refusal, only it */
+  var RECONNECT_EVERY_MS = 1000, RECONNECT_LIMIT_MS = 60000;
+  /* waitGone(): ask every second, say it is slow at 30 s, give up at 180 s (the launcher waits
+     up to 90 s for a stop, and an LM Studio unload can take longer). */
+  var WAIT_GONE_EVERY_MS = 1000, WAIT_GONE_LATE_MS = 30000, WAIT_GONE_LIMIT_MS = 180000;
+  var registry = {}, current = null, timer = null, knownBoot = null, halted = false;
+
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) { e.className = cls; }
+    if (text !== undefined && text !== null) { e.textContent = String(text); }
+    return e;
+  }
+  function clear(node) { while (node.firstChild) { node.removeChild(node.firstChild); } }
+  function show(node, on) { node.classList.toggle("hidden", !on); }
+  function message(node, kind, lines) {
+    var key = kind + "\n" + [].concat(lines).join("\n");
+    /* the same message again (a failing poll): leave it, so an alert is not re-announced */
+    if (node.getAttribute("data-shown") === key && !node.classList.contains("hidden")) { return; }
+    node.setAttribute("data-shown", key);
+    clear(node);
+    node.className = "msg " + kind;
+    [].concat(lines).forEach(function (line) { node.appendChild(el("div", null, line)); });
+    show(node, true);
+  }
+  function api(path, body) {
+    var opts = { headers: {} };
+    if (halted) {                      /* stopped: nothing is sent, nothing reloads (FR-30) */
+      return Promise.resolve({ status: 0, data: { error: "IgorLM is stopped" } });
+    }
+    if (body !== undefined) {
+      opts = { method: "POST", body: JSON.stringify(body),
+               headers: { "Content-Type": "application/json", "X-IgorLM-Token": TOKEN } };
+    }
+    return fetch(path, opts).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        if (!halted && r.status === 403 && body !== undefined &&
+            TOKEN_REFUSAL.test(data.error || "")) {
+          location.reload();             /* a new daemon: this page's token is stale */
+        }
+        return { status: r.status, data: data };
+      });
+    });
+  }
+  function fetchInto(path, errNode, render) {
+    return api(path).then(function (r) {
+      if (halted) { return; }          /* an answer that was on its way when IgorLM stopped */
+      if (r.status !== 200) {
+        message(errNode, "err", r.data.error || ("HTTP " + r.status));
+        return;
+      }
+      render(r.data);
+    }).catch(function (e) {
+      if (halted) { return; }
+      message(errNode, "err", "IgorLM did not answer: " + e);
+    });
+  }
+  /* Label/value rows: one <div> per pair inside the <dl> (HTML allows it), so each row sits
+     on its own track. */
+  function facts(dl, pairs) {
+    clear(dl);
+    pairs.forEach(function (p) {
+      if (p[1] === undefined) { return; }
+      var row = el("div", "fact");
+      row.appendChild(el("dt", null, p[0]));
+      row.appendChild(el("dd", p[2] || null, p[1] === null || p[1] === "" ? "—" : p[1]));
+      dl.appendChild(row);
+    });
+  }
+
+  /* Charts (feature_dashboard FR-42): inline SVG built here with createElementNS and
+     setAttribute, never from markup, and coloured by the stylesheet through data-hue and
+     data-level. Every chart is role="img" with an aria-label (and a <title>) that says in
+     words what it draws; the callers also show the numbers as text. A filling gauge takes
+     warn at 75 % and crit at 90 %, as the Homepage-style bars do. */
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  var WARN_AT = 0.75, CRIT_AT = 0.9;
+  var RING_R = 15.9155;                  /* a circumference of 100: the dash is the percent */
+
+  function svgEl(tag, attrs) {
+    var e = document.createElementNS(SVG_NS, tag);
+    Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, String(attrs[k])); });
+    return e;
+  }
+  function fraction(x) {
+    x = Number(x);
+    return isFinite(x) ? Math.max(0, Math.min(1, x)) : 0;
+  }
+  function level(f) { return f >= CRIT_AT ? "crit" : f >= WARN_AT ? "warn" : "ok"; }
+  function chart(kind, label, width, height) {
+    var svg = svgEl("svg", { "class": "viz " + kind, viewBox: "0 0 " + width + " " + height,
+                             focusable: "false" });
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", label);
+    svg.appendChild(svgEl("title")).textContent = label;
+    return svg;
+  }
+  /* A thin bar: `f` (0..1) of its track in `hue`, at a status `lvl` (ok, good, warn, crit). */
+  function bar(f, label, hue, lvl) {
+    var svg = chart("viz-bar", label, 100, 5), w = fraction(f) * 100;
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.setAttribute("data-hue", hue || "accent");
+    svg.setAttribute("data-level", lvl || "ok");
+    svg.appendChild(svgEl("rect", { "class": "viz-track", x: 0, y: 0, width: 100, height: 5 }));
+    if (w > 0) {
+      svg.appendChild(svgEl("rect", { "class": "viz-fill", x: 0, y: 0, width: w.toFixed(2),
+                                      height: 5 }));
+    }
+    return svg;
+  }
+  /* A ring: `part` of `whole`, its count in the middle. */
+  function ring(part, whole, label, lvl) {
+    var svg = chart("viz-ring", label, 36, 36), f = whole > 0 ? fraction(part / whole) : 0;
+    svg.setAttribute("data-level", lvl || "ok");
+    svg.appendChild(svgEl("circle", { "class": "viz-ring-track", cx: 18, cy: 18, r: RING_R }));
+    if (f > 0) {
+      svg.appendChild(svgEl("circle", { "class": "viz-arc", cx: 18, cy: 18, r: RING_R,
+        "stroke-dasharray": (f * 100).toFixed(2) + " 100", transform: "rotate(-90 18 18)" }));
+    }
+    svg.appendChild(svgEl("text", { "class": "viz-ring-text", x: 18, y: 21,
+                                    "text-anchor": "middle" })).textContent = part + "/" + whole;
+    return svg;
+  }
+  /* A sparkline of `values` (oldest first): an area, its line and a dot on the last point.
+     `size` ({width, height}, the viewBox) widens it: the "wide" one fills its slot's width. */
+  function spark(values, label, hue, size) {
+    var W = size ? size.width : 140, H = size ? size.height : 36, n = values.length;
+    var top = Math.max.apply(null, values.concat([1])), svg = chart("viz-spark", label, W, H);
+    svg.setAttribute("data-hue", hue || "accent");
+    if (size) { svg.setAttribute("class", "viz viz-spark wide"); }
+    var pts = values.map(function (v, i) {
+      var x = n > 1 ? 3 + i * (W - 6) / (n - 1) : W / 2;
+      return [x.toFixed(1), (H - 3 - (fraction(v / top) * (H - 8))).toFixed(1)];
+    });
+    var line = pts.map(function (p) { return p.join(","); }).join(" ");
+    svg.appendChild(svgEl("path", { "class": "viz-area", d: "M" + pts[0][0] + "," + (H - 1) +
+      " L" + line.split(" ").join(" L") + " L" + pts[n - 1][0] + "," + (H - 1) + " Z" }));
+    svg.appendChild(svgEl("polyline", { "class": "viz-line", points: line }));
+    svg.appendChild(svgEl("circle", { "class": "viz-dot", cx: pts[n - 1][0], cy: pts[n - 1][1],
+                                      r: 2.6 }));
+    return svg;
+  }
+  /* A bar chart: one column per value (oldest first), in `hue`, on a baseline, with a grid
+     line at the top value labelled `topText` on the left (the scale); `names` label the
+     first and last columns under it. */
+  function columns(values, names, label, hue, topText) {
+    var W = 900, H = 200, LEFT = 74, BASE = 176, TOP = 14, n = values.length;
+    var top = Math.max.apply(null, values.concat([1])), step = (W - LEFT - 4) / Math.max(n, 1);
+    var svg = chart("viz-columns", label, W, H);
+    svg.setAttribute("data-hue", hue || "accent");
+    svg.appendChild(svgEl("rect", { "class": "viz-grid", x: LEFT, y: TOP, width: W - LEFT,
+                                    height: 1 }));
+    svg.appendChild(svgEl("rect", { "class": "viz-track", x: LEFT, y: BASE, width: W - LEFT,
+                                    height: 1 }));
+    if (topText) {
+      svg.appendChild(svgEl("text", { "class": "viz-axis", x: LEFT - 8, y: TOP + 5,
+                                      "text-anchor": "end" })).textContent = topText;
+      svg.appendChild(svgEl("text", { "class": "viz-axis", x: LEFT - 8, y: BASE + 5,
+                                      "text-anchor": "end" })).textContent = "0";
+    }
+    values.forEach(function (v, i) {
+      var h = Math.max(fraction(v / top) * (BASE - TOP), v > 0 ? 1.5 : 0);
+      svg.appendChild(svgEl("rect", { "class": "viz-fill", x: (LEFT + 2 + i * step +
+        step * 0.15).toFixed(1), y: (BASE - h).toFixed(1), width: (step * 0.7).toFixed(1),
+        height: h.toFixed(1), rx: 2 }));
+    });
+    [[0, "start"], [n - 1, "end"]].forEach(function (end) {
+      if (n && names[end[0]]) {
+        svg.appendChild(svgEl("text", { "class": "viz-axis", x: end[1] === "start" ? LEFT + 2 :
+          W - 2, y: H - 3, "text-anchor": end[1] })).textContent = names[end[0]];
+      }
+    });
+    return svg;
+  }
+  /* A stacked bar (FR-61): `parts` ([{value, hue}]) side by side on one track, each its share
+     of their total and in its own hue, with a hairline gap between parts so they read apart
+     without their colour. `tall` makes the detail views' larger one. */
+  function stack(parts, label, tall) {
+    var W = 100, H = 8, GAP = 1.2, x = 0, svg = chart("viz-stack", label, W, H);
+    var total = parts.reduce(function (a, p) { return a + Math.max(0, Number(p.value) || 0); }, 0);
+    svg.setAttribute("preserveAspectRatio", "none");
+    if (tall) { svg.setAttribute("class", "viz viz-stack tall"); }
+    svg.appendChild(svgEl("rect", { "class": "viz-track", x: 0, y: 0, width: W, height: H }));
+    parts.forEach(function (p) {
+      var w = total > 0 ? Math.max(0, Number(p.value) || 0) / total * W : 0;
+      if (w > 0) {
+        svg.appendChild(svgEl("rect", { "class": "viz-fill", "data-hue": p.hue || "accent",
+          x: x.toFixed(2), y: 0, width: Math.max(w - (x + w < W ? GAP : 0), 0.4).toFixed(2),
+          height: H }));
+      }
+      x += w;
+    });
+    return svg;
+  }
+  /* A timeline strip (FR-61): a track for a span of time with a mark for each of `spans`
+     ({from, to}: 0..1 of the span, oldest at the left), at least 1 % wide so a short outage
+     still shows. */
+  function strip(spans, label) {
+    var W = 300, H = 18, svg = chart("viz-strip", label, W, H);
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.appendChild(svgEl("rect", { "class": "viz-track", x: 0, y: 6, width: W, height: 6 }));
+    spans.forEach(function (s) {
+      var a = fraction(s.from), w = Math.max((Math.max(fraction(s.to), a) - a) * W, W * 0.01);
+      svg.appendChild(svgEl("rect", { "class": "viz-mark", x: Math.min(a * W, W - w).toFixed(1),
+                                      y: 0, width: w.toFixed(1), height: H }));
+    });
+    return svg;
+  }
+  /* A data table: `heads` (text, or [text, "num"]) over `rows`, whose cells are text, a node
+     (a link) or [text, class]; each row's first cell is its row header (th scope=row), so a
+     screen reader names the row as it moves across. Every chart in a detail view has one. */
+  function table(caption, heads, rows) {
+    var t = el("table", "data"), tr = el("tr"), body;
+    if (caption) { t.appendChild(el("caption", null, caption)); }
+    heads.forEach(function (h) {
+      var th = el("th", [].concat(h)[1] || null, [].concat(h)[0]);
+      th.setAttribute("scope", "col");
+      tr.appendChild(th);
+    });
+    t.appendChild(el("thead")).appendChild(tr);
+    body = t.appendChild(el("tbody"));
+    rows.forEach(function (cells) {
+      var row = body.appendChild(el("tr"));
+      cells.forEach(function (c, i) {
+        var cell = el(i ? "td" : "th", c instanceof Node ? null : [].concat(c)[1] || null);
+        if (!i) { cell.setAttribute("scope", "row"); }
+        if (c instanceof Node) {
+          cell.appendChild(c);
+        } else {
+          c = [].concat(c);
+          cell.textContent = c[0] === null || c[0] === undefined ? "—" : String(c[0]);
+        }
+        row.appendChild(cell);
+      });
+    });
+    return t;
+  }
+  /* A tab's drill-downs (feature_dashboard Phase 10: Home's FR-44 pattern, shared by Home and
+     Performance). A card with data-drill opens on a click anywhere on it (it goes where its
+     "Details" link goes: Home's Setup card opens the LM Studio tab), and by keyboard through
+     that link (one tab stop per card). The view is a hash route (#<panel>/<drill>[/<item>]), so
+     the browser's Back works; the Back button and Esc return to the cards (or a nested view's
+     parent), and focus goes back to the link that opened the view: the card's, or a tool's in
+     Tools. Esc is the document's key, so it works wherever focus is in the page (on <body>
+     after a click on the page margin too), except in a form field and while a dialog is open
+     (its Esc closes only the dialog), and only on the tab that is shown. Focus inside the Full
+     report's sandboxed frame is another document, which Esc there does not reach: a click
+     outside the frame first. A click meant for a control inside a card, or the end of a text
+     selection, is the control's. A modifier-click on a link is the browser's (a new tab or
+     window) and no open from here; on a card's body it is ignored (Ctrl-click its link).
+     Each entry opened from this page records, on the entry itself, the route it was opened
+     from (history.state's drillFrom), so it holds across the browser's Back and Forward. Back
+     is history.back() when that is where Back goes; on an entry never opened from this page
+     (opened straight at its hash, or typed in) it replaces the entry, so Back never pushes
+     one. A rare leftover: after an Esc replaced an unstamped parent, Forward to its child and
+     Back goes one level higher than the parent, on the same tab.
+     o: the element ids {cards, detail, title, body, back}, the `panel` name and its `home`
+     title, titleOf(sub) (the detail's title, or null for no such detail: the cards show),
+     render(sub, body) and, optionally, parentOf(sub): {sub, title} of the detail a nested one
+     sits in (a tool's view in Tools), which its Back button names and returns to. Returns the
+     panel's hooks.route, refresh() (renders the open detail again) and current() (its sub, ""
+     for the cards). */
+  var INTERACTIVE = "a, button, input, select, textarea, summary, dialog";
+  var TYPING = "input, textarea, select, [contenteditable]";
+  function drilldown(o) {
+    var open = "", pending = null, prefix = "#" + o.panel + "/";
+    function linkOf(sub) {
+      var card = $(o.cards).querySelector('[data-drill="' + sub.split("/")[0] + '"]');
+      return card ? card.querySelector("a.drill-link") : null;
+    }
+    function parentOf(sub) { return (o.parentOf && sub && o.parentOf(sub)) || null; }
+    function here() { return open ? prefix + open : "#" + o.panel; }
+    /* The link in the open view's body that goes to `sub` (a tool's, in Tools). */
+    function childLink(sub) {
+      return [].filter.call($(o.body).querySelectorAll("a[href]"), function (a) {
+        return a.getAttribute("href") === prefix + sub;
+      })[0] || null;
+    }
+    function modified(ev) {         /* a new tab or window, or already handled */
+      return ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey || ev.defaultPrevented;
+    }
+    function opening(href) { if (href.indexOf(prefix) === 0) { pending = here(); } }
+    function close() {
+      var up = parentOf(open), target = "#" + o.panel + (up ? "/" + up.sub : "");
+      if ((history.state || {}).drillFrom === target) { history.back(); return; }
+      location.replace(target);
+    }
+    function refresh() {              /* focus inside the old body goes to the title */
+      var had = $(o.body).contains(document.activeElement);
+      if (!open) { return; }
+      clear($(o.body));
+      o.render(open, $(o.body));
+      if (had) { $(o.title).focus(); }
+    }
+    function route(sub) {
+      var title = sub ? o.titleOf(sub) : null, was = open, active = document.activeElement;
+      var inDetail = $(o.detail).contains(active) || active === document.body ||
+        active === $("panel-" + o.panel);
+      var back = parentOf(was);              /* back in a parent view from its child */
+      if (title && pending !== null) {       /* opened from this page: say from where */
+        history.replaceState({ drillFrom: pending }, "");
+      }
+      pending = null;
+      open = title ? sub : "";
+      $(o.detail).hidden = !open;
+      $(o.cards).hidden = Boolean(open);
+      if (open) {
+        $(o.back).textContent = "← Back to " + (parentOf(open) || { title: o.home }).title;
+        $(o.title).textContent = title;
+        refresh();
+        if (back && back.sub === open && inDetail && childLink(was)) {
+          childLink(was).focus();
+        } else {
+          $(o.title).focus();
+        }
+      } else if (was && inDetail && linkOf(was)) {
+        linkOf(was).focus();               /* not when the user is on a tab button */
+      }
+    }
+    [].forEach.call($(o.cards).querySelectorAll("[data-drill]"), function (card) {
+      card.addEventListener("click", function (ev) {
+        var link = card.querySelector("a.drill-link");
+        var href = link ? link.getAttribute("href") : prefix + card.getAttribute("data-drill");
+        if (modified(ev) || ev.target.closest(INTERACTIVE) ||
+            String(window.getSelection() || "")) { return; }
+        opening(href);
+        location.hash = href;
+      });
+    });
+    [$(o.cards), $(o.detail)].forEach(function (box) {   /* a link here to a detail */
+      box.addEventListener("click", function (ev) {
+        var a = ev.target.closest("a[href]");
+        if (a && !modified(ev)) { opening(a.getAttribute("href")); }
+      });
+    });
+    $(o.back).addEventListener("click", close);
+    document.addEventListener("keydown", function (ev) {
+      if (ev.key !== "Escape" || !open || ev.defaultPrevented || $("panel-" + o.panel).hidden ||
+          document.querySelector("dialog[open]") ||
+          (ev.target.closest && ev.target.closest(TYPING))) { return; }
+      ev.preventDefault();
+      close();
+    });
+    return { route: route, refresh: refresh, current: function () { return open; } };
+  }
+  /* `slot` shows `node` (a chart) alone, or nothing for null. */
+  function place(slot, node) {
+    clear(slot);
+    if (node) { slot.appendChild(node); }
+  }
+  function announce(text) {           /* cleared first, so the same text is announced again */
+    var live = $("live-status");
+    live.textContent = "";
+    setTimeout(function () { live.textContent = text; }, 50);
+  }
+  /* The one setup sentence (feature_dashboard Task 3.3) from setup_check.summary()'s dict:
+     its "<ok> of <applicable> checks ok", whether setup is done, and a view-only host's
+     note. The LM Studio and Home tabs both show it; neither counts checks itself. */
+  function setupSentence(summary) {
+    return summary.text + ": " + (summary.ready ? "LM Studio is set up for IgorLM." :
+      "setup is not finished yet.") + (summary.note ? " " + summary.note + "." : "");
+  }
+
+  function register(id, hooks) { registry[id] = { hooks: hooks || {}, loaded: false }; }
+  /* A panel's own sub-route (FR-44: "#home/engines" hands "engines" to Home's hooks.route;
+     "" is the panel itself). Nothing routes once IgorLM is stopped. */
+  function route(id, sub) {
+    var p = registry[id];
+    if (!halted && p && p.hooks.route) { p.hooks.route(sub); }
+  }
+  function interval(p) {
+    var every = p.hooks.every;
+    return (typeof every === "function" ? every() : every) || 0;
+  }
+  function settled(result, then) { Promise.resolve(result).then(then, then); }
+  function schedule() {
+    var p = registry[current];
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (halted || !p || !p.hooks.poll || document.hidden || !interval(p)) { return; }
+    timer = setTimeout(tick, interval(p));
+  }
+  function tick() {
+    var p = registry[current];
+    timer = null;
+    if (halted || !p || !p.hooks.poll || !interval(p) || document.hidden) { return; }
+    settled(p.hooks.poll(), schedule);
+  }
+  function shown(id) {
+    var p = registry[id];
+    if (timer) { clearTimeout(timer); timer = null; }     /* the last panel's timer ends here */
+    current = id;
+    if (halted) { return; }                               /* IgorLM is stopped */
+    if (!p) { schedule(); return; }
+    var fn = p.loaded ? p.hooks.poll : p.hooks.load;
+    p.loaded = true;
+    settled(fn ? fn() : null, schedule);
+  }
+  document.addEventListener("visibilitychange", function () {
+    var p = registry[current];
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (!document.hidden && p && p.loaded && p.hooks.every) { tick(); }   /* fresh at once */
+  });
+
+  function sameDaemon(bootId) {
+    if (bootId && knownBoot && bootId !== knownBoot) { location.reload(); return false; }
+    knownBoot = bootId || knownBoot;
+    return true;
+  }
+  function halt(text) {
+    halted = true;
+    if (timer) { clearTimeout(timer); timer = null; }
+    message($("page-stopped"), "warn", text);
+  }
+  function reconnect(oldBootId, onWait) {
+    var began = Date.now();
+    /* the ceiling holds even when one attempt never answers (a socket accepted mid-start) */
+    setTimeout(function () { location.reload(); }, RECONNECT_LIMIT_MS);
+    function again() {
+      if (onWait) { onWait(Math.round((Date.now() - began) / 1000)); }
+      setTimeout(attempt, RECONNECT_EVERY_MS);
+    }
+    function attempt() {
+      api(HOME_API).then(function (r) {
+        if (r.status === 200 && r.data.boot_id && r.data.boot_id !== oldBootId) {
+          location.reload();
+          return;
+        }
+        again();
+      }, again);
+    }
+    setTimeout(attempt, RECONNECT_EVERY_MS);
+  }
+  /* What one Home answer says while a stop is awaited: r is api()'s answer, or null when the
+     request was refused (nothing answers on the port any more). "gone": the old daemon has
+     stopped; "reload": another daemon answers (IgorLM was opened again); "failed": the old
+     daemon reports its stop's error, or reports that no stop is pending any more; "wait":
+     still stopping, an older daemon that does not report pending, or an answer that says
+     nothing. */
+  function stopVerdict(r, oldBootId) {
+    if (!r) { return "gone"; }
+    var d = r.data || {}, stop = (d.power && d.power.stop) || {};
+    if (r.status !== 200) { return "wait"; }
+    if (d.boot_id && oldBootId && d.boot_id !== oldBootId) { return "reload"; }
+    if (stop.error || stop.pending === false) { return "failed"; }
+    return "wait";
+  }
+  /* After an accepted Stop: ask Home every WAIT_GONE_EVERY_MS until stopVerdict() decides.
+     onGone() once the old daemon no longer answers; a reload once another daemon answers;
+     onFailed(error) when the stop failed. onLate(seconds, gaveUp) says the stop is slow: once
+     at WAIT_GONE_LATE_MS, and once more when the wait gives up at WAIT_GONE_LIMIT_MS (that
+     ceiling holds even when one request never answers). A halted page asks nothing, a hidden
+     one asks again once it is shown, and one being left (pagehide) ends the wait. */
+  function waitGone(oldBootId, onGone, onFailed, onLate) {
+    var began = Date.now(), ended = false, asking = false, next = null;
+    var late = setTimeout(function () {
+      if (live()) { onLate(waited(), false); }
+    }, WAIT_GONE_LATE_MS);
+    var limit = setTimeout(function () {
+      var was = live();
+      end();                                  /* also when halted meanwhile: no listener stays */
+      if (was) { onLate(waited(), true); }
+    }, WAIT_GONE_LIMIT_MS);
+    function waited() { return Math.round((Date.now() - began) / 1000); }
+    function live() { return !ended && !halted; }
+    function end() {
+      ended = true;
+      [next, late, limit].forEach(function (t) { if (t) { clearTimeout(t); } });
+      document.removeEventListener("visibilitychange", resume);
+      window.removeEventListener("pagehide", end);
+    }
+    function resume() { if (!document.hidden && !asking && !next) { attempt(); } }
+    function decide(r) {
+      asking = false;
+      if (!live()) { return; }
+      var verdict = stopVerdict(r, oldBootId || knownBoot);
+      if (verdict === "wait") { next = setTimeout(attempt, WAIT_GONE_EVERY_MS); return; }
+      end();
+      if (verdict === "reload") { location.reload(); }
+      else if (verdict === "gone") { onGone(); }
+      else { onFailed(r.data.power.stop.error || ""); }
+    }
+    function attempt() {
+      next = null;
+      if (!live()) { end(); return; }
+      if (document.hidden) { return; }        /* resume() asks again once it is shown */
+      asking = true;
+      api(HOME_API).then(decide, function () { decide(null); });
+    }
+    document.addEventListener("visibilitychange", resume);
+    window.addEventListener("pagehide", end);
+    /* a page left mid-wait and restored from the back-forward cache shows the facts afresh */
+    window.addEventListener("pageshow", function (e) {
+      if (e.persisted && ended && !halted) { location.reload(); }
+    });
+    next = setTimeout(attempt, WAIT_GONE_EVERY_MS);
+  }
+
+  return { HOME_API: HOME_API, $: $, el: el, clear: clear, show: show, message: message, api: api,
+           fetchInto: fetchInto, facts: facts, announce: announce, sameDaemon: sameDaemon,
+           setupSentence: setupSentence,
+           viz: { bar: bar, ring: ring, spark: spark, columns: columns, stack: stack,
+                  strip: strip, level: level },
+           place: place, table: table, drilldown: drilldown,
+           reconnect: reconnect, halt: halt, waitGone: waitGone,
+           panels: { register: register, shown: shown, route: route, reschedule: schedule } };
+})();
+</script>
+</head>
+<body>
+<header class="topbar"><h1 id="page-title">{{HEADING}}</h1>
+  <div id="page-stopped" class="msg warn hidden" role="alert"></div></header>
+<div id="live-status" class="sr-only" role="status" aria-live="polite"></div>
+<div class="layout">
+  <nav role="tablist" aria-label="IgorLM sections" aria-orientation="vertical" id="tablist">
+{{TABS}}
+  </nav>
+  <main>
+{{PANELS}}
+  </main>
+</div>
+<footer>{{CREDIT}}</footer>
+<script nonce="{{NONCE}}">
+/* The tab controller: the WAI-ARIA APG tabs pattern with manual activation. Arrow keys,
+   Home and End move focus along the tabs (wrapping); Enter or Space (a native button click)
+   shows the focused tab's panel. Only the selected tab is in the Tab order. The URL hash
+   names the panel (/settings#catalog), so the launcher, igorlmctl and Back all work. */
+(function () {
+  "use strict";
+  var S = window.IgorLMSettings;
+  var tablist = S.$("tablist");
+  var tabs = [].slice.call(tablist.querySelectorAll('[role="tab"]'));
+  var STEP = { "ArrowDown": 1, "ArrowRight": 1, "ArrowUp": -1, "ArrowLeft": -1 };
+
+  function idOf(tab) { return tab.getAttribute("data-panel"); }
+  function byId(id) { return tabs.filter(function (t) { return idOf(t) === id; })[0]; }
+
+  var shownTab = null;
+
+  /* Show `tab` (once: a move inside it, #home to #home/engines, does not reload it) and hand
+     its panel the rest of the hash (`sub`, "" for the panel itself). */
+  function activate(tab, sub) {
+    if (tab !== shownTab) {
+      shownTab = tab;
+      tabs.forEach(function (t) {
+        var on = t === tab;
+        t.setAttribute("aria-selected", on ? "true" : "false");
+        t.tabIndex = on ? 0 : -1;
+        S.$(t.getAttribute("aria-controls")).hidden = !on;
+      });
+      S.panels.shown(idOf(tab));
+    }
+    S.panels.route(idOf(tab), sub || "");
+  }
+  function select(tab) {
+    var want = "#" + idOf(tab);
+    if (location.hash !== want) { location.hash = want; return; }
+    shownTab = null;                       /* the shown tab again: show (and poll) it again */
+    activate(tab, "");
+  }
+  /* "#home/engines" (FR-44): the tab, then the rest of the hash for the panel's own route. */
+  function fromHash() {
+    var parts = location.hash.slice(1).split("/"), tab = byId(parts[0]);
+    activate(tab || tabs[0], tab ? parts.slice(1).join("/") : "");
+  }
+
+  tabs.forEach(function (t) { t.addEventListener("click", function () { select(t); }); });
+  tablist.addEventListener("keydown", function (ev) {
+    var i = tabs.indexOf(document.activeElement), next;
+    if (i < 0) { return; }
+    if (ev.key === "Home") { next = 0; }
+    else if (ev.key === "End") { next = tabs.length - 1; }
+    else if (STEP[ev.key]) { next = (i + STEP[ev.key] + tabs.length) % tabs.length; }
+    else { return; }
+    ev.preventDefault();
+    tabs[next].focus();
+  });
+  window.addEventListener("hashchange", fromHash);
+  fromHash();
+})();
+</script>
+</body>
+</html>

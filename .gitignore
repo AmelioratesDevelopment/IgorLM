@@ -1,0 +1,29 @@
+# Machine-local Claude Code settings — never shipped, never committed
+.claude/settings.local.json
+
+# Editor noise
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS noise
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# SDD scratch (ledger, briefs, review packages) — never committed
+.superpowers/
+
+# Python venv and cache
+.venv
+__pycache__/
+*.pyc
+spike-results/
+
+# Release builds (tools/release/release.py build --out dist)
+dist/
+
+# The read-only channel token release.py build embeds (--embed-token-file): never in git
+igorlm/release/channel-token

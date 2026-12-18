@@ -1,0 +1,1102 @@
+<section role="tabpanel" id="panel-performance" aria-labelledby="tab-performance" tabindex="0">
+  <h2>Performance</h2>
+  <p class="muted">The performance report, as `igorlmctl performance --html` builds it, in cards:
+    each opens its details, and Full report shows the whole report. It is rebuilt only when you
+    press Refresh; while a build runs, the last report stays shown.</p>
+  <p class="msg warn" id="perf-scan-warning" role="note" hidden></p>
+  <div id="perf-error" class="msg err hidden" role="alert"></div>
+  <div class="toolbar" id="perf-toolbar">
+    <div class="card-head">
+      <button type="button" class="primary" id="perf-refresh"
+              aria-describedby="perf-built perf-progress">Refresh</button>
+      <span id="perf-built">…</span>
+    </div>
+    <p class="toolbar-progress"><span id="perf-progress" role="status" aria-live="polite"></span>
+      <span class="muted" id="perf-elapsed"></span></p>
+  </div>
+  <div id="perf-msg" class="msg hidden" role="alert"></div>
+  <div id="perf-cards">
+    <p class="msg warn" id="perf-nodata" hidden>No report data yet: press Refresh.</p>
+    <p class="msg warn" id="perf-parts-failed" hidden></p>
+    <div class="cards" id="perf-grid">
+      <article class="card" id="perf-money" aria-labelledby="perf-money-title"
+               data-tile="accent" data-drill="money"
+               data-needs-data>
+        <div class="card-title"><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true"
+          focusable="false"><circle cx="12" cy="12" r="9"/><path d="M15 9.5c-.6-1-1.7-1.5-3-1.5-1.7
+          0-3 .9-3 2s1.3 1.7 3 2 3 .9 3 2-1.3 2-3 2c-1.3 0-2.4-.5-3-1.5M12 6v2M12 16v2"/></svg>
+          <h3 id="perf-money-title">Money</h3>
+          <a class="drill-hint drill-link" href="#performance/money"
+            aria-label="Money details">Details ›</a></div>
+        <div id="perf-money-body"><p class="muted">Waiting for the report data…</p></div>
+      </article>
+      <article class="card" id="perf-savings" aria-labelledby="perf-savings-title"
+               data-tile="accent" data-drill="savings"
+               data-needs-data>
+        <div class="card-title"><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true"
+          focusable="false"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>
+          <h3 id="perf-savings-title">Savings</h3>
+          <a class="drill-hint drill-link" href="#performance/savings"
+            aria-label="Savings details">Details ›</a></div>
+        <div id="perf-savings-body"><p class="muted">Waiting for the report data…</p></div>
+      </article>
+      <article class="card" id="perf-tools" aria-labelledby="perf-tools-title"
+               data-tile="local" data-drill="tools"
+               data-needs-data>
+        <div class="card-title"><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true"
+          focusable="false"><path d="M5 20V11M10 20V4M15 20v-7M20 20v-4"/></svg>
+          <h3 id="perf-tools-title">Tools</h3>
+          <a class="drill-hint drill-link" href="#performance/tools"
+            aria-label="Tools details">Details ›</a></div>
+        <div id="perf-tools-body"><p class="muted">Waiting for the report data…</p></div>
+      </article>
+      <article class="card" id="perf-reliability" aria-labelledby="perf-reliability-title"
+               data-tile="remote" data-drill="reliability"
+               data-needs-data>
+        <div class="card-title"><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true"
+          focusable="false"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg>
+          <h3 id="perf-reliability-title">Reliability</h3>
+          <a class="drill-hint drill-link" href="#performance/reliability"
+            aria-label="Reliability details">Details ›</a></div>
+        <div id="perf-reliability-body"><p class="muted">Waiting for the report data…</p></div>
+      </article>
+      <article class="card" id="perf-mix" aria-labelledby="perf-mix-title"
+               data-tile="local" data-drill="mix"
+               data-needs-data>
+        <div class="card-title"><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true"
+          focusable="false"><rect x="3" y="9" width="18" height="6" rx="2"/><path
+          d="M13 9v6"/></svg>
+          <h3 id="perf-mix-title">Engine mix</h3>
+          <a class="drill-hint drill-link" href="#performance/mix"
+            aria-label="Engine mix details">Details ›</a></div>
+        <div id="perf-mix-body"><p class="muted">Waiting for the report data…</p></div>
+      </article>
+      <article class="card" id="perf-effect" aria-labelledby="perf-effect-title"
+               data-tile="remote" data-drill="effectiveness"
+               data-needs-data>
+        <div class="card-title"><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true"
+          focusable="false"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle
+          cx="12" cy="12" r="1"/></svg>
+          <h3 id="perf-effect-title">Effectiveness</h3>
+          <a class="drill-hint drill-link" href="#performance/effectiveness"
+            aria-label="Effectiveness details">Details ›</a></div>
+        <div id="perf-effect-body"><p class="muted">Waiting for the report data…</p></div>
+      </article>
+      <article class="card" id="perf-coverage" aria-labelledby="perf-coverage-title"
+               data-tile="vision" data-drill="coverage"
+               data-needs-data>
+        <div class="card-title"><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true"
+          focusable="false"><rect x="4" y="5" width="16" height="15" rx="2"/><path
+          d="M4 10h16M9 3v4M15 3v4"/></svg>
+          <h3 id="perf-coverage-title">Coverage</h3>
+          <a class="drill-hint drill-link" href="#performance/coverage"
+            aria-label="Coverage details">Details ›</a></div>
+        <div id="perf-coverage-body"><p class="muted">Waiting for the report data…</p></div>
+      </article>
+      <article class="card" id="perf-full" aria-labelledby="perf-full-title"
+               data-tile="accent" data-drill="report">
+        <div class="card-title"><svg class="card-icon" viewBox="0 0 24 24" aria-hidden="true"
+          focusable="false"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></svg>
+          <h3 id="perf-full-title">Full report</h3>
+          <a class="drill-hint drill-link" href="#performance/report"
+            aria-label="Open the full report">Open ›</a></div>
+        <div id="perf-full-body"><p class="muted">Waiting for the report data…</p></div>
+      </article>
+    </div>
+  </div>
+  <div id="perf-detail" hidden>
+    <div class="detail-head">
+      <button type="button" id="perf-detail-back">← Back to Performance</button>
+      <h3 id="perf-detail-title" tabindex="-1"></h3>
+    </div>
+    <div id="perf-detail-body"></div>
+    <div id="perf-report-view" hidden>
+      <p id="perf-fallback" hidden>If the report does not show below,
+        <a id="perf-open" href="/settings/api/performance/report" target="_blank"
+           rel="noopener noreferrer">open it in its own tab</a>.</p>
+      <div id="perf-frame" class="frame-box"></div>
+    </div>
+  </div>
+</section>
+<script nonce="{{NONCE}}">
+/* The Performance panel (feature_dashboard Task 3.4; FR-6..FR-8, U-5). GET
+   /settings/api/performance gives the stamped report's facts (report.text always says when
+   it was built) and the build job (perf_job's states). Refresh is the ONLY thing that
+   rebuilds: it posts to the refresh route, which starts one build or answers with the
+   running one ("already"), which this tab joins silently. While a build runs the button
+   reads "Building… (step i/n)" and is unavailable, the progress line follows the job, and
+   the shell's timer polls every 2 s (only then). A failed, timed out, busy or interrupted
+   build says so, and the old report stays. While the history scan is Off, the payload's
+   history_scan.warning says history is being lost (FR-21) and is shown above the cards: the
+   report is built from that history. Text only (textContent).
+
+   The cards (Phase 10, FR-61; NFR-60): the tab reads the JSON the build writes beside the
+   report (GET /settings/api/performance/data; it never builds) once for each report stamp,
+   so a finished Refresh, or a build another process ran, reloads the cards and an idle poll
+   does not. A 404 is "no report data yet". Each card has its headline figures as text and
+   one compact chart (the shell's S.viz, inline SVG labelled in words); a part of the report
+   that is {"error": ...} gets a card that says so. Each card opens its detail view through the
+   shell's drill-down (#performance/<card>, #performance/tools/<tool>): a larger chart with
+   its table, and every figure's provenance (measured, estimate or inferred, and its basis).
+   The Full report card opens the sandboxed frame (no scripts, no same origin), replaced only
+   when built_at changes, with a top-level link where a browser will not frame it (Design
+   Risk Register 2.4). */
+(function () {
+  "use strict";
+  var S = window.IgorLMSettings, $ = S.$;
+  var PERF_API = "/settings/api/performance", REFRESH_API = "/settings/api/performance/refresh";
+  var REPORT_API = "/settings/api/performance/report";
+  var DATA_API = "/settings/api/performance/data";
+  var PERF_POLL_MS = 2000;
+  var OTHER_BUILD_WAIT_S = 900;          /* perf_job.TIMEOUT_S: another build ends by then */
+  /* perf_job.STATES that this tab acts on (idle needs nothing) */
+  var RUNNING = "running", DONE = "done", FAILED = "failed", TIMED_OUT = "timed_out",
+      BUSY = "busy", INTERRUPTED = "interrupted";
+  var WARN_STATES = [BUSY, INTERRUPTED], ERR_STATES = [FAILED, TIMED_OUT];
+  var NO_DATA = "No report data yet: press Refresh.";
+  var BROKEN = "Could not be built: ";   /* a part that is {"error"}: said as an error */
+  var DAY_S = 86400, DEFAULT_WINDOW_DAYS = 30;
+  /* performance.py's fig provenance, in words (T-104) */
+  var PROV_WORDS = { measured: "measured", estimate: "estimate", inferred: "inferred" };
+  var SPANS = [["today", "Today"], ["week", "Last 7 days"], ["all", "All time"]];
+  var TITLES = { money: "Money", savings: "Savings", tools: "Tools", reliability: "Reliability",
+                 mix: "Engine mix", effectiveness: "Effectiveness", coverage: "Coverage",
+                 report: "Full report" };
+  var TOOLS_PREFIX = "tools/";
+  var FOLD_ROWS = 14;                    /* a longer table opens on demand under its chart */
+  var job = null, report = {}, posting = false, shownBuiltAt = null;
+  var seq = 0, postSeq = 0;              /* a GET sent before the last Refresh answer is stale */
+  /* The cards' JSON (null: none), whether the data route said there is none yet, and the
+     report stamp the data was read for (undefined: not read yet, or read again next load). */
+  var data = null, noData = false, dataFor;
+  var dataError = null;                  /* the last data read's failure, kept across polls */
+
+  function running(j) { return Boolean(j) && j.state === RUNNING; }
+  /* EC-11: a build held by another process (the report timer, a terminal) ended this job
+     `busy`; that build's report lands later. Wait for a report stamped after the job ended,
+     for as long as a build may take. */
+  function awaitingOther(j) {
+    if (!j || j.state !== BUSY || !j.ended) { return false; }
+    if (report.exists && report.built_at >= j.ended) { return false; }
+    return Date.now() / 1000 - j.ended < OTHER_BUILD_WAIT_S;
+  }
+  function pollEvery() { return running(job) || awaitingOther(job) ? PERF_POLL_MS : 0; }
+  function setText(node, text) { if (node.textContent !== text) { node.textContent = text; } }
+
+  function elapsed(started) {
+    if (!started) { return ""; }
+    var s = Math.max(0, Math.round(Date.now() / 1000 - started));
+    return "(" + (s < 60 ? s + " s" : Math.floor(s / 60) + " min " + (s % 60) + " s") + ")";
+  }
+
+  function frameFor(builtAt) {
+    var frame = S.el("iframe", "report");
+    frame.setAttribute("sandbox", "");
+    frame.title = "Performance report";
+    frame.src = REPORT_API + "?built=" + encodeURIComponent(builtAt);
+    return frame;
+  }
+
+  /* The frame, while the Full report view is open: a new stamp replaces it, else it stays. */
+  function showFrame() {
+    var box = $("perf-frame");
+    $("perf-fallback").hidden = !report.exists;
+    if (!report.exists) {
+      S.clear(box);
+      shownBuiltAt = null;
+      return;
+    }
+    if (report.built_at !== shownBuiltAt) {
+      shownBuiltAt = report.built_at;
+      S.clear(box);
+      box.appendChild(frameFor(report.built_at));
+    }
+  }
+
+  function renderReport(next) {
+    report = next;
+    setText($("perf-built"), report.text || "");
+    if (!$("perf-detail").hidden && !$("perf-report-view").hidden) { showFrame(); }
+    fillCard($("perf-full"), data);           /* its "built … ago" follows the toolbar's */
+  }
+
+  function renderJob(next) {
+    var btn = $("perf-refresh"), msg = $("perf-msg"), busy, was = running(job);
+    job = next || null;
+    busy = running(job);
+    btn.setAttribute("aria-disabled", busy || posting ? "true" : "false");
+    setText(btn, !busy ? "Refresh" : job.step ? "Building… (step " + job.step + "/" +
+      job.steps + ")" : "Building…");
+    setText($("perf-progress"), busy ? job.text || "building" : "");
+    setText($("perf-elapsed"), busy ? elapsed(job.started) : "");
+    var state = job ? job.state : null;
+    var landed = state === BUSY && report.exists && report.built_at >= job.ended;
+    if (job && job.text && !landed &&
+        (WARN_STATES.indexOf(state) >= 0 || ERR_STATES.indexOf(state) >= 0)) {
+      S.message(msg, WARN_STATES.indexOf(state) >= 0 ? "warn" : "err", job.text);
+    } else {
+      S.show(msg, false);
+    }
+    if (was && job && job.state === DONE) { S.announce("The performance report is built."); }
+  }
+
+  function renderScanWarning(scan) {      /* FR-21: Off loses history the report counts */
+    var warn = $("perf-scan-warning");
+    warn.hidden = !scan.warning;
+    setText(warn, scan.warning || "");
+  }
+
+  function render(d) {
+    if (dataError) {            /* unchanged, it is not re-announced (S.message keeps it) */
+      S.message($("perf-error"), "err", dataError);
+    } else {
+      S.show($("perf-error"), false);
+    }
+    renderScanWarning(d.history_scan || {});
+    renderReport(d.report || {});
+    renderJob(d.job);
+  }
+
+  /* ---- Figures: text in their unit, and their provenance (T-104) ---------------------------- */
+  function number(n) { return Number(n || 0).toLocaleString(); }
+  function round1(x) { return Math.round(Number(x) * 10) / 10; }
+  function sum(values) { return values.reduce(function (a, b) { return a + b; }, 0); }
+  function plural(n, noun) { return number(n) + " " + noun + (n === 1 ? "" : "s"); }
+  function usd(v) {
+    return "$" + Number(v).toLocaleString(undefined, { minimumFractionDigits: 2,
+                                                       maximumFractionDigits: 2 });
+  }
+  function valueText(v, unit) {
+    if (v === null || v === undefined || v === "") { return "—"; }
+    if (typeof v !== "number") { return String(v); }
+    if (unit === "usd") { return usd(v); }
+    if (unit === "%") { return round1(v).toLocaleString() + " %"; }
+    if (unit === "ms") { return v < 1000 ? Math.round(v) + " ms" : round1(v / 1000) + " s"; }
+    return number(Math.round(v)) + (unit ? " " + unit : "");
+  }
+  /* A fig ({value, unit, prov, basis}) as text; "~" marks an estimate. */
+  function figText(f) {
+    if (!f || typeof f !== "object") { return "—"; }
+    if (f.error) { return "unavailable (" + f.error + ")"; }
+    var known = f.value !== null && f.value !== undefined;
+    return (known && f.prov === "estimate" ? "~" : "") + valueText(f.value, f.unit);
+  }
+  function figValue(f) { return f && typeof f.value === "number" ? Math.max(0, f.value) : 0; }
+  function provText(prov) { return PROV_WORDS[prov] || prov || "—"; }
+
+  /* A detail's figures with their provenance: one row per [label, fig]. */
+  function figTable(parent, caption, rows) {
+    var shown = rows.filter(function (r) { return r[1] && typeof r[1] === "object"; });
+    var wrap = S.el("div", "table-wrap");
+    wrap.appendChild(S.table(caption, ["Figure", ["Value", "num"], "Provenance", "Basis"],
+      shown.map(function (r) {
+        var f = r[1];
+        return [[r[0], "label"], [figText(f), "num"], provText(f.prov), f.basis || "counted"];
+      })));
+    parent.appendChild(wrap);
+  }
+
+  function at(epoch) { return epoch ? new Date(epoch * 1000).toLocaleString() : null; }
+  /* The report's window in days, or null for an all-time report (window_days is null). */
+  function windowDays(d) {
+    return typeof d.window_days === "number" && d.window_days > 0 ? d.window_days : null;
+  }
+  function spanText(d) {
+    return windowDays(d) ? "the last " + plural(windowDays(d), "day") : "all time";
+  }
+  function dayStart(day) { return Date.parse(String(day || "") + "T00:00:00") / 1000; }
+  /* The report's span as epoch seconds: it ends when the data was gathered and starts its
+     window before that; an all-time report starts at the ledger's first day (or its first
+     outage, if earlier), else DEFAULT_WINDOW_DAYS back. */
+  function windowOf(d) {
+    var end = Date.parse(d.generated_at || "") / 1000, start;
+    if (!isFinite(end)) { end = Date.now() / 1000; }
+    if (windowDays(d)) { return { start: end - windowDays(d) * DAY_S, end: end }; }
+    start = dayStart(((d.coverage || {}).ledger || {}).first_day);
+    if (!isFinite(start)) { start = end - DEFAULT_WINDOW_DAYS * DAY_S; }
+    rowsOf(null, (d.igorlm || {}).outages).forEach(function (o) {
+      if (o.start < start) { start = o.start; }
+    });
+    return { start: start, end: Math.max(end, start + 1) };
+  }
+
+  /* ---- Parts of the report ------------------------------------------------------------------ */
+  /* Why a part has nothing to show: its error, its note, or its absence; null when `key` is
+     there (or, without a key, when the part is). */
+  function unavailable(part, key) {
+    if (!part || typeof part !== "object") { return "Not in this report."; }
+    if (part.error) { return BROKEN + part.error; }
+    if (key && (part[key] === undefined || part[key] === null)) {
+      return part.note ? String(part.note) + "." : "Not in this report.";
+    }
+    return null;
+  }
+  /* A list part of the report: its rows, or none; a part that is {"error"} says so in
+     `parent` (when given). */
+  function rowsOf(parent, part) {
+    if (Array.isArray(part)) { return part; }
+    if (parent && part && part.error) { saySection(parent, BROKEN + part.error); }
+    return [];
+  }
+  /* A part that cannot be shown says why, in words: an error as an error, else as a note. */
+  function saySection(body, why) {
+    body.appendChild(S.el("p", why.indexOf(BROKEN) === 0 ? "msg err" : "muted", why));
+  }
+  function own(obj, key) { return Object.prototype.hasOwnProperty.call(obj || {}, key); }
+  function lead(body, value, caption) {
+    body.appendChild(S.el("p", "headline-num", value));
+    if (caption) { body.appendChild(S.el("p", "muted", caption)); }
+  }
+  function factsInto(parent, pairs) {
+    var dl = S.el("dl", "facts-list");
+    S.facts(dl, pairs);
+    parent.appendChild(dl);
+  }
+  function legend(parent, items) {
+    var ul = S.el("ul", "legend");
+    items.forEach(function (it) {
+      var li = S.el("li"), sw = S.el("span", "swatch");
+      sw.setAttribute("data-hue", it[0]);
+      sw.setAttribute("aria-hidden", "true");
+      li.appendChild(sw);
+      li.appendChild(document.createTextNode(it[1]));
+      ul.appendChild(li);
+    });
+    parent.appendChild(ul);
+  }
+  /* One block of a detail view: a card in `tile`'s hue with a heading. */
+  function block(parent, title, tile) {
+    var box = S.el("section", "card");
+    box.setAttribute("data-tile", tile);
+    box.appendChild(S.el("h4", null, title));
+    parent.appendChild(box);
+    return box;
+  }
+  /* A table in a detail; one longer than FOLD_ROWS folds into a <details> (a native
+     disclosure: keyboard and screen readers know it), so the chart above it stays in view. */
+  function tableInto(parent, caption, heads, rows) {
+    var wrap = S.el("div", "table-wrap"), fold;
+    wrap.appendChild(S.table(caption, heads, rows));
+    if (rows.length > FOLD_ROWS) {
+      fold = S.el("details", "fold");
+      fold.appendChild(S.el("summary", null, "Show the table (" + plural(rows.length, "row") + ")"));
+      fold.appendChild(wrap);
+      wrap = fold;
+    }
+    parent.appendChild(wrap);
+  }
+  function gradeClass(grade) {
+    var g = String(grade || "").toUpperCase();
+    return g.indexOf("GOOD") === 0 ? "value-good" : g.indexOf("POOR") === 0 ? "value-crit" :
+      g.indexOf("INSUFFICIENT") === 0 || !g ? "muted" : "value-warn";
+  }
+  function toolNames(perTool) {
+    return Object.keys(perTool || {}).filter(function (k) {
+      return perTool[k] && typeof perTool[k] === "object";
+    }).sort(function (a, b) { return figValue(perTool[b].calls) - figValue(perTool[a].calls); });
+  }
+  function moneyParts(w) {
+    return [{ value: figValue(w.spend), hue: "muted" }, { value: figValue(w.offset), hue: "accent" }];
+  }
+  function moneyLabel(w) {
+    return "Claude spend " + figText(w.spend) + " beside IgorLM's offset " + figText(w.offset) +
+      ", " + w.label + (w.share && typeof w.share.value === "number" ? ": the offset is " +
+      figText(w.share) + " of spend" : "");
+  }
+  function moneyLegend(parent, w) {
+    legend(parent, [["muted", "Claude spend " + figText(w.spend)],
+                    ["accent", "Offset " + figText(w.offset)]]);
+  }
+  /* engine_mix counts `remote` as every call not served locally alone, so the calls served
+     by both engines are part of it: local, both and remote-only are the three disjoint parts. */
+  function mixCounts(mix) {
+    var remote = Number(mix.remote) || 0, both = Math.min(Number(mix.both) || 0, remote);
+    return { local: Math.max(0, (Number(mix.calls) || 0) - remote), both: both,
+             remoteOnly: remote - both, remote: remote };
+  }
+  function mixParts(n) {
+    return [{ value: n.local, hue: "local" }, { value: n.both, hue: "accent" },
+            { value: n.remoteOnly, hue: "remote" }];
+  }
+  function mixLegend(parent, mix, n) {
+    var name = "Remote" + (mix.label ? " (" + mix.label + ")" : "");
+    var items = [["local", "Local " + number(n.local)]];
+    if (n.both) { items.push(["accent", "Both " + number(n.both)]); }
+    items.push(["remote", (n.both ? name + " only " : name + " ") + number(n.remoteOnly)]);
+    legend(parent, items);
+  }
+  function mixLabel(mix, n) {
+    return "Calls by engine since " + (mix.coverage_from || "the ledger began") + ", left to " +
+      "right: " + number(n.local) + " local, " + (n.both ? number(n.both) + " on both, " +
+      number(n.remoteOnly) + " remote only" : number(n.remote) + " remote") + "; " +
+      round1(mix.share_pct || 0) + " % of calls went remote";
+  }
+  function outageSpans(outages, d) {
+    var w = windowOf(d), len = w.end - w.start;
+    return outages.map(function (o) {
+      return { from: (o.start - w.start) / len, to: ((o.end || o.start) - w.start) / len };
+    });
+  }
+  function stripLabel(outages, d) {
+    return "Outages over " + spanText(d) + ", oldest at the left: " +
+      (outages.length ? outages.map(function (o) { return at(o.start); }).join("; ") : "none");
+  }
+  function kindsOf(failures) {
+    return Object.keys(failures || {}).filter(function (k) {
+      return failures[k] && typeof failures[k] === "object";
+    }).sort(function (a, b) { return (failures[b].n || 0) - (failures[a].n || 0); });
+  }
+  function dayCount(from, d) {          /* days from ISO day `from` to the window's end, inclusive */
+    var start = dayStart(from);
+    return isFinite(start) ? Math.floor((windowOf(d).end - start) / DAY_S) + 1 : 0;
+  }
+
+  /* ---- The cards (FR-61): each fills its body from the one JSON answer ---------------------- */
+  function moneyCard(body, d) {
+    var h = d.headline, why = unavailable(h, "window") || unavailable(h.window, "spend");
+    if (why) { saySection(body, why); return; }
+    var w = h.window;
+    lead(body, figText(w.net), "net kept, " + w.label + (w.partial ? " (partial)" : "") +
+      (w.billing === "subscription" ? " · API-equivalent value" : ""));
+    body.appendChild(S.viz.stack(moneyParts(w), moneyLabel(w)));
+    moneyLegend(body, w);
+    factsInto(body, [["Net", figText(w.net)], ["Offset share of spend", figText(w.share)],
+                     ["IgorLM's own cost", figText(w.igorlm_usd)]]);
+  }
+
+  function savingsCard(body, d) {
+    var h = d.headline, why = unavailable(h, "savings");
+    if (why) { saySection(body, why); return; }
+    var s = h.savings, daily = rowsOf(null, h.savings_daily);
+    var tokens = daily.map(function (x) { return Math.max(0, Number(x.tokens) || 0); });
+    lead(body, figText((s.today || {}).tokens), "saved today");
+    if (tokens.length > 1) {
+      var best = daily[tokens.indexOf(Math.max.apply(null, tokens))], slot = S.el("div", "chart-slot");
+      slot.appendChild(S.viz.spark(tokens, "Tokens saved per day over the last " +
+        plural(tokens.length, "day") + ", oldest first: ~" + number(sum(tokens)) + " in all",
+        "accent", { width: 300, height: 56 }));
+      body.appendChild(slot);
+      body.appendChild(S.el("p", "muted", "~" + number(sum(tokens)) + " tokens saved in the last " +
+        plural(tokens.length, "day") + "; best day " + best.day + ": ~" + number(best.tokens) + "."));
+    }
+    factsInto(body, SPANS.map(function (span) {
+      var x = s[span[0]] || {};
+      return [span[1], figText(x.calls) + " · " + figText(x.tokens)];
+    }));
+  }
+
+  function toolsCard(body, d) {
+    var m = d.igorlm, why = unavailable(m, "per_tool");
+    if (why) { saySection(body, why); return; }
+    var names = toolNames(m.per_tool), list = S.el("ul", "bar-rows");
+    var calls = names.map(function (n) { return figValue(m.per_tool[n].calls); });
+    var top = Math.max.apply(null, calls.concat([1]));
+    lead(body, plural(sum(calls), "call"), "over " + plural(names.length, "tool") + ", " +
+      spanText(d));
+    names.forEach(function (name, i) {
+      var t = m.per_tool[name], li = S.el("li");
+      li.appendChild(S.el("span", "name mono", name));
+      li.appendChild(S.viz.bar(calls[i] / top, name + ": " + figText(t.calls), "local"));
+      li.appendChild(S.el("span", "bar-meta", figText(t.calls) + " · " + figText(t.fail_pct) +
+        " failed · p50 " + figText(t.p50_ms) + " / p90 " + figText(t.p90_ms)));
+      list.appendChild(li);
+    });
+    if (!names.length) { body.appendChild(S.el("p", "muted", "No tool was called.")); }
+    body.appendChild(list);
+  }
+
+  function reliabilityCard(body, d) {
+    var m = d.igorlm, why = unavailable(m, "failures");
+    if (why) { saySection(body, why); return; }
+    var outages = rowsOf(body, m.outages), kinds = kindsOf(m.failures);
+    lead(body, plural(outages.length, "outage"), "over " + spanText(d) +
+      ", inferred from failed calls");
+    body.appendChild(S.viz.strip(outageSpans(outages, d), stripLabel(outages, d)));
+    body.appendChild(S.el("p", "facts", "Oldest at the left, now at the right; a red mark is " +
+      "an outage."));
+    if (!kinds.length) { body.appendChild(S.el("p", "muted", "No call failed.")); return; }
+    factsInto(body, kinds.map(function (k) {
+      return [k, plural(m.failures[k].n || 0, "failed call")];
+    }));
+  }
+
+  function mixCard(body, d) {
+    var mix = mixOf(body, d);
+    if (!mix) { return; }
+    var n = mixCounts(mix);
+    lead(body, round1(mix.share_pct || 0) + " % remote", number(n.remote) + " of " +
+      plural(mix.calls || 0, "call") + " since " + (mix.coverage_from || "the ledger began"));
+    body.appendChild(S.viz.stack(mixParts(n), mixLabel(mix, n)));
+    mixLegend(body, mix, n);
+  }
+
+  /* A scorecard metric's name from the report (claude_use.labels, effectiveness.LABELS), or
+     its code where the report names none (a report built before the names were added). */
+  function metricName(d, id) {
+    var labels = ((d.claude_use || {}).labels) || {};
+    return typeof labels[id] === "string" && labels[id] ? labels[id] : id;
+  }
+  /* The name, with the code (A1..R3) after it as a muted suffix. */
+  function metricLabel(d, id) {
+    var span = S.el("span", null, metricName(d, id));
+    if (metricName(d, id) !== id) { span.appendChild(S.el("span", "metric-code", id)); }
+    return span;
+  }
+
+  /* A scorecard metric's unit from the report (claude_use.units, effectiveness.UNITS): A3 in
+     pp, R3 as ×, R4 none (""), and a metric not named there a percentage, as
+     effectiveness._unit has it. A report built before the units were added has none (null),
+     and no unit is guessed. */
+  function metricUnit(d, id) {
+    var units = (d.claude_use || {}).units;
+    if (!units || typeof units !== "object") { return null; }
+    return Object.prototype.hasOwnProperty.call(units, id) ? String(units[id]) : "%";
+  }
+  /* A metric's value (or baseline) with its unit, at effectiveness._value's precision and
+     sign ("53.0 %", "+3.2 pp", "1.40×", R4's bare 4.96: two places, so it never reads as a
+     rounded 5.0), spaced as this page spaces its units; "—" for none. A report without units:
+     the bare number to one place. */
+  function metricValue(d, id, v) {
+    var u = metricUnit(d, id);
+    if (v === null || v === undefined || v === "") { return "—"; }
+    if (typeof v !== "number") { return String(v); }
+    if (u === null) { return v.toFixed(1); }
+    if (u === "") { return v.toFixed(2); }
+    if (u === "×") { return v.toFixed(2) + "×"; }
+    if (u === "pp") { return (v >= 0 ? "+" : "") + v.toFixed(1) + " pp"; }
+    return v.toFixed(1) + " " + u;
+  }
+
+  function effectCard(body, d) {
+    var c = d.claude_use, why = unavailable(c, "report") || unavailable(c.report, "scorecard") ||
+      unavailable(c.report.scorecard, "metrics");
+    if (why) { saySection(body, why); return; }
+    var sc = c.report.scorecard, ids = Object.keys(sc.metrics);
+    var graded = ids.filter(function (id) { return gradeClass(sc.metrics[id].grade) !== "muted"; });
+    var good = graded.filter(function (id) { return gradeClass(sc.metrics[id].grade) === "value-good"; });
+    var row = S.el("div", "viz-row"), text = S.el("p");
+    row.setAttribute("data-hue", "remote");
+    row.appendChild(S.viz.ring(good.length, graded.length, good.length + " of " +
+      graded.length + " graded metrics are good"));
+    text.appendChild(S.el("strong", null, "Answer value: " + ((sc.answer_value || {}).verdict ||
+      "—")));
+    text.appendChild(S.el("span", "facts block-line", good.length + " of " + plural(graded.length,
+      "graded metric") + " good; routing: " + ((sc.routing || {}).verdict || "—")));
+    row.appendChild(text);
+    body.appendChild(row);
+    var dl = S.el("dl", "facts-list");
+    ids.forEach(function (id) {
+      var x = sc.metrics[id], row = S.el("div", "fact");
+      row.appendChild(S.el("dt")).appendChild(metricLabel(d, id));
+      row.appendChild(S.el("dd", gradeClass(x.grade), metricValue(d, id, x.value) + " · " +
+        (x.grade || "—")));
+      dl.appendChild(row);
+    });
+    body.appendChild(dl);
+  }
+
+  function coverageCard(body, d) {
+    var c = d.coverage, why = unavailable(c, "transcripts") || unavailable(c.transcripts) ||
+      unavailable(c.ledger);
+    if (why) { saySection(body, why); return; }
+    var t = c.transcripts, l = c.ledger, win = windowDays(d);
+    var caveats = Array.isArray(c.caveats) ? c.caveats : [];
+    var total = win || dayCount(l.first_day, d), covered;
+    if (!total) { saySection(body, "No ledger history yet."); return; }
+    covered = Math.max(0, Math.min(total, dayCount(t.coverage_from, d)));
+    lead(body, covered + " of " + plural(total, "day"), "of " + (win ? "the window" :
+      "the ledger's history") + " have Claude's transcripts" + (t.coverage_from ? " (since " +
+      t.coverage_from + ")" : ""));
+    body.appendChild(S.viz.bar(covered / total, covered + " of " + total +
+      " days covered by transcripts", "vision"));
+    factsInto(body, [["Transcripts", plural(t.files || 0, "file") + (t.coverage_from ? " since " +
+                       t.coverage_from : "")],
+                     ["Ledger", plural(l.rows || 0, "call") + (l.first_day ? " since " +
+                       l.first_day : "")],
+                     ["Caveats", c.caveats && c.caveats.error ? "could not be built" :
+                       plural(caveats.length, "caveat") + ", in the details"]]);
+  }
+
+  function reportCard(body) {
+    body.appendChild(S.el("p", null, report.exists ? "The whole report: every table and note, " +
+      "in a sandboxed frame." : "No report yet."));
+    if (report.text) { body.appendChild(S.el("p", "muted", report.text)); }
+  }
+
+  /* ---- The detail views: a larger chart, its table, and every figure's provenance ----------- */
+  /* A per-day block of a detail view: the larger chart of `key` per day and, under it, its
+     table. o: {title, hue, rows, key, est (true: an estimate, shown with "~"), caption, heads,
+     cells(row, value)}. */
+  function dailyBlock(parent, o) {
+    var box = block(parent, o.title, o.hue), mark = o.est ? "~" : "";
+    var values = o.rows.map(function (x) { return Math.max(0, Number(x[o.key]) || 0); });
+    box.appendChild(S.viz.columns(values, o.rows.map(function (x) { return x.day; }),
+      o.title + " over " + plural(o.rows.length, "day") + ", oldest first: " + mark +
+      number(sum(values)) + " in all. The table below has every day.", o.hue,
+      mark + number(Math.max.apply(null, values))));
+    tableInto(box, o.caption, o.heads, o.rows.map(function (x, i) { return o.cells(x, values[i]); }));
+    return box;
+  }
+
+  function usdOr(v, mark) {          /* a month's money, or "—" where it was not computed */
+    return v === null || v === undefined ? "—" : mark + usd(v);
+  }
+
+  function moneyMonths(body, part) {
+    var months = rowsOf(body, part);
+    if (!months.length) { return; }
+    var box = block(body, "Per month", "accent"), net = months.map(function (x) {
+      return Math.max(0, Number(x.net_usd) || 0);
+    });
+    box.appendChild(S.viz.columns(net, months.map(function (x) { return x.month; }),
+      "Net kept per month, oldest first; the table below has every month.", "accent",
+      usd(Math.max.apply(null, net))));
+    tableInto(box, "Per month, oldest first", ["Month", ["Claude spend", "num"],
+      ["Offset", "num"], ["IgorLM's cost", "num"], ["Net", "num"], ["Calls", "num"],
+      ["Offset share", "num"]], months.map(function (x) {
+        return [x.month + (x.partial ? " (partial)" : ""), [usdOr(x.claude_usd, ""), "num"],
+                [usdOr(x.offset_usd, "~"), "num"], [usdOr(x.igorlm_usd, "~"), "num"],
+                [usdOr(x.net_usd, "~"), "num"], [number(x.calls), "num"],
+                [x.share_pct === null || x.share_pct === undefined ? "—" :
+                 "~" + round1(x.share_pct) + " %", "num"]];
+      }));
+    box.appendChild(S.el("p", "facts", "Spend is measured; offset, IgorLM's cost and net " +
+      "are estimates, on the bases in the figures tables above."));
+  }
+
+  function moneyDetail(body, d) {
+    var h = d.headline, why = unavailable(h, "window") || unavailable(h.window, "spend");
+    if (why) { saySection(body, why); return; }
+    var w = h.window, box = block(body, "Spend and offset, " + w.label, "accent");
+    box.appendChild(S.viz.stack(moneyParts(w), moneyLabel(w), true));
+    moneyLegend(box, w);
+    factsInto(box, [["Billing", w.billing === "subscription" ? "subscription: these are " +
+                      "API-equivalent values, not money off a bill" : w.billing],
+                    ["Rates as of", w.rates_asof], ["Partial window", w.partial ? "yes" : "no"]]);
+    [w, h.since].forEach(function (span) {
+      if (span && !unavailable(span, "spend")) {
+        figTable(block(body, "Figures, " + span.label, "accent"), "Each figure, with how it " +
+          "was found", [["Claude spend", span.spend], ["Offset", span.offset],
+          ["Offset share of spend", span.share], ["IgorLM's own cost", span.igorlm_usd],
+          ["Net", span.net], ["Tokens avoided", span.avoided], ["Net kept", span.net_kept_pct],
+          ["Calls", span.calls], ["Failed calls", span.failed]]);
+      }
+    });
+    moneyMonths(body, h.months);
+  }
+
+  function savingsDetail(body, d) {
+    var h = d.headline, why = unavailable(h, "savings");
+    if (why) { saySection(body, why); return; }
+    var s = h.savings, rows = [];
+    SPANS.forEach(function (span) {
+      var x = s[span[0]] || {};
+      rows.push([span[1] + ": calls", x.calls], [span[1] + ": tokens saved", x.tokens]);
+    });
+    figTable(block(body, "Totals", "accent"), "Each figure, with how it was found", rows);
+    var daily = rowsOf(body, h.savings_daily);
+    if (!daily.length) { return; }
+    dailyBlock(body, { title: "Tokens saved per day", hue: "accent", rows: daily, key: "tokens",
+      est: true, caption: "Per day, oldest first (tokens saved are an estimate: the ledger's " +
+      "claim)", heads: ["Day", ["Calls", "num"], ["Tokens saved", "num"]],
+      cells: function (x, v) {
+        return [[x.day, "mono"], [number(x.calls), "num"], ["~" + number(v), "num"]];
+      } });
+  }
+
+  function toolLink(name) {
+    var a = S.el("a", "mono", name);
+    a.href = "#performance/tools/" + encodeURIComponent(name);
+    return a;
+  }
+
+  function toolsDetail(body, d) {
+    var m = d.igorlm, why = unavailable(m, "per_tool");
+    if (why) { saySection(body, why); return; }
+    var names = toolNames(m.per_tool), box = block(body, "Every tool, " + spanText(d), "local");
+    box.appendChild(S.el("p", "muted", "Open a tool for its days and the provenance of each " +
+      "figure."));
+    tableInto(box, "By calls, most first", ["Tool", ["Calls", "num"], ["Failed", "num"],
+      ["Failed share", "num"], ["p50", "num"], ["p90", "num"], ["Claimed tokens", "num"]],
+      names.map(function (name) {
+        var t = m.per_tool[name];
+        return [toolLink(name), [figText(t.calls), "num"], [figText(t.failed), "num"],
+                [figText(t.fail_pct), "num"], [figText(t.p50_ms), "num"],
+                [figText(t.p90_ms), "num"], [figText(t.claim), "num"]];
+      }));
+  }
+
+  function toolDetail(body, d, name) {
+    var m = d.igorlm, why = unavailable(m, "per_tool");
+    if (why) { saySection(body, why); return; }
+    if (!own(m.per_tool, name)) {
+      body.appendChild(S.el("p", "muted", "No tool named " + name + " in this report."));
+      return;
+    }
+    var t = m.per_tool[name], perDay = m.per_tool_daily, daily;
+    figTable(block(body, name + ", " + spanText(d), "local"),
+      "Each figure, with how it was found", [["Calls", t.calls], ["Failed calls", t.failed],
+      ["Failed share", t.fail_pct], ["p50 latency", t.p50_ms], ["p90 latency", t.p90_ms],
+      ["Claimed tokens", t.claim]]);
+    daily = rowsOf(body, perDay && perDay.error ? perDay : (perDay || {})[name]);
+    if (!daily.length) { return; }
+    dailyBlock(body, { title: name + ": calls per day", hue: "local", rows: daily, key: "calls",
+      caption: "Per day, oldest first (calls and failures are counted; the claim is an " +
+      "estimate)", heads: ["Day", ["Calls", "num"], ["Failed", "num"], ["Claimed tokens", "num"]],
+      cells: function (x, v) {
+        return [[x.day, "mono"], [number(v), "num"], [number(x.failed), "num"],
+                ["~" + number(x.claim), "num"]];
+      } });
+  }
+
+  function reliabilityDetail(body, d) {
+    var m = d.igorlm, why = unavailable(m, "failures");
+    if (why) { saySection(body, why); return; }
+    var box = block(body, "Outages, " + spanText(d), "remote"), kinds = kindsOf(m.failures);
+    var outages = rowsOf(box, m.outages);
+    box.appendChild(S.viz.strip(outageSpans(outages, d), stripLabel(outages, d)));
+    box.appendChild(S.el("p", "facts", "Oldest at the left, now at the right. An outage is " +
+      "a run of failed calls of the connection kind, ended by an answered call."));
+    if (outages.length) {
+      tableInto(box, "Every outage, oldest first", ["Started", "Ended", "Recovered",
+        ["Failed calls", "num"], "Engines", "Signature", "Provenance"], outages.map(function (o) {
+          return [at(o.start), at(o.end), at(o.recovered_by) || "not yet",
+                  [number(o.calls), "num"], (o.engines || []).join(", ") || "—",
+                  o.signature || "—", provText(o.prov)];
+        }));
+    } else {
+      box.appendChild(S.el("p", "muted", "No outage in this window."));
+    }
+    var fbox = block(body, "Failures by kind", "remote");
+    if (kinds.length) {
+      tableInto(fbox, "Most first (counted from the ledger)", ["Kind", ["Failed calls", "num"],
+        "Most frequent detail"], kinds.map(function (k) {
+          return [k, [number(m.failures[k].n), "num"], m.failures[k].top || "—"];
+        }));
+    } else {
+      fbox.appendChild(S.el("p", "muted", "No call failed."));
+    }
+    var daily = rowsOf(body, m.daily);
+    if (daily.length) {
+      dailyBlock(body, { title: "Failed calls per day", hue: "remote", rows: daily,
+        key: "failed", caption: "Per day, oldest first (counted from the ledger)",
+        heads: ["Day", ["Calls", "num"], ["Failed", "num"], ["Failed share", "num"]],
+        cells: function (x, v) {
+          return [[x.day, "mono"], [number(x.calls), "num"], [number(v), "num"],
+                  [valueText(x.fail_pct, "%"), "num"]];
+        } });
+    }
+    qualityFacts(body, m.quality);
+  }
+
+  function qualityFacts(body, q) {
+    if (!q || typeof q !== "object") { return; }
+    if (q.error) { saySection(block(body, "Answer quality signals", "remote"), BROKEN + q.error); return; }
+    var u = q.unverified || {}, cut = q.cut_off || {};
+    factsInto(block(body, "Answer quality signals", "remote"), [
+      ["Citations checked", u.cited === undefined ? undefined : number(u.cited) + " cited, " +
+        number(u.unverified) + " not verified" + (u.pct === null || u.pct === undefined ? "" :
+        " (" + round1(u.pct) + " %)")],
+      ["Answers cut off", cut.n === undefined ? undefined : number(cut.n)],
+      ["Answers without grounding", q.ungrounded === undefined ? undefined : number(q.ungrounded)],
+      ["Flags recorded since", q.flags_since || undefined]]);
+  }
+
+  /* overflow.mix, or why there is none: a note (one engine, or no engine recorded yet) or the
+     part's error. */
+  function mixOf(body, d) {
+    var o = d.overflow, why = unavailable(o);
+    if (why) { saySection(body, why); return null; }
+    if (!o.mix) {
+      saySection(body, String(o.note || "No call names the engine that served it yet."));
+      return null;
+    }
+    if (o.mix.error) { saySection(body, BROKEN + o.mix.error); return null; }
+    return o.mix;
+  }
+
+  function mixDetail(body, d) {
+    var mix = mixOf(body, d);
+    if (!mix) { return; }
+    var n = mixCounts(mix), box = block(body, "Local and remote", "local"), peak = mix.peak || {};
+    box.appendChild(S.viz.stack(mixParts(n), mixLabel(mix, n), true));
+    mixLegend(box, mix, n);
+    factsInto(box, [["Remote share", round1(mix.share_pct || 0) + " % of " +
+                      plural(mix.calls || 0, "call")],
+                    ["Overflowed", plural(mix.overflow || 0, "call")],
+                    ["Routing mode now", mix.mode_now || undefined],
+                    ["Busiest remote day", peak.day ? peak.day + ": " + number(peak.remote) +
+                      " of " + number(peak.calls) + " (" + round1(peak.share_pct || 0) + " %)" :
+                      undefined],
+                    ["Since", mix.coverage_from || undefined],
+                    ["Mode note", mix.mode_note || undefined]]);
+    if (Array.isArray(mix.engines) && mix.engines.length) {
+      tableInto(box, "Per engine (counted from the ledger)", ["Engine", ["Calls", "num"],
+        ["Overflow", "num"], ["Failed", "num"]], mix.engines.map(function (e) {
+          return [e.name, [number(e.calls), "num"], [number(e.overflow), "num"],
+                  [number(e.failed), "num"]];
+        }));
+    }
+    var days = rowsOf(body, mix.days);
+    if (!days.length) { return; }
+    dailyBlock(body, { title: "Remote calls per day", hue: "remote", rows: days, key: "remote",
+      caption: "Per day, oldest first (counted from the ledger; remote includes both)",
+      heads: ["Day", ["Calls", "num"], ["Remote", "num"], ["Both", "num"], ["Failed", "num"],
+               ["Remote share", "num"]],
+      cells: function (x, v) {
+        return [[x.day, "mono"], [number(x.calls), "num"], [number(v), "num"],
+                [number(x.both), "num"], [number(x.failed), "num"],
+                [valueText(x.share_pct, "%"), "num"]];
+      } });
+  }
+
+  function effectDetail(body, d) {
+    var c = d.claude_use, why = unavailable(c, "report") || unavailable(c.report, "scorecard") ||
+      unavailable(c.report.scorecard, "metrics");
+    if (why) { saySection(body, why); return; }
+    var sc = c.report.scorecard, box = block(body, "Verdicts", "remote");
+    factsInto(box, [["Answer value", verdictText(sc.answer_value)],
+                    ["Routing", verdictText(sc.routing)]]);
+    var mbox = block(body, "Scorecard metrics", "remote");
+    tableInto(mbox, "Each metric against its rule (the full report explains each)", ["Metric",
+      ["Value", "num"], ["Calls", "num"], "Rule", ["Baseline", "num"], "Trend", "Grade"],
+      Object.keys(sc.metrics).map(function (id) {
+        var x = sc.metrics[id];
+        return [metricLabel(d, id), [metricValue(d, id, x.value), "num"],
+                [number(x.n), "num"], x.rule || "—", [metricValue(d, id, x.baseline), "num"],
+                x.trend || "—", [x.grade || "—", gradeClass(x.grade)]];
+      }));
+    var a5 = sc.a5 && typeof sc.a5 === "object" ? Object.keys(sc.a5) : [];
+    if (a5.length) {
+      tableInto(mbox, metricName(d, "A5") + " (A5) per tool", ["Tool", ["Value", "num"], ["Calls", "num"], "Rule",
+        "Grade"], a5.map(function (tool) {
+          var x = sc.a5[tool] || {};
+          return [[tool, "mono"], [metricValue(d, "A5", x.value), "num"],
+                  [number(x.n), "num"], x.rule || "—", [x.grade || "—", gradeClass(x.grade)]];
+        }));
+    }
+  }
+
+  function verdictText(v) {
+    if (!v || typeof v !== "object") { return "—"; }
+    return (v.verdict || "—") + (v.n !== undefined ? " (" + plural(v.n, "call") + ")" : "") +
+      (v.rule ? ". " + v.rule : "");
+  }
+
+  /* One block of the coverage detail: its facts, or why the part could not be built. */
+  function coverageBlock(grid, title, part, pairs) {
+    var box = block(grid, title, "vision"), why = unavailable(part);
+    if (why) { saySection(box, why); return; }
+    factsInto(box, pairs(part));
+  }
+
+  function coverageDetail(body, d) {
+    var c = d.coverage, why = unavailable(c, "transcripts");
+    if (why) { saySection(body, why); return; }
+    var grid = S.el("div", "detail-grid"), caveats = Array.isArray(c.caveats) ? c.caveats : [];
+    coverageBlock(grid, "Claude's transcripts", c.transcripts, function (t) {
+      return [["Files", number(t.files)], ["Size", t.bytes === undefined ? undefined :
+        number(t.bytes) + " bytes"], ["Covered since", t.coverage_from],
+        ["Earliest day", t.earliest_day],
+        ["Claude Code keeps them", t.retention_days ? t.retention_days + " days" : undefined],
+        ["Read from", (t.roots || []).join(", ") || undefined, "mono"]];
+    });
+    coverageBlock(grid, "The ledger", c.ledger, function (l) {
+      return [["Calls", number(l.rows)], ["First day", l.first_day], ["File", l.path, "mono"]];
+    });
+    coverageBlock(grid, "Usage index", c.usage_index, function (u) {
+      return [["Days", u.days === undefined ? undefined : number(u.days)],
+        ["Covered since", u.coverage_from],
+        ["Last rebuilt", u.rebuilt ? (u.rebuilt.kind || "") + " at " + (u.rebuilt.at || "?") :
+          undefined], ["File", u.path, "mono"]];
+    });
+    coverageBlock(grid, "Effectiveness index", c.eff_index, function (e) {
+      return [["Days", e.days === undefined ? undefined : number(e.days)],
+        ["From", e.first_day], ["To", e.last_day],
+        ["Unclassifiable", e.unclassifiable === undefined ? undefined : number(e.unclassifiable)],
+        ["File", e.path, "mono"]];
+    });
+    body.appendChild(grid);
+    var fields = !unavailable(c.fields) ? Object.keys(c.fields) : [];
+    if (c.fields && c.fields.error) { saySection(block(body, "Ledger fields", "vision"),
+                                                 BROKEN + c.fields.error); }
+    if (fields.length) {
+      tableInto(block(body, "Ledger fields", "vision"), "When the ledger began recording each",
+        ["Field", "Recorded since"], fields.map(function (f) {
+          return [[f, "mono"], c.fields[f] || "not recorded yet"];
+        }));
+    }
+    var cbox = block(body, "Caveats", "vision"), list = S.el("ul", "caveats");
+    caveats = rowsOf(cbox, c.caveats);
+    caveats.forEach(function (text) { list.appendChild(S.el("li", null, text)); });
+    if (!caveats.length && !(c.caveats && c.caveats.error)) {
+      cbox.appendChild(S.el("p", "muted", "None."));
+    }
+    cbox.appendChild(list);
+  }
+
+  function reportDetail(body) {
+    $("perf-report-view").hidden = false;
+    if (!report.exists) { body.appendChild(S.el("p", "muted", report.text || NO_DATA)); }
+    showFrame();
+  }
+
+  var CARDS = { money: moneyCard, savings: savingsCard, tools: toolsCard,
+                reliability: reliabilityCard, mix: mixCard, effectiveness: effectCard,
+                coverage: coverageCard, report: reportCard };
+  var DETAILS = { money: moneyDetail, savings: savingsDetail, tools: toolsDetail,
+                  reliability: reliabilityDetail, mix: mixDetail, effectiveness: effectDetail,
+                  coverage: coverageDetail, report: reportDetail };
+
+  /* One card from the answer; a shape this page does not expect says so in that card only. */
+  function fillCard(card, d) {
+    var body = $(card.id + "-body");
+    S.clear(body);
+    try {
+      CARDS[card.getAttribute("data-drill")](body, d);
+    } catch (e) {
+      S.clear(body);
+      saySection(body, BROKEN + "this card could not be shown (" + e.message + ")");
+    }
+  }
+
+  /* The tool a "tools/<tool>" route names (decoded; a malformed escape is taken as written). */
+  function toolOf(sub) {
+    var raw = sub.slice(TOOLS_PREFIX.length);
+    try { return decodeURIComponent(raw); } catch (e) { return raw; }
+  }
+
+  /* The view a detail sits in, for its Back button: a tool's is Tools; else the cards. */
+  function parentOf(sub) {
+    return sub.indexOf(TOOLS_PREFIX) === 0 ? { sub: "tools", title: "Tools" } : null;
+  }
+
+  /* The drill-down's title for `sub`, or null: no such detail, the cards show. */
+  function titleOf(sub) {
+    if (sub.indexOf("tools/") === 0) { return toolOf(sub) ? "Tool: " + toolOf(sub) : null; }
+    return own(TITLES, sub) ? TITLES[sub] : null;
+  }
+
+  function renderDetail(sub, body) {
+    var drill = sub.split("/")[0];
+    $("perf-report-view").hidden = true;
+    if (drill === "report") { reportDetail(body); return; }
+    if (!data) {
+      body.appendChild(S.el("p", noData ? "msg warn" : "muted", noData ? NO_DATA :
+        "Waiting for the report data…"));
+      return;
+    }
+    try {
+      if (sub.indexOf(TOOLS_PREFIX) === 0) { toolDetail(body, data, toolOf(sub)); return; }
+      DETAILS[drill](body, data);
+    } catch (e) {
+      saySection(body, BROKEN + "this view could not be shown (" + e.message + ")");
+    }
+  }
+
+  function renderCards(d) {
+    var errors = Array.isArray(d.errors) ? d.errors : [], failed = $("perf-parts-failed");
+    data = d;
+    noData = false;
+    $("perf-nodata").hidden = true;
+    showDataCards(true);
+    failed.hidden = !errors.length;
+    setText(failed, errors.length ? "Parts of this report could not be built: " +
+      errors.map(function (e) { return typeof e === "string" ? e : JSON.stringify(e); })
+        .join("; ") : "");
+    [].forEach.call($("perf-grid").querySelectorAll("[data-drill]"), function (card) {
+      fillCard(card, d);
+    });
+    drills.refresh();
+  }
+
+  /* The cards that need the JSON; Full report needs only the stamped report (FR-61: it stays
+     reachable when there is a report but no data beside it, as after an update). */
+  function showDataCards(on) {
+    [].forEach.call($("perf-grid").querySelectorAll("[data-needs-data]"), function (card) {
+      card.hidden = !on;
+    });
+  }
+
+  function renderNoData() {
+    data = null;
+    noData = true;
+    showDataCards(false);
+    $("perf-parts-failed").hidden = true;
+    $("perf-nodata").hidden = false;
+    fillCard($("perf-full"), null);
+    drills.refresh();
+  }
+
+  function dataFailed(text) {
+    dataFor = undefined;                         /* read again on the next load */
+    dataError = text;
+    S.message($("perf-error"), "err", text);
+  }
+
+  /* The cards' JSON for the report stamped `stamp` (NFR-60: a GET; it never builds). */
+  function loadData(stamp) {
+    dataFor = stamp;
+    return S.api(DATA_API).then(function (r) {
+      if (stamp !== dataFor) { return; }         /* a newer stamp's read owns the cards */
+      if (r.status === 200 || r.status === 404) {
+        dataError = null;
+        S.show($("perf-error"), false);
+        if (r.status === 200) { renderCards(r.data); } else { renderNoData(); }
+        return;
+      }
+      dataFailed(r.data.error || ("HTTP " + r.status));
+    }, function (e) {
+      if (stamp !== dataFor) { return; }
+      dataFailed("IgorLM did not answer: " + e);
+    });
+  }
+
+  function refresh() {
+    if ($("perf-refresh").getAttribute("aria-disabled") === "true") { return; }
+    if (posting || running(job)) { return; }    /* one build: a second click starts nothing */
+    posting = true;
+    renderJob(job);
+    S.api(REFRESH_API, {}).then(function (r) {
+      posting = false;
+      postSeq = ++seq;
+      if ((r.status === 202 || r.status === 200) && r.data.job) {
+        renderJob(r.data.job);    /* the progress line announces it; already: join silently */
+      } else {
+        renderJob(job);
+        S.message($("perf-error"), "err", r.data.error || ("HTTP " + r.status));
+      }
+      S.panels.reschedule();                    /* the 2 s poll starts with the build */
+    }, function (e) {
+      posting = false;
+      renderJob(job);
+      S.message($("perf-error"), "err", "IgorLM did not answer: " + e);
+    });
+  }
+
+  /* The job and the report's stamp; then the cards' data, when the report shown was built at
+     another time than the data (a new stamp: a finished Refresh, or another process's build). */
+  function load() {
+    var mine = ++seq;
+    return S.fetchInto(PERF_API, $("perf-error"), function (d) {
+      if (mine < postSeq) { return; }           /* sent before Refresh answered: stale */
+      render(d);
+    }).then(function () {
+      if (mine >= postSeq && "built_at" in report && report.built_at !== dataFor) {
+        return loadData(report.built_at);
+      }
+      return null;
+    });
+  }
+
+  var drills = S.drilldown({ panel: "performance", cards: "perf-cards", detail: "perf-detail",
+                             title: "perf-detail-title", body: "perf-detail-body",
+                             back: "perf-detail-back", home: "Performance", titleOf: titleOf,
+                             parentOf: parentOf, render: renderDetail });
+
+  $("perf-refresh").addEventListener("click", refresh);
+
+  S.panels.register("performance", { load: load, poll: load, every: pollEvery,
+                                     route: drills.route });
+})();
+</script>

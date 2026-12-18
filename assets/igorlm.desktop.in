@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=IgorLM
+Comment=IgorLM dashboard: local-LLM offload for Claude Code
+Icon=__REPO__/assets/igorlm.png
+Exec=__REPO__/bin/igorlmctl open
+Terminal=false
+Categories=Utility;
+StartupNotify=false

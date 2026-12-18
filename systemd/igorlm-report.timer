@@ -1,0 +1,17 @@
+[Unit]
+Description=IgorLM Performance report refresh timer (headless hosts)
+Documentation=file://__REPO__/README.md
+
+[Timer]
+# The first run starts a minute after the timer does (an install, or a boot with the timer
+# enabled), because the very first report is a cold index build of about a minute. After that a
+# run starts every 15 minutes, which keeps both transcript indexes warm so that a program asking
+# for `--max-age 10` waits for seconds at worst. Tune with `systemctl --user edit
+# igorlm-report.timer` (a drop-in survives the installer rewriting this file); keep the
+# service's --max-age below the interval.
+OnActiveSec=1min
+OnUnitActiveSec=15min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

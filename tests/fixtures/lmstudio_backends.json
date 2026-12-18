@@ -1,0 +1,208 @@
+{
+ "_source": "Synthetic LM Studio backends directory (~/.lmstudio/extensions/backends) of a Linux machine with NVIDIA and Vulkan runtimes: 'listing' is its entries; 'files' is, per llama.cpp-linux* runtime directory, the files whose name names a GPU library family (ggml, vulkan, cuda, rocm, hip), so llama-server itself is absent. Directory and library names are LM Studio's runtime names. 'pick_today' is the directory the version-only pick chose before the CPU hold (a Vulkan build on a version tie).",
+ "pick_today": "llama.cpp-linux-x86_64-vulkan-avx2-2.73.0",
+ "listing": [
+  "llama.cpp-linux-x86_64-avx2-2.11.0",
+  "llama.cpp-linux-x86_64-avx2-2.25.2",
+  "llama.cpp-linux-x86_64-avx2-2.27.1",
+  "llama.cpp-linux-x86_64-avx2-2.31.2",
+  "llama.cpp-linux-x86_64-avx2-2.56.0",
+  "llama.cpp-linux-x86_64-avx2-2.73.0",
+  "llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.1.0",
+  "llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.25.2",
+  "llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.27.1",
+  "llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.31.2",
+  "llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.56.0",
+  "llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.73.0",
+  "llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.69.0",
+  "llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.70.0",
+  "llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.71.0",
+  "llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.72.0",
+  "llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.73.0",
+  "llama.cpp-linux-x86_64-nvidia-cuda13-avx2-2.73.0",
+  "llama.cpp-linux-x86_64-vulkan-avx2-2.11.0",
+  "llama.cpp-linux-x86_64-vulkan-avx2-2.25.2",
+  "llama.cpp-linux-x86_64-vulkan-avx2-2.27.1",
+  "llama.cpp-linux-x86_64-vulkan-avx2-2.31.2",
+  "llama.cpp-linux-x86_64-vulkan-avx2-2.56.0",
+  "llama.cpp-linux-x86_64-vulkan-avx2-2.73.0",
+  "vendor"
+ ],
+ "files": {
+  "llama.cpp-linux-x86_64-avx2-2.11.0": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml_llamacpp.so"
+  ],
+  "llama.cpp-linux-x86_64-avx2-2.25.2": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml_llamacpp.so"
+  ],
+  "llama.cpp-linux-x86_64-avx2-2.27.1": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml_llamacpp.so"
+  ],
+  "llama.cpp-linux-x86_64-avx2-2.31.2": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml_llamacpp.so"
+  ],
+  "llama.cpp-linux-x86_64-avx2-2.56.0": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml_llamacpp.so"
+  ],
+  "llama.cpp-linux-x86_64-avx2-2.73.0": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml_llamacpp.so"
+  ],
+  "llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.69.0": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml-cuda.so",
+   "libggml_llamacpp.so",
+   "liblmstudio_bindings_cuda12.node",
+   "llm_engine_cuda12.node"
+  ],
+  "llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.70.0": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml-cuda.so",
+   "libggml_llamacpp.so",
+   "liblmstudio_bindings_cuda12.node",
+   "llm_engine_cuda12.node"
+  ],
+  "llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.71.0": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml-cuda.so",
+   "libggml_llamacpp.so",
+   "liblmstudio_bindings_cuda12.node",
+   "llm_engine_cuda12.node"
+  ],
+  "llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.72.0": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml-cuda.so",
+   "libggml_llamacpp.so",
+   "liblmstudio_bindings_cuda12.node",
+   "llm_engine_cuda12.node"
+  ],
+  "llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.73.0": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml-cuda.so",
+   "libggml_llamacpp.so",
+   "liblmstudio_bindings_cuda12.node",
+   "llm_engine_cuda12.node"
+  ],
+  "llama.cpp-linux-x86_64-nvidia-cuda13-avx2-2.73.0": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml-cuda.so",
+   "libggml_llamacpp.so",
+   "liblmstudio_bindings_cuda13.node",
+   "llm_engine_cuda13.node"
+  ],
+  "llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.1.0": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml-cuda.so",
+   "libggml_llamacpp.so",
+   "liblmstudio_bindings_cuda.node",
+   "llm_engine_cuda.node"
+  ],
+  "llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.25.2": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml-cuda.so",
+   "libggml_llamacpp.so",
+   "liblmstudio_bindings_cuda.node",
+   "llm_engine_cuda.node"
+  ],
+  "llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.27.1": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml-cuda.so",
+   "libggml_llamacpp.so",
+   "liblmstudio_bindings_cuda.node",
+   "llm_engine_cuda.node"
+  ],
+  "llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.31.2": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml-cuda.so",
+   "libggml_llamacpp.so",
+   "liblmstudio_bindings_cuda.node",
+   "llm_engine_cuda.node"
+  ],
+  "llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.56.0": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml-cuda.so",
+   "libggml_llamacpp.so",
+   "liblmstudio_bindings_cuda.node",
+   "llm_engine_cuda.node"
+  ],
+  "llama.cpp-linux-x86_64-nvidia-cuda-avx2-2.73.0": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml-cuda.so",
+   "libggml_llamacpp.so",
+   "liblmstudio_bindings_cuda.node",
+   "llm_engine_cuda.node"
+  ],
+  "llama.cpp-linux-x86_64-vulkan-avx2-2.11.0": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml-vulkan.so",
+   "libggml_llamacpp.so",
+   "liblmstudio_bindings_vulkan.node",
+   "llm_engine_vulkan.node"
+  ],
+  "llama.cpp-linux-x86_64-vulkan-avx2-2.25.2": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml-vulkan.so",
+   "libggml_llamacpp.so",
+   "liblmstudio_bindings_vulkan.node",
+   "llm_engine_vulkan.node"
+  ],
+  "llama.cpp-linux-x86_64-vulkan-avx2-2.27.1": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml-vulkan.so",
+   "libggml_llamacpp.so",
+   "liblmstudio_bindings_vulkan.node",
+   "llm_engine_vulkan.node"
+  ],
+  "llama.cpp-linux-x86_64-vulkan-avx2-2.31.2": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml-vulkan.so",
+   "libggml_llamacpp.so",
+   "liblmstudio_bindings_vulkan.node",
+   "llm_engine_vulkan.node"
+  ],
+  "llama.cpp-linux-x86_64-vulkan-avx2-2.56.0": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml-vulkan.so",
+   "libggml_llamacpp.so",
+   "liblmstudio_bindings_vulkan.node",
+   "llm_engine_vulkan.node"
+  ],
+  "llama.cpp-linux-x86_64-vulkan-avx2-2.73.0": [
+   "libggml-base.so",
+   "libggml-cpu.so",
+   "libggml-vulkan.so",
+   "libggml_llamacpp.so",
+   "liblmstudio_bindings_vulkan.node",
+   "llm_engine_vulkan.node",
+   "PICK (what IgorLM's code chooses today): llama.cpp-linux-x86_64-vulkan-avx2-2.73.0"
+  ]
+ }
+}

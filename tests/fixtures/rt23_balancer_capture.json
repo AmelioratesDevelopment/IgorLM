@@ -1,0 +1,4633 @@
+{
+ "local_only": {
+  "posts": [
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "local",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "local",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "local",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "local-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "local-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "local-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "<none>",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": "{\"error\": {\"message\": \"unknown model 'nope'; expected one of ['balanced', 'balanced-fast', 'local', 'local-fast']\"}}",
+    "body": "plain",
+    "code": 400,
+    "headers": {},
+    "policy": "nope",
+    "refit_header": false,
+    "upstream": null
+   },
+   {
+    "answer": "{\"error\": {\"message\": \"prompt ~10,000,001 tokens exceeds every backend's capacity (largest is 98,304); reduce context or compact\"}}",
+    "body": "huge",
+    "code": 413,
+    "headers": {},
+    "policy": "balanced",
+    "refit_header": false,
+    "upstream": null
+   },
+   {
+    "answer": "{\"error\": {\"message\": \"prompt ~10,000,001 tokens exceeds every backend's capacity (largest is 98,304); reduce context or compact\"}}",
+    "body": "huge",
+    "code": 413,
+    "headers": {},
+    "policy": "local",
+    "refit_header": false,
+    "upstream": null
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "local",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "local",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "local",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "local-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "local-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "local-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "<none>",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": "{\"error\": {\"message\": \"unknown model 'nope'; expected one of ['balanced', 'balanced-fast', 'local', 'local-fast']\"}}",
+    "body": "plain",
+    "code": 400,
+    "headers": {},
+    "policy": "nope",
+    "refit_header": true,
+    "upstream": null
+   },
+   {
+    "answer": "{\"error\": {\"message\": \"prompt ~10,000,001 tokens exceeds every backend's capacity (largest is 98,304); reduce context or compact\"}}",
+    "body": "huge",
+    "code": 413,
+    "headers": {},
+    "policy": "balanced",
+    "refit_header": true,
+    "upstream": null
+   },
+   {
+    "answer": "{\"error\": {\"message\": \"prompt ~10,000,001 tokens exceeds every backend's capacity (largest is 98,304); reduce context or compact\"}}",
+    "body": "huge",
+    "code": 413,
+    "headers": {},
+    "policy": "local",
+    "refit_header": true,
+    "upstream": null
+   }
+  ],
+  "status_after": {
+   "backends": [
+    {
+     "configured_context_budget": 172032,
+     "context_budget": 98304,
+     "fast_method": "reasoning-effort",
+     "healthy": true,
+     "inflight": 0,
+     "inflight_tokens": 0,
+     "limit": 1,
+     "model": "local-model",
+     "name": "local",
+     "suppresses_reasoning": true
+    }
+   ],
+   "policies": {
+    "balanced": {
+     "pin": null,
+     "prefer": "local",
+     "reasoning": null,
+     "route": "least-busy"
+    },
+    "balanced-fast": {
+     "pin": null,
+     "prefer": "local",
+     "reasoning": "none",
+     "route": "least-busy"
+    },
+    "local": {
+     "pin": "local",
+     "prefer": null,
+     "reasoning": null,
+     "route": "pin"
+    },
+    "local-fast": {
+     "pin": "local",
+     "prefer": null,
+     "reasoning": "none",
+     "route": "pin"
+    }
+   },
+   "rr_cursor": 0,
+   "waiting": 0
+  },
+  "status_before": {
+   "backends": [
+    {
+     "configured_context_budget": 172032,
+     "context_budget": 98304,
+     "fast_method": "reasoning-effort",
+     "healthy": true,
+     "inflight": 0,
+     "inflight_tokens": 0,
+     "limit": 1,
+     "model": "local-model",
+     "name": "local",
+     "suppresses_reasoning": true
+    }
+   ],
+   "policies": {
+    "balanced": {
+     "pin": null,
+     "prefer": "local",
+     "reasoning": null,
+     "route": "least-busy"
+    },
+    "balanced-fast": {
+     "pin": null,
+     "prefer": "local",
+     "reasoning": "none",
+     "route": "least-busy"
+    },
+    "local": {
+     "pin": "local",
+     "prefer": null,
+     "reasoning": null,
+     "route": "pin"
+    },
+    "local-fast": {
+     "pin": "local",
+     "prefer": null,
+     "reasoning": "none",
+     "route": "pin"
+    }
+   },
+   "rr_cursor": 0,
+   "waiting": 0
+  },
+  "v1_models": {
+   "data": [
+    {
+     "id": "local",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "local-fast",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "balanced",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "balanced-fast",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    }
+   ],
+   "object": "list"
+  }
+ },
+ "path1_effort": {
+  "posts": [
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-remote",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"remote-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-remote",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"remote-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-remote",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"remote-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-remote-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"remote-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-remote-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"remote-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-remote-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"remote-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-rr",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-rr",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"remote-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-rr",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-rr-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"remote-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-rr-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-rr-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"remote-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "local",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "local",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "local",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "local-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "local-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "local-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "remote",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"remote-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "remote",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"remote-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "remote",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"remote-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "remote-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"remote-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "remote-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"remote-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "remote-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"remote-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "<none>",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": "{\"error\": {\"message\": \"unknown model 'nope'; expected one of ['balanced', 'balanced-fast', 'balanced-remote', 'balanced-remote-fast', 'balanced-rr', 'balanced-rr-fast', 'local', 'local-fast', 'remote', 'remote-fast']\"}}",
+    "body": "plain",
+    "code": 400,
+    "headers": {},
+    "policy": "nope",
+    "refit_header": false,
+    "upstream": null
+   },
+   {
+    "answer": "{\"error\": {\"message\": \"prompt ~10,000,001 tokens exceeds every backend's capacity (largest is 98,304); reduce context or compact\"}}",
+    "body": "huge",
+    "code": 413,
+    "headers": {},
+    "policy": "balanced",
+    "refit_header": false,
+    "upstream": null
+   },
+   {
+    "answer": "{\"error\": {\"message\": \"prompt ~10,000,001 tokens exceeds every backend's capacity (largest is 98,304); reduce context or compact\"}}",
+    "body": "huge",
+    "code": 413,
+    "headers": {},
+    "policy": "local",
+    "refit_header": false,
+    "upstream": null
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-remote",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"remote-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-remote",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"remote-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-remote",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"remote-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-remote-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"remote-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-remote-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"remote-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-remote-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"remote-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-rr",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-rr",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"remote-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-rr",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-rr-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"remote-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-rr-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-rr-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"remote-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "local",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "local",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "local",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "local-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "local-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "local-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "remote",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"remote-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "remote",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"remote-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "remote",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"remote-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "remote-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"remote-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "remote-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"remote-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "remote-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"remote-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "<none>",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": "{\"error\": {\"message\": \"unknown model 'nope'; expected one of ['balanced', 'balanced-fast', 'balanced-remote', 'balanced-remote-fast', 'balanced-rr', 'balanced-rr-fast', 'local', 'local-fast', 'remote', 'remote-fast']\"}}",
+    "body": "plain",
+    "code": 400,
+    "headers": {},
+    "policy": "nope",
+    "refit_header": true,
+    "upstream": null
+   },
+   {
+    "answer": "{\"error\": {\"message\": \"prompt ~10,000,001 tokens exceeds every backend's capacity (largest is 98,304); reduce context or compact\"}}",
+    "body": "huge",
+    "code": 413,
+    "headers": {},
+    "policy": "balanced",
+    "refit_header": true,
+    "upstream": null
+   },
+   {
+    "answer": "{\"error\": {\"message\": \"prompt ~10,000,001 tokens exceeds every backend's capacity (largest is 98,304); reduce context or compact\"}}",
+    "body": "huge",
+    "code": 413,
+    "headers": {},
+    "policy": "local",
+    "refit_header": true,
+    "upstream": null
+   }
+  ],
+  "status_after": {
+   "backends": [
+    {
+     "configured_context_budget": 172032,
+     "context_budget": 98304,
+     "fast_method": "reasoning-effort",
+     "healthy": true,
+     "inflight": 0,
+     "inflight_tokens": 0,
+     "limit": 1,
+     "model": "local-model",
+     "name": "local",
+     "suppresses_reasoning": true
+    },
+    {
+     "configured_context_budget": 150016,
+     "context_budget": 65536,
+     "fast_method": "reasoning-effort",
+     "healthy": true,
+     "inflight": 0,
+     "inflight_tokens": 0,
+     "limit": 2,
+     "model": "remote-model",
+     "name": "remote",
+     "suppresses_reasoning": true
+    }
+   ],
+   "policies": {
+    "balanced": {
+     "pin": null,
+     "prefer": "local",
+     "reasoning": null,
+     "route": "least-busy"
+    },
+    "balanced-fast": {
+     "pin": null,
+     "prefer": "local",
+     "reasoning": "none",
+     "route": "least-busy"
+    },
+    "balanced-remote": {
+     "pin": null,
+     "prefer": "remote",
+     "reasoning": null,
+     "route": "least-busy"
+    },
+    "balanced-remote-fast": {
+     "pin": null,
+     "prefer": "remote",
+     "reasoning": "none",
+     "route": "least-busy"
+    },
+    "balanced-rr": {
+     "pin": null,
+     "prefer": null,
+     "reasoning": null,
+     "route": "round-robin"
+    },
+    "balanced-rr-fast": {
+     "pin": null,
+     "prefer": null,
+     "reasoning": "none",
+     "route": "round-robin"
+    },
+    "local": {
+     "pin": "local",
+     "prefer": null,
+     "reasoning": null,
+     "route": "pin"
+    },
+    "local-fast": {
+     "pin": "local",
+     "prefer": null,
+     "reasoning": "none",
+     "route": "pin"
+    },
+    "remote": {
+     "pin": "remote",
+     "prefer": null,
+     "reasoning": null,
+     "route": "pin"
+    },
+    "remote-fast": {
+     "pin": "remote",
+     "prefer": null,
+     "reasoning": "none",
+     "route": "pin"
+    }
+   },
+   "rr_cursor": 0,
+   "waiting": 0
+  },
+  "status_before": {
+   "backends": [
+    {
+     "configured_context_budget": 172032,
+     "context_budget": 98304,
+     "fast_method": "reasoning-effort",
+     "healthy": true,
+     "inflight": 0,
+     "inflight_tokens": 0,
+     "limit": 1,
+     "model": "local-model",
+     "name": "local",
+     "suppresses_reasoning": true
+    },
+    {
+     "configured_context_budget": 150016,
+     "context_budget": 65536,
+     "fast_method": "reasoning-effort",
+     "healthy": true,
+     "inflight": 0,
+     "inflight_tokens": 0,
+     "limit": 2,
+     "model": "remote-model",
+     "name": "remote",
+     "suppresses_reasoning": true
+    }
+   ],
+   "policies": {
+    "balanced": {
+     "pin": null,
+     "prefer": "local",
+     "reasoning": null,
+     "route": "least-busy"
+    },
+    "balanced-fast": {
+     "pin": null,
+     "prefer": "local",
+     "reasoning": "none",
+     "route": "least-busy"
+    },
+    "balanced-remote": {
+     "pin": null,
+     "prefer": "remote",
+     "reasoning": null,
+     "route": "least-busy"
+    },
+    "balanced-remote-fast": {
+     "pin": null,
+     "prefer": "remote",
+     "reasoning": "none",
+     "route": "least-busy"
+    },
+    "balanced-rr": {
+     "pin": null,
+     "prefer": null,
+     "reasoning": null,
+     "route": "round-robin"
+    },
+    "balanced-rr-fast": {
+     "pin": null,
+     "prefer": null,
+     "reasoning": "none",
+     "route": "round-robin"
+    },
+    "local": {
+     "pin": "local",
+     "prefer": null,
+     "reasoning": null,
+     "route": "pin"
+    },
+    "local-fast": {
+     "pin": "local",
+     "prefer": null,
+     "reasoning": "none",
+     "route": "pin"
+    },
+    "remote": {
+     "pin": "remote",
+     "prefer": null,
+     "reasoning": null,
+     "route": "pin"
+    },
+    "remote-fast": {
+     "pin": "remote",
+     "prefer": null,
+     "reasoning": "none",
+     "route": "pin"
+    }
+   },
+   "rr_cursor": 0,
+   "waiting": 0
+  },
+  "v1_models": {
+   "data": [
+    {
+     "id": "local",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "local-fast",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "balanced",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "balanced-fast",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "remote",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "remote-fast",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "balanced-remote",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "balanced-remote-fast",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "balanced-rr",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "balanced-rr-fast",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    }
+   ],
+   "object": "list"
+  }
+ },
+ "path2_prefill": {
+  "posts": [
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-remote",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"remote-model\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-remote",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"remote-model\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-remote",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"remote-model\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "assistant-prefill"
+    },
+    "policy": "balanced-remote-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"<think>\\n\\n</think>\\n\\n\"}], \"max_tokens\": 50, \"model\": \"remote-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "assistant-prefill"
+    },
+    "policy": "balanced-remote-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"<think>\\n\\n</think>\\n\\n\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"remote-model\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-remote-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-rr",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-rr",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"remote-model\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-rr",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "assistant-prefill"
+    },
+    "policy": "balanced-rr-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"<think>\\n\\n</think>\\n\\n\"}], \"max_tokens\": 50, \"model\": \"remote-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-rr-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-rr-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "local",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "local",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "local",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "local-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "local-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "local-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "remote",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"remote-model\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "remote",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"remote-model\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "remote",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"remote-model\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "assistant-prefill"
+    },
+    "policy": "remote-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"<think>\\n\\n</think>\\n\\n\"}], \"max_tokens\": 50, \"model\": \"remote-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "assistant-prefill"
+    },
+    "policy": "remote-fast",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"<think>\\n\\n</think>\\n\\n\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"remote-model\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": "{\"error\": {\"message\": \"policy 'remote-fast' requires reasoning suppression, and no backend it may use can suppress this request (remote: the request already ends with an assistant message, and an assistant-prefill engine cannot append its own) \\u2014 use its reasoning twin, or give the backend a fast method (suppresses_reasoning = true for a runtime that honours reasoning_effort=none, or suppression = \\\"assistant-prefill\\\")\"}}",
+    "body": "tail",
+    "code": 400,
+    "headers": {},
+    "policy": "remote-fast",
+    "refit_header": false,
+    "upstream": null
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "<none>",
+    "refit_header": false,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": "{\"error\": {\"message\": \"unknown model 'nope'; expected one of ['balanced', 'balanced-fast', 'balanced-remote', 'balanced-remote-fast', 'balanced-rr', 'balanced-rr-fast', 'local', 'local-fast', 'remote', 'remote-fast']\"}}",
+    "body": "plain",
+    "code": 400,
+    "headers": {},
+    "policy": "nope",
+    "refit_header": false,
+    "upstream": null
+   },
+   {
+    "answer": "{\"error\": {\"message\": \"prompt ~10,000,001 tokens exceeds every backend's capacity (largest is 150,016); reduce context or compact\"}}",
+    "body": "huge",
+    "code": 413,
+    "headers": {},
+    "policy": "balanced",
+    "refit_header": false,
+    "upstream": null
+   },
+   {
+    "answer": "{\"error\": {\"message\": \"prompt ~10,000,001 tokens exceeds every backend's capacity (largest is 150,016); reduce context or compact\"}}",
+    "body": "huge",
+    "code": 413,
+    "headers": {},
+    "policy": "local",
+    "refit_header": false,
+    "upstream": null
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-remote",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"remote-model\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-remote",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"remote-model\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-remote",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"remote-model\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "assistant-prefill"
+    },
+    "policy": "balanced-remote-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"<think>\\n\\n</think>\\n\\n\"}], \"max_tokens\": 50, \"model\": \"remote-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "assistant-prefill"
+    },
+    "policy": "balanced-remote-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"<think>\\n\\n</think>\\n\\n\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"remote-model\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-remote-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-rr",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"remote-model\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-rr",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "balanced-rr",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"remote-model\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-rr-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "assistant-prefill"
+    },
+    "policy": "balanced-rr-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"<think>\\n\\n</think>\\n\\n\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"remote-model\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "round-robin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "balanced-rr-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "local",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "local",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "local",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "local-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "local-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "reasoning-effort"
+    },
+    "policy": "local-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"local-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "remote",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"remote-model\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "remote",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"low\", \"temperature\": 0.2, \"stream\": false, \"model\": \"remote-model\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tail",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "remote",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"Sure,\"}], \"max_tokens\": 30, \"model\": \"remote-model\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "assistant-prefill"
+    },
+    "policy": "remote-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"<think>\\n\\n</think>\\n\\n\"}], \"max_tokens\": 50, \"model\": \"remote-model\", \"reasoning_effort\": \"none\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": null,
+    "body": "tools",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "remote",
+     "X-Balancer-Policy": "pin",
+     "X-Balancer-Suppression": "assistant-prefill"
+    },
+    "policy": "remote-fast",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}, {\"role\": \"assistant\", \"content\": \"<think>\\n\\n</think>\\n\\n\"}], \"max_tokens\": 70, \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"search\", \"parameters\": {}}}], \"reasoning_effort\": \"none\", \"temperature\": 0.2, \"stream\": false, \"model\": \"remote-model\"}",
+      "engine": "remote",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": "{\"error\": {\"message\": \"policy 'remote-fast' requires reasoning suppression, and no backend it may use can suppress this request (remote: the request already ends with an assistant message, and an assistant-prefill engine cannot append its own) \\u2014 use its reasoning twin, or give the backend a fast method (suppresses_reasoning = true for a runtime that honours reasoning_effort=none, or suppression = \\\"assistant-prefill\\\")\"}}",
+    "body": "tail",
+    "code": 400,
+    "headers": {},
+    "policy": "remote-fast",
+    "refit_header": true,
+    "upstream": null
+   },
+   {
+    "answer": null,
+    "body": "plain",
+    "code": 200,
+    "headers": {
+     "X-Balancer-Backend": "local",
+     "X-Balancer-Policy": "least-busy",
+     "X-Balancer-Suppression": "none"
+    },
+    "policy": "<none>",
+    "refit_header": true,
+    "upstream": [
+     {
+      "body": "{\"messages\": [{\"role\": \"system\", \"content\": \"s\"}, {\"role\": \"user\", \"content\": \"q \\u00e9\"}], \"max_tokens\": 50, \"model\": \"local-model\"}",
+      "engine": "local",
+      "headers": [
+       "accept-encoding",
+       "connection",
+       "content-length",
+       "content-type",
+       "user-agent"
+      ],
+      "path": "/v1/chat/completions"
+     }
+    ]
+   },
+   {
+    "answer": "{\"error\": {\"message\": \"unknown model 'nope'; expected one of ['balanced', 'balanced-fast', 'balanced-remote', 'balanced-remote-fast', 'balanced-rr', 'balanced-rr-fast', 'local', 'local-fast', 'remote', 'remote-fast']\"}}",
+    "body": "plain",
+    "code": 400,
+    "headers": {},
+    "policy": "nope",
+    "refit_header": true,
+    "upstream": null
+   },
+   {
+    "answer": "{\"error\": {\"message\": \"prompt ~10,000,001 tokens exceeds every backend's capacity (largest is 150,016); reduce context or compact\"}}",
+    "body": "huge",
+    "code": 413,
+    "headers": {},
+    "policy": "balanced",
+    "refit_header": true,
+    "upstream": null
+   },
+   {
+    "answer": "{\"error\": {\"message\": \"prompt ~10,000,001 tokens exceeds every backend's capacity (largest is 150,016); reduce context or compact\"}}",
+    "body": "huge",
+    "code": 413,
+    "headers": {},
+    "policy": "local",
+    "refit_header": true,
+    "upstream": null
+   }
+  ],
+  "status_after": {
+   "backends": [
+    {
+     "configured_context_budget": 172032,
+     "context_budget": 98304,
+     "fast_method": "reasoning-effort",
+     "healthy": true,
+     "inflight": 0,
+     "inflight_tokens": 0,
+     "limit": 1,
+     "model": "local-model",
+     "name": "local",
+     "suppresses_reasoning": true
+    },
+    {
+     "configured_context_budget": 150016,
+     "context_budget": 150016,
+     "fast_method": "assistant-prefill",
+     "healthy": true,
+     "inflight": 0,
+     "inflight_tokens": 0,
+     "limit": 1,
+     "model": "remote-model",
+     "name": "remote",
+     "suppresses_reasoning": false
+    }
+   ],
+   "policies": {
+    "balanced": {
+     "pin": null,
+     "prefer": "local",
+     "reasoning": null,
+     "route": "least-busy"
+    },
+    "balanced-fast": {
+     "pin": null,
+     "prefer": "local",
+     "reasoning": "none",
+     "route": "least-busy"
+    },
+    "balanced-remote": {
+     "pin": null,
+     "prefer": "remote",
+     "reasoning": null,
+     "route": "least-busy"
+    },
+    "balanced-remote-fast": {
+     "pin": null,
+     "prefer": "remote",
+     "reasoning": "none",
+     "route": "least-busy"
+    },
+    "balanced-rr": {
+     "pin": null,
+     "prefer": null,
+     "reasoning": null,
+     "route": "round-robin"
+    },
+    "balanced-rr-fast": {
+     "pin": null,
+     "prefer": null,
+     "reasoning": "none",
+     "route": "round-robin"
+    },
+    "local": {
+     "pin": "local",
+     "prefer": null,
+     "reasoning": null,
+     "route": "pin"
+    },
+    "local-fast": {
+     "pin": "local",
+     "prefer": null,
+     "reasoning": "none",
+     "route": "pin"
+    },
+    "remote": {
+     "pin": "remote",
+     "prefer": null,
+     "reasoning": null,
+     "route": "pin"
+    },
+    "remote-fast": {
+     "pin": "remote",
+     "prefer": null,
+     "reasoning": "none",
+     "route": "pin"
+    }
+   },
+   "rr_cursor": 1,
+   "waiting": 0
+  },
+  "status_before": {
+   "backends": [
+    {
+     "configured_context_budget": 172032,
+     "context_budget": 98304,
+     "fast_method": "reasoning-effort",
+     "healthy": true,
+     "inflight": 0,
+     "inflight_tokens": 0,
+     "limit": 1,
+     "model": "local-model",
+     "name": "local",
+     "suppresses_reasoning": true
+    },
+    {
+     "configured_context_budget": 150016,
+     "context_budget": 150016,
+     "fast_method": "assistant-prefill",
+     "healthy": true,
+     "inflight": 0,
+     "inflight_tokens": 0,
+     "limit": 1,
+     "model": "remote-model",
+     "name": "remote",
+     "suppresses_reasoning": false
+    }
+   ],
+   "policies": {
+    "balanced": {
+     "pin": null,
+     "prefer": "local",
+     "reasoning": null,
+     "route": "least-busy"
+    },
+    "balanced-fast": {
+     "pin": null,
+     "prefer": "local",
+     "reasoning": "none",
+     "route": "least-busy"
+    },
+    "balanced-remote": {
+     "pin": null,
+     "prefer": "remote",
+     "reasoning": null,
+     "route": "least-busy"
+    },
+    "balanced-remote-fast": {
+     "pin": null,
+     "prefer": "remote",
+     "reasoning": "none",
+     "route": "least-busy"
+    },
+    "balanced-rr": {
+     "pin": null,
+     "prefer": null,
+     "reasoning": null,
+     "route": "round-robin"
+    },
+    "balanced-rr-fast": {
+     "pin": null,
+     "prefer": null,
+     "reasoning": "none",
+     "route": "round-robin"
+    },
+    "local": {
+     "pin": "local",
+     "prefer": null,
+     "reasoning": null,
+     "route": "pin"
+    },
+    "local-fast": {
+     "pin": "local",
+     "prefer": null,
+     "reasoning": "none",
+     "route": "pin"
+    },
+    "remote": {
+     "pin": "remote",
+     "prefer": null,
+     "reasoning": null,
+     "route": "pin"
+    },
+    "remote-fast": {
+     "pin": "remote",
+     "prefer": null,
+     "reasoning": "none",
+     "route": "pin"
+    }
+   },
+   "rr_cursor": 0,
+   "waiting": 0
+  },
+  "v1_models": {
+   "data": [
+    {
+     "id": "local",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "local-fast",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "balanced",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "balanced-fast",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "remote",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "remote-fast",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "balanced-remote",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "balanced-remote-fast",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "balanced-rr",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    },
+    {
+     "id": "balanced-rr-fast",
+     "object": "model",
+     "owned_by": "igorlm-balancer"
+    }
+   ],
+   "object": "list"
+  }
+ }
+}

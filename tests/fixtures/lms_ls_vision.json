@@ -1,0 +1,42 @@
+[
+ {
+  "type": "llm",
+  "modelKey": "qwen3-vl-4b-instruct",
+  "format": "gguf",
+  "displayName": "Qwen3 VL 4B Instruct",
+  "publisher": "lmstudio-community",
+  "path": "lmstudio-community/Qwen3-VL-4B-Instruct-GGUF/Qwen3-VL-4B-Instruct-Q4_K_M.gguf",
+  "sizeBytes": 3333461728,
+  "indexedModelIdentifier": "lmstudio-community/Qwen3-VL-4B-Instruct-GGUF/Qwen3-VL-4B-Instruct-Q4_K_M.gguf",
+  "deviceIdentifier": null,
+  "paramsString": "4B",
+  "architecture": "qwen3vl",
+  "quantization": {
+   "name": "Q4_K_M",
+   "bits": 4
+  },
+  "vision": true,
+  "trainedForToolUse": true,
+  "maxContextLength": 262144
+ },
+ {
+  "type": "llm",
+  "modelKey": "qwen3-vl-4b-instruct",
+  "format": "gguf",
+  "displayName": "Qwen3 VL 4B Instruct",
+  "publisher": "lmstudio-community",
+  "path": "0123456789abcdef0123456789abcdef:lmstudio-community/Qwen3-VL-4B-Instruct-GGUF/Qwen3-VL-4B-Instruct-Q4_K_M.gguf",
+  "sizeBytes": 3333461728,
+  "indexedModelIdentifier": "0123456789abcdef0123456789abcdef:lmstudio-community/Qwen3-VL-4B-Instruct-GGUF/Qwen3-VL-4B-Instruct-Q4_K_M.gguf",
+  "deviceIdentifier": "0123456789abcdef0123456789abcdef",
+  "paramsString": "4B",
+  "architecture": "qwen3vl",
+  "quantization": {
+   "name": "Q4_K_M",
+   "bits": 4
+  },
+  "vision": true,
+  "trainedForToolUse": true,
+  "maxContextLength": 262144
+ }
+]
