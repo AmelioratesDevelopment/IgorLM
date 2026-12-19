@@ -25,6 +25,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 
 from igorlm import update_result as ur
+from igorlm.hostos import locks
 from igorlm.release import activate as act
 from igorlm.release import channel as ch
 from igorlm.release import check as chk
@@ -90,12 +91,7 @@ def single_flight(lay: lo.Layout) -> Iterator[bool]:
     os.makedirs(lay.root, exist_ok=True)
     with open(lay.lock_file, "a+b") as f:
         try:
-            if sys.platform.startswith("win"):
-                import msvcrt
-                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locks.acquire(f.fileno())
         except OSError:
             yield False
             return

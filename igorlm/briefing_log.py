@@ -23,10 +23,12 @@ only package module it imports.
 """
 import collections
 import datetime
-import fcntl
 import json
 import os
 import time
+
+from igorlm.hostos import files as hostfiles
+from igorlm.hostos import locks
 
 LOG_NAME = "subagent-briefing.log"
 SINCE_NAME = "subagent-briefing.since"
@@ -93,7 +95,7 @@ def record(inp, briefed, why, now=None):
 
 def _open_log(path):
     """A private append-only descriptor on the log, created when absent."""
-    return os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, MODE)
+    return hostfiles.open_append(path, MODE)
 
 
 def _same_file(path, fd):
@@ -112,14 +114,14 @@ def _rotate(path, fd):
     the file already renamed, rotates nothing; a line written to the old file survives in
     `.1`, so no line is ever lost."""
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        locks.acquire(fd)
     except OSError:
         return fd
     try:
         if _same_file(path, fd) and os.fstat(fd).st_size >= ROTATE_BYTES:
-            os.replace(path, path + ".1")
+            hostfiles.replace(path, path + ".1")
     finally:
-        fcntl.flock(fd, fcntl.LOCK_UN)
+        locks.release(fd)
     fresh = _open_log(path)          # opened first: if this raises, the caller still owns fd
     os.close(fd)
     return fresh
@@ -133,7 +135,7 @@ def _mark_since(state, day):
         return
     tmp = f"{path}.{os.getpid()}.tmp"
     try:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, MODE)
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | hostfiles.O_BINARY, MODE)
         try:
             os.write(fd, (day + "\n").encode())
         finally:

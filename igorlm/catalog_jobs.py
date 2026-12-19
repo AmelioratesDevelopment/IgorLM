@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import contextlib
 import datetime
-import fcntl
 import hashlib
 import http.client
 import json
@@ -57,6 +56,7 @@ from igorlm import briefing_log
 from igorlm import catalog
 from igorlm import lmstudio_locate
 from igorlm import statefile
+from igorlm.hostos import locks
 
 IDLE, CHECKING, DOWNLOADING, VERIFYING = "idle", "checking", "downloading", "verifying"
 VERIFIED, FAILED, INTERRUPTED = "verified", "failed", "interrupted"
@@ -632,7 +632,7 @@ class Runner:
             raise Unwritable(f"the state directory is not writable: {folder} "
                              f"({e.strerror or e})") from e
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locks.acquire(fd)
         except OSError:
             os.close(fd)
             return None
@@ -648,7 +648,7 @@ class Runner:
         except OSError:
             return False
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locks.acquire(fd)
         except OSError:
             return False
         finally:

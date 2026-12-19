@@ -44,7 +44,10 @@ DOCTRINE = os.path.join(ROOT, "docs", "claude-instructions.md")
 SEVEN_TOOLS = ("locate", "digest", "search", "run_and_digest", "clew_digest", "clew_explore",
                "describe_image")
 FIELDS = {"ts", "agent_type", "agent_id", "session_id", "briefed", "why"}
-STDLIB_OK = {"collections", "datetime", "errno", "fcntl", "json", "os", "socket", "sys", "time"}
+STDLIB_OK = {"collections", "datetime", "errno", "fcntl", "json", "os", "socket", "sys", "time",
+             "msvcrt", "_winapi"}       # the last two: the host layer's Windows half (stdlib)
+# The part of igorlm/hostos the log module imports: what differs between Linux and Windows.
+HOST_LAYER = ("igorlm/hostos/__init__.py", "igorlm/hostos/files.py", "igorlm/hostos/locks.py")
 
 
 def _start_stub_daemon():
@@ -121,7 +124,7 @@ def _load_hook_module():
 def _layout(tmp, doc_text):
     """A throwaway checkout holding the real hook and log module and a doc of our choice,
     so the missing/empty/oversized-doc paths run the real code (EC-2, EC-9)."""
-    for rel in ("igorlm/__init__.py", "igorlm/briefing_log.py",
+    for rel in ("igorlm/__init__.py", "igorlm/briefing_log.py", *HOST_LAYER,
                 "igorlm/gates/subagent_brief.py"):
         dst = os.path.join(tmp, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -446,8 +449,13 @@ def t17_the_hook_is_fast_and_imports_only_the_stdlib_and_its_log():
     igorlm.briefing_log only, and that module the stdlib only."""
     hook_imports = _imports(HOOK) - {"igorlm.briefing_log"}
     assert hook_imports <= STDLIB_OK, f"hook imports beyond the stdlib: {hook_imports - STDLIB_OK}"
-    log_imports = _imports(os.path.join(ROOT, "igorlm", "briefing_log.py"))
+    host = {"igorlm.hostos", "igorlm.hostos.files", "igorlm.hostos.locks",
+            "igorlm.hostos.WINDOWS"}
+    log_imports = _imports(os.path.join(ROOT, "igorlm", "briefing_log.py")) - host
     assert log_imports <= STDLIB_OK, f"briefing_log imports: {log_imports - STDLIB_OK}"
+    for rel in HOST_LAYER:                           # the host layer itself: the stdlib only
+        layer_imports = _imports(os.path.join(ROOT, rel)) - host
+        assert layer_imports <= STDLIB_OK, f"{rel} imports: {layer_imports - STDLIB_OK}"
     sock, port = _start_stub_daemon()
     try:
         with tempfile.TemporaryDirectory() as home:

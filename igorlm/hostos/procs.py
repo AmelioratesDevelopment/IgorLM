@@ -1,0 +1,474 @@
+"""Facts about processes, and ending them: what /proc and signals give IgorLM on Linux, with
+the same answers from the Windows API.
+
+Facts (each is None, or empty, when the process is gone or may not be read: never a guess):
+
+  me()                 this user's identity, to compare with owner()
+  owner(pid)           the identity of the user `pid` runs as
+  alive(pid)           whether `pid` names a process that has not exited
+  exe(pid)             the absolute path of the program `pid` runs
+  cmdline(pid)         its argument list
+  parent(pid)          its parent's pid
+  started(pid)         when it started: an opaque value that is equal for the same process and
+                       differs for another process that later got the same pid
+  pids()               every pid on the machine
+  children(pid)        the pids whose parent is `pid`
+  memory()             Memory(total, available, swap_free), in bytes
+
+Ending processes:
+
+  terminate(pid)       ask `pid` to stop (SIGTERM | TerminateProcess: Windows has no polite
+                       signal for a process without a window, so there it is immediate)
+  kill(pid)            stop `pid` now (SIGKILL | TerminateProcess)
+  group_kwargs()       Popen keyword arguments that make the child the head of its own group
+  kill_group(proc)     stop a Popen started with group_kwargs(), and everything it started
+
+Identity. `me()` and `owner()` return a value to compare with ==, nothing else: a numeric uid
+on Linux, a SID string on Windows. `exe()` paths compare through same_exe(), which resolves
+links and, on Windows, ignores case.
+
+Stdlib only (ctypes on Windows; no pywin32, no psutil): the gates and `igorlmctl` import it.
+"""
+import collections
+import os
+import signal
+import subprocess
+
+from igorlm.hostos import WINDOWS
+
+Memory = collections.namedtuple("Memory", "total available swap_free")
+KILLED_EXIT = 137            # the exit code kill() gives a process on Windows (128 + SIGKILL)
+DELETED = " (deleted)"       # Linux marks the exe link of a program replaced on disk
+
+
+def valid_pid(pid):
+    """True for a positive int (a bool is not a pid)."""
+    return isinstance(pid, int) and not isinstance(pid, bool) and pid > 0
+
+
+def same_exe(a, b):
+    """Whether two executable paths name the same program file: links resolved, and compared
+    as this system compares file names (case ignored on Windows)."""
+    if not a or not b:
+        return False
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
+def stat_parent(stat_text):
+    """The parent pid in a Linux /proc/<pid>/stat line, or None. The process name (field 2)
+    may hold spaces and brackets, so the fields are counted from the LAST ')'. Pure."""
+    try:
+        return int(stat_text.rsplit(")", 1)[1].split()[1]) or None
+    except (IndexError, ValueError, AttributeError):
+        return None
+
+
+def stat_started(stat_text):
+    """The start time (clock ticks since boot, field 22) in a Linux /proc/<pid>/stat line, or
+    None. Pure."""
+    try:
+        return int(stat_text.rsplit(")", 1)[1].split()[19])
+    except (IndexError, ValueError, AttributeError):
+        return None
+
+
+if WINDOWS:
+    import ctypes
+    from ctypes import wintypes
+
+    _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _adv = ctypes.WinDLL("advapi32", use_last_error=True)
+    _ntdll = ctypes.WinDLL("ntdll")
+    _shell = ctypes.WinDLL("shell32", use_last_error=True)
+
+    _QUERY_LIMITED = 0x1000              # PROCESS_QUERY_LIMITED_INFORMATION
+    _TERMINATE = 0x0001                  # PROCESS_TERMINATE
+    _SYNCHRONIZE = 0x00100000
+    _STILL_ACTIVE = 259
+    _TOKEN_QUERY = 0x0008
+    _TOKEN_USER = 1                      # TokenUser
+    _SNAP_PROCESS = 0x00000002           # TH32CS_SNAPPROCESS
+    _INVALID_HANDLE = wintypes.HANDLE(-1).value
+    _CMDLINE_CLASS = 60                  # ProcessCommandLineInformation (Windows 8.1 and later)
+    _WAIT_TIMEOUT = 0x102
+
+    class _ProcessEntry(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_void_p),
+                    ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", wintypes.LONG), ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", wintypes.WCHAR * 260)]
+
+    class _MemoryStatus(ctypes.Structure):
+        _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD),
+                    ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+    class _UnicodeString(ctypes.Structure):
+        _fields_ = [("Length", wintypes.USHORT), ("MaximumLength", wintypes.USHORT),
+                    ("Buffer", ctypes.c_void_p)]
+
+    _k32.OpenProcess.restype = wintypes.HANDLE
+    _k32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    _k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    _k32.GetCurrentProcess.restype = wintypes.HANDLE
+    _k32.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    _k32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    _k32.WaitForSingleObject.restype = wintypes.DWORD
+    _k32.TerminateProcess.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    _k32.QueryFullProcessImageNameW.argtypes = (wintypes.HANDLE, wintypes.DWORD,
+                                                wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD))
+    _k32.GetProcessTimes.argtypes = (wintypes.HANDLE,) + (ctypes.POINTER(wintypes.FILETIME),) * 4
+    _k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    _k32.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
+    _k32.Process32FirstW.argtypes = (wintypes.HANDLE, ctypes.POINTER(_ProcessEntry))
+    _k32.Process32NextW.argtypes = (wintypes.HANDLE, ctypes.POINTER(_ProcessEntry))
+    _k32.GlobalMemoryStatusEx.argtypes = (ctypes.POINTER(_MemoryStatus),)
+    _k32.LocalFree.argtypes = (ctypes.c_void_p,)
+    _adv.OpenProcessToken.argtypes = (wintypes.HANDLE, wintypes.DWORD,
+                                      ctypes.POINTER(wintypes.HANDLE))
+    _adv.GetTokenInformation.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                         wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+    _adv.ConvertSidToStringSidW.argtypes = (ctypes.c_void_p, ctypes.POINTER(wintypes.LPWSTR))
+    _ntdll.NtQueryInformationProcess.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                                 wintypes.ULONG, ctypes.POINTER(wintypes.ULONG))
+    _ntdll.NtQueryInformationProcess.restype = ctypes.c_long
+    _shell.CommandLineToArgvW.restype = ctypes.POINTER(wintypes.LPWSTR)
+    _shell.CommandLineToArgvW.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int))
+
+    class _Handle:
+        """A process handle opened with `access`, closed on exit; None when it cannot be
+        opened (no such process, or not ours to open)."""
+
+        def __init__(self, pid, access=_QUERY_LIMITED | _SYNCHRONIZE):
+            self.pid, self.access, self.handle = pid, access, None
+
+        def __enter__(self):
+            if valid_pid(self.pid):
+                self.handle = _k32.OpenProcess(self.access, False, self.pid) or None
+            return self.handle
+
+        def __exit__(self, *exc):
+            if self.handle:
+                _k32.CloseHandle(self.handle)
+            return False
+
+    def _running(handle):
+        """Whether the process behind an open handle has not exited. A handle keeps an exited
+        process's pid reserved, so "it opened" alone does not mean alive."""
+        return _k32.WaitForSingleObject(handle, 0) == _WAIT_TIMEOUT
+
+    def _token_sid(process_handle):
+        token = wintypes.HANDLE()
+        if not _adv.OpenProcessToken(process_handle, _TOKEN_QUERY, ctypes.byref(token)):
+            return None
+        try:
+            size = wintypes.DWORD()
+            _adv.GetTokenInformation(token, _TOKEN_USER, None, 0, ctypes.byref(size))
+            buf = ctypes.create_string_buffer(size.value)
+            if not _adv.GetTokenInformation(token, _TOKEN_USER, buf, size, ctypes.byref(size)):
+                return None
+            sid = ctypes.cast(buf, ctypes.POINTER(ctypes.c_void_p))[0]     # TOKEN_USER.User.Sid
+            text = wintypes.LPWSTR()
+            if not _adv.ConvertSidToStringSidW(sid, ctypes.byref(text)):
+                return None
+            try:
+                return text.value
+            finally:
+                _k32.LocalFree(text)
+        finally:
+            _k32.CloseHandle(token)
+
+    def me():
+        """This user's identity (a SID string)."""
+        return _token_sid(_k32.GetCurrentProcess())
+
+    def owner(pid):
+        """The identity of the user `pid` runs as, or None."""
+        with _Handle(pid) as h:
+            return _token_sid(h) if h and _running(h) else None
+
+    def alive(pid):
+        """Whether `pid` names a process that has not exited. A process this user may not
+        open at all (a protected system process) still counts as alive."""
+        if not valid_pid(pid):
+            return False
+        with _Handle(pid) as h:
+            if h:
+                return _running(h)
+        return ctypes.get_last_error() == 5 and pid in _snapshot()       # ERROR_ACCESS_DENIED
+
+    def exe(pid):
+        """The absolute path of the program `pid` runs, or None."""
+        with _Handle(pid) as h:
+            if not h or not _running(h):
+                return None
+            size = wintypes.DWORD(32768)
+            buf = ctypes.create_unicode_buffer(size.value)
+            if not _k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
+                return None
+            return buf.value or None
+
+    def cmdline(pid):
+        """The argument list of `pid`, or None."""
+        with _Handle(pid) as h:
+            if not h or not _running(h):
+                return None
+            need = wintypes.ULONG()
+            _ntdll.NtQueryInformationProcess(h, _CMDLINE_CLASS, None, 0, ctypes.byref(need))
+            if not need.value:
+                return None
+            buf = ctypes.create_string_buffer(need.value)
+            if _ntdll.NtQueryInformationProcess(h, _CMDLINE_CLASS, buf, need,
+                                                ctypes.byref(need)) != 0:
+                return None
+            ustr = _UnicodeString.from_buffer(buf)
+            text = ctypes.wstring_at(ustr.Buffer, ustr.Length // 2) if ustr.Buffer else ""
+        return _split(text)
+
+    def _split(text):
+        """A Windows command line as its arguments (the system's own rules)."""
+        if not text.strip():
+            return []
+        count = ctypes.c_int()
+        argv = _shell.CommandLineToArgvW(text, ctypes.byref(count))
+        if not argv:
+            return None
+        try:
+            return [argv[i] for i in range(count.value)]
+        finally:
+            _k32.LocalFree(argv)
+
+    def _snapshot():
+        """{pid: parent pid} of every process."""
+        snap = _k32.CreateToolhelp32Snapshot(_SNAP_PROCESS, 0)
+        if not snap or snap == _INVALID_HANDLE:
+            return {}
+        try:
+            entry = _ProcessEntry()
+            entry.dwSize = ctypes.sizeof(_ProcessEntry)
+            found = {}
+            more = _k32.Process32FirstW(snap, ctypes.byref(entry))
+            while more:
+                if entry.th32ProcessID:
+                    found[entry.th32ProcessID] = entry.th32ParentProcessID
+                more = _k32.Process32NextW(snap, ctypes.byref(entry))
+            return found
+        finally:
+            _k32.CloseHandle(snap)
+
+    def pids():
+        """Every pid on the machine, sorted."""
+        return sorted(_snapshot())
+
+    def started(pid):
+        """When `pid` started (100 ns ticks since 1601), or None."""
+        with _Handle(pid) as h:
+            if not h or not _running(h):
+                return None
+            times = [wintypes.FILETIME() for _ in range(4)]
+            if not _k32.GetProcessTimes(h, *[ctypes.byref(t) for t in times]):
+                return None
+            return (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
+
+    def parent(pid):
+        """The parent's pid, or None. Windows keeps the number even after the parent has
+        exited and the number was given to another process, so a parent that started after
+        its child is not that child's parent and reads as None."""
+        ppid = _snapshot().get(pid) if valid_pid(pid) else None
+        if not ppid:
+            return None
+        born, parent_born = started(pid), started(ppid)
+        if born is not None and parent_born is not None and parent_born > born:
+            return None
+        return ppid
+
+    def parents():
+        """{pid: parent pid} of every process, from one snapshot. A link to a parent that
+        started after its child (a reused number, see parent()) is left out; a link that
+        cannot be checked, because one side may not be read, is kept."""
+        snap, born, table = _snapshot(), {}, {}
+
+        def when(pid):
+            if pid not in born:
+                born[pid] = started(pid)
+            return born[pid]
+
+        for pid, ppid in snap.items():
+            if not ppid or ppid not in snap:
+                continue
+            child, par = when(pid), when(ppid)
+            if child is None or par is None or par <= child:
+                table[pid] = ppid
+        return table
+
+    def children(pid):
+        """The pids whose parent is `pid` (see parent() for a reused number)."""
+        snap = _snapshot()
+        return sorted(p for p, pp in snap.items() if pp == pid and parent(p) == pid)
+
+    def memory():
+        """Memory(total, available, swap_free) in bytes, or None. `swap_free` is the commit
+        room left beyond physical memory (the page file's share)."""
+        st = _MemoryStatus()
+        st.dwLength = ctypes.sizeof(_MemoryStatus)
+        if not _k32.GlobalMemoryStatusEx(ctypes.byref(st)):
+            return None
+        return Memory(st.ullTotalPhys, st.ullAvailPhys,
+                      max(0, st.ullAvailPageFile - st.ullAvailPhys))
+
+    def _end(pid):
+        with _Handle(pid, _TERMINATE | _SYNCHRONIZE) as h:
+            if not h and ctypes.get_last_error() == 5 and pid in _snapshot():
+                raise PermissionError(f"process {pid} is not this user's to stop")
+            if not h or not _running(h):
+                raise ProcessLookupError(f"no process {pid}")
+            if not _k32.TerminateProcess(h, KILLED_EXIT):
+                raise PermissionError(f"could not stop process {pid}")
+
+    def terminate(pid):
+        """Stop `pid`. Raises ProcessLookupError when it is gone, PermissionError when it is
+        not this user's to stop."""
+        _end(pid)
+
+    def kill(pid):
+        """Stop `pid` now. Raises as terminate() does."""
+        _end(pid)
+
+    def group_kwargs():
+        """Popen keyword arguments that make the child the head of its own process group."""
+        return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+
+    def _descendants(pid):
+        found, todo = [], [pid]
+        while todo:
+            for child in children(todo.pop()):
+                if child not in found:
+                    found.append(child)
+                    todo.append(child)
+        return found
+
+    def kill_group(proc):
+        """Stop a Popen started with group_kwargs() and every process it started. The
+        descendants are listed before the head is stopped, while the parent links exist."""
+        for pid in [*reversed(_descendants(proc.pid)), proc.pid]:
+            try:
+                _end(pid)
+            except OSError:
+                pass
+else:
+    def me():
+        """This user's identity (the numeric uid)."""
+        return os.getuid()
+
+    def owner(pid):
+        """The identity of the user `pid` runs as, or None."""
+        if not valid_pid(pid):
+            return None
+        try:
+            return os.stat(f"/proc/{pid}").st_uid
+        except OSError:
+            return None
+
+    def alive(pid):
+        """Whether `pid` names a process that has not exited."""
+        return valid_pid(pid) and os.path.exists(f"/proc/{pid}")
+
+    def exe(pid):
+        """The absolute path of the program `pid` runs, or None. A program replaced on disk
+        since it started reads as its old path with DELETED appended, as the kernel says."""
+        if not valid_pid(pid):
+            return None
+        try:
+            return os.readlink(f"/proc/{pid}/exe")
+        except OSError:
+            return None
+
+    def cmdline(pid):
+        """The argument list of `pid`, or None."""
+        if not valid_pid(pid):
+            return None
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                raw = f.read()
+        except OSError:
+            return None
+        parts = raw.split(b"\0")
+        if parts and parts[-1] == b"":
+            parts.pop()
+        return [p.decode("utf-8", "surrogateescape") for p in parts]
+
+    def _stat(pid):
+        """The text of /proc/<pid>/stat, or None."""
+        if not valid_pid(pid):
+            return None
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                return f.read()
+        except OSError:
+            return None
+
+    def pids():
+        """Every pid on the machine, sorted."""
+        try:
+            return sorted(int(n) for n in os.listdir("/proc") if n.isdigit())
+        except OSError:
+            return []
+
+    def started(pid):
+        """When `pid` started (clock ticks since boot, field 22 of its stat line), or None."""
+        return stat_started(_stat(pid))
+
+    def parent(pid):
+        """The parent's pid, or None."""
+        return stat_parent(_stat(pid))
+
+    def parents():
+        """{pid: parent pid} of every process that has a parent."""
+        table = {}
+        for pid in pids():
+            ppid = parent(pid)
+            if ppid:
+                table[pid] = ppid
+        return table
+
+    def children(pid):
+        """The pids whose parent is `pid`."""
+        return sorted(p for p, pp in parents().items() if pp == pid)
+
+    def memory():
+        """Memory(total, available, swap_free) in bytes from /proc/meminfo, or None."""
+        try:
+            with open("/proc/meminfo") as f:
+                rows = dict(line.split(":", 1) for line in f if ":" in line)
+            kb = {k: int(v.split()[0]) for k, v in rows.items() if v.split()[:1]}
+            return Memory(kb["MemTotal"] * 1024, kb["MemAvailable"] * 1024,
+                          kb.get("SwapFree", 0) * 1024)
+        except (OSError, KeyError, ValueError):
+            return None
+
+    def terminate(pid):
+        """Ask `pid` to stop (SIGTERM). Raises ProcessLookupError when it is gone,
+        PermissionError when it is not this user's to stop."""
+        os.kill(pid, signal.SIGTERM)
+
+    def kill(pid):
+        """Stop `pid` now (SIGKILL). Raises as terminate() does."""
+        os.kill(pid, signal.SIGKILL)
+
+    def group_kwargs():
+        """Popen keyword arguments that make the child the head of its own process group."""
+        return {"start_new_session": True}
+
+    def kill_group(proc):
+        """Stop a Popen started with group_kwargs() and every process in its group."""
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass

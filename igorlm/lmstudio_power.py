@@ -50,7 +50,6 @@ from __future__ import annotations
 
 import json
 import os
-import signal
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -59,6 +58,7 @@ from typing import NamedTuple
 from igorlm import lmstudio
 from igorlm import lmstudio_locate
 from igorlm import lms_variants
+from igorlm.hostos import procs as hostprocs
 
 GATE_RC = 69                      # server.LMS_GATE_RC: lms not run, LM Studio is not running
 QUIT_WAIT_S = 3.0                 # SIGTERM, then this long before SIGKILL (EC-42). Q-5: no
@@ -68,12 +68,12 @@ POLL_S = 0.2
 PS_TIMEOUT_S = 30.0
 UNLOAD_TIMEOUT_S = 60.0           # each unload, as server._evict_vision bounds it (EC-40)
 DAEMON_DOWN_TIMEOUT_S = 60.0
-HELPER_MARK = b"--type="          # Electron's helper processes (renderer, gpu, zygote ...)
+HELPER_MARK = lmstudio.HELPER_MARK   # Electron's helper processes (renderer, gpu, zygote ...)
 KILL_SETTLE_S = 2.0               # after SIGKILL, this long for the killed to go (frees VRAM)
 BACKENDS = ("extensions", "backends")   # <LM Studio home>/extensions/backends: its engines
 VRAM_QUERY = ("--query-gpu=memory.used", "--format=csv,noheader")
 VRAM_TIMEOUT_S = 5.0
-DELETED = " (deleted)"            # /proc/<pid>/exe of a binary replaced on disk
+DELETED = hostprocs.DELETED       # how Linux marks the exe of a binary replaced on disk
 KIND_APP, KIND_LLMSTER = "desktop-app", "llmster"
 PLAN_VIEW_ONLY, PLAN_APP, PLAN_DAEMON, PLAN_NOT_RUNNING = "view-only", "app", "daemon", "none"
 QUIT, KILLED, NOT_RUNNING_STATE, DAEMON_DOWN = "quit", "killed", "not-running", "daemon-down"
@@ -267,7 +267,8 @@ def is_backend_exe(exe: str, backends: str) -> bool:
     if not exe or not backends:
         return False
     exe = exe[:-len(DELETED)] if exe.endswith(DELETED) else exe
-    return exe.startswith(os.path.join(os.path.realpath(backends), ""))
+    root = os.path.join(os.path.realpath(backends), "")
+    return os.path.normcase(exe).startswith(os.path.normcase(root))
 
 
 def engine_processes(procs: Iterable[Proc], roots: Iterable[int], backends: str,
@@ -426,87 +427,54 @@ def unload_text(done: list[str], failed: list[str], targets: Targets, own: str |
     return "; ".join(parts) + ". The next call that needs a model loads it again."
 
 
-# ---- /proc -------------------------------------------------------------------------------------
-def _ppid(stat_text: str) -> int:
-    """The parent pid from /proc/<pid>/stat (the field after the `(comm)`), 0 when unreadable."""
-    try:
-        return int(stat_text.rsplit(")", 1)[1].split()[1])
-    except (IndexError, ValueError):
-        return 0
-
-
-def _starttime(stat_text: str) -> int | None:
-    """The start time (clock ticks since boot, field 22) from /proc/<pid>/stat, None when
-    unreadable: a pid with another start time is another process."""
-    try:
-        return int(stat_text.rsplit(")", 1)[1].split()[19])
-    except (IndexError, ValueError):
-        return None
-
-
+# ---- processes (igorlm.hostos.procs: /proc on Linux, the Windows API there) ----------------------
 def _started(pid: int) -> int | None:
-    """`pid`'s start time (_starttime of its /proc stat), None when it is gone or unreadable."""
-    try:
-        with open(f"/proc/{pid}/stat") as f:
-            return _starttime(f.read())
-    except OSError:
-        return None
+    """`pid`'s start time, None when it is gone or unreadable: a pid with another start time is
+    another process."""
+    return hostprocs.started(pid)
 
 
-def _proc(pid: int) -> Proc | None:
-    base = f"/proc/{pid}"
-    try:
-        uid = os.stat(base).st_uid
-        exe = os.readlink(base + "/exe")
-        with open(base + "/cmdline", "rb") as f:
-            helper = HELPER_MARK in f.read()
-        with open(base + "/stat") as f:
-            ppid = _ppid(f.read())
-    except OSError:          # gone, a zombie, or another user's: never ours to signal
-        return None
-    return Proc(pid, uid, exe, helper, ppid)
+def _proc(pid: int, ppid: int = 0) -> Proc | None:
+    uid, exe, argv = hostprocs.owner(pid), hostprocs.exe(pid), hostprocs.cmdline(pid)
+    if uid is None or exe is None or argv is None:
+        return None          # gone, a zombie, or another user's: never ours to signal
+    return Proc(pid, uid, exe, any(HELPER_MARK in arg for arg in argv), ppid)
 
 
 def read_procs() -> list[Proc]:
-    """Every process /proc lets this user read (another user's exe is unreadable: skipped)."""
-    try:
-        names = os.listdir("/proc")
-    except OSError:
-        return []
-    procs = (_proc(int(n)) for n in names if n.isdigit())
+    """Every process this user may read (another user's exe is unreadable: skipped)."""
+    parents = hostprocs.parents()
+    procs = (_proc(pid, parents.get(pid, 0)) for pid in hostprocs.pids())
     return [p for p in procs if p is not None]
 
 
 def _still_app(pid: int, exe: str, uid: int) -> bool:
     """`pid` is still `uid`'s process running `exe` (checked again just before a signal, so a
     pid reused by another program is never signalled)."""
-    try:
-        return lmstudio.pid_is(pid, exe) and os.stat(f"/proc/{pid}").st_uid == uid
-    except OSError:
-        return False
+    return lmstudio.pid_is(pid, exe) and hostprocs.owner(pid) == uid
 
 
 def _still_engine(pid: int, started: int | None, backends: str, uid: int) -> bool:
     """`pid` is still the engine first seen (same start time, `started`): `uid`'s process whose
     exe lies under `backends`. A reused pid has another start time and is never signalled."""
-    try:
-        ours = os.stat(f"/proc/{pid}").st_uid == uid
-        exe = os.readlink(f"/proc/{pid}/exe")
-    except OSError:
+    exe = hostprocs.exe(pid)
+    if exe is None or hostprocs.owner(pid) != uid:
         return False
-    return (ours and started is not None and _started(pid) == started
+    return (started is not None and _started(pid) == started
             and is_backend_exe(exe, backends))
 
-
-def _signal(pids: list[int], still: Callable[[int], bool], sig: int) -> list[int]:
-    """Send `sig` to each of `pids` for which `still(pid)` holds just before; the pids
-    signalled."""
+def _signal(pids: list[int], still: Callable[[int], bool], force: bool) -> list[int]:
+    """Ask each of `pids` for which `still(pid)` holds just before to stop (SIGTERM on
+    Linux), or with `force` stop it now (SIGKILL); the pids signalled."""
     sent = []
     for pid in pids:
         if not still(pid):
             continue
         try:
-            os.kill(pid, sig)
+            if force:
+                hostprocs.kill(pid)
+            else:
+                hostprocs.terminate(pid)
         except OSError:      # it ended in between, or is not ours after all
             continue
         sent.append(pid)
@@ -527,7 +495,7 @@ class Power:
                  uid: int | None = None) -> None:
         self.ports = ports
         self.quit_wait_s = quit_wait_s
-        self.uid = os.getuid() if uid is None else uid
+        self.uid = hostprocs.me() if uid is None else uid
         self._lock = threading.Lock()     # one unload or quit at a time; a second is refused
 
     # ---- what runs -------------------------------------------------------------------------
@@ -708,7 +676,7 @@ class Power:
             return is_app(pid) or (pid in engines
                                    and _still_engine(pid, engines[pid], backends, self.uid))
 
-        sent = _signal(pids, is_app, signal.SIGTERM)
+        sent = _signal(pids, is_app, force=False)
         if not sent:
             return {"state": NOT_RUNNING_STATE, "text": "LM Studio had already exited"}
         began = time.monotonic()
@@ -745,7 +713,7 @@ class Power:
                                            f"{_pids(sent)}), but its API still answers after "
                                            f"{self.quit_wait_s:g} s: another LM Studio process "
                                            "serves it"}
-        killed = _signal(targets, is_ours, getattr(signal, "SIGKILL", signal.SIGTERM))
+        killed = _signal(targets, is_ours, force=True)
         settled = self._wait_gone(targets, is_ours, KILL_SETTLE_S, api=False)
         left = [] if settled else [pid for pid in targets if is_ours(pid)]
         return kill_answer(sent, killed, self.quit_wait_s, app_ended=not alive, left=left)

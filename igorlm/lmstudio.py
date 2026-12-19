@@ -35,6 +35,9 @@ import subprocess
 import urllib.parse
 
 from igorlm import lmstudio_owner as _owner
+from igorlm.hostos import procs as hostprocs
+
+HELPER_MARK = "--type="           # Electron's helper processes (renderer, gpu, zygote ...)
 
 UNIT = "igorlm-lmstudio"
 BACKOFF_S = (0, 30, 120, 600, 1800)       # between consecutive failed attempts, capped
@@ -204,12 +207,10 @@ def _as_list(insts):
 
 
 def pid_is(pid, exe):
-    """True iff process `pid` exists and runs `exe` (/proc/<pid>/exe against exe's realpath).
-    A dead, reused or foreign pid, or garbage, is False."""
-    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
-        return False
+    """True iff process `pid` exists and runs `exe` (the program the system says it runs,
+    against exe's realpath). A dead, reused or foreign pid, or garbage, is False."""
     try:
-        return os.readlink(f"/proc/{pid}/exe") == os.path.realpath(exe)
+        return hostprocs.same_exe(hostprocs.exe(pid), exe)
     except (OSError, TypeError, ValueError):
         return False
 
@@ -224,29 +225,27 @@ def lock_pid(home_dir):
     return int(text) if text.isascii() and text.isdigit() else None   # "²".isdigit() is True
 
 
-def _is_main_process(proc_dir, uid, wants):
-    """True iff /proc/<pid> is `uid`'s process running one of `wants`, and not one of
-    Electron's helper processes (`--type=renderer` etc.)."""
-    try:
-        if os.stat(proc_dir).st_uid != uid or os.readlink(proc_dir + "/exe") not in wants:
-            return False
-        with open(proc_dir + "/cmdline", "rb") as f:
-            return b"--type=" not in f.read()
-    except OSError:
+def _is_main_process(pid, uid, wants):
+    """True iff `pid` is `uid`'s process running one of `wants` (program paths as
+    os.path.normcase spells them), and not one of Electron's helper processes
+    (`--type=renderer` etc.). A process whose facts cannot be read is not one."""
+    running = hostprocs.exe(pid)
+    if running is None or os.path.normcase(running) not in wants:
         return False
+    if hostprocs.owner(pid) != uid:
+        return False
+    argv = hostprocs.cmdline(pid)
+    return argv is not None and not any(HELPER_MARK in arg for arg in argv)
 
 
 def scan_pids(exe, uid=None):
     """Pids of this user's main processes running `exe` (a path, or a list of them): the
-    fallback when the pid lock is missing or stale."""
-    uid = os.getuid() if uid is None else uid
-    wants = {os.path.realpath(e) for e in ([exe] if isinstance(exe, str) else exe)}
-    try:
-        entries = os.listdir("/proc")
-    except OSError:
-        return []
-    return sorted(int(n) for n in entries
-                  if n.isdigit() and _is_main_process(f"/proc/{n}", uid, wants))
+    fallback when the pid lock is missing or stale. `uid` is hostos.procs.me()'s kind of
+    value (default: this user)."""
+    uid = hostprocs.me() if uid is None else uid
+    wants = {os.path.normcase(os.path.realpath(e))
+             for e in ([exe] if isinstance(exe, str) else exe)}
+    return [pid for pid in hostprocs.pids() if _is_main_process(pid, uid, wants)]
 
 
 def process_pid(home_dir, insts):
@@ -270,15 +269,14 @@ def stale_lock(home_dir, insts):
     if pid is None:
         return None
     exes = [i["path"] for i in _as_list(insts)]
-    if not os.path.exists(f"/proc/{pid}") or (exes and not any(pid_is(pid, e) for e in exes)):
+    if not hostprocs.alive(pid) or (exes and not any(pid_is(pid, e) for e in exes)):
         return pid
     return None
 
 
 def pid_alive(pid):
     """True iff `pid` is a positive int naming an existing process (any program)."""
-    return isinstance(pid, int) and not isinstance(pid, bool) and pid > 0 \
-        and os.path.exists(f"/proc/{pid}")
+    return hostprocs.alive(pid)
 
 
 def lms_allowed(alive, api_up, launching=False, launch_in_progress=False):

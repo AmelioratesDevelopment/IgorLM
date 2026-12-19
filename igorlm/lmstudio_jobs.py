@@ -48,7 +48,6 @@ the hold and the sequence, wired in server.py and resumed at daemon start. Stdli
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import math
 import os
@@ -67,6 +66,7 @@ from igorlm import lmstudio_busy
 from igorlm import lms_variants
 from igorlm import service_control
 from igorlm import statefile
+from igorlm.hostos import locks
 
 WAITING_IDLE, HOLDING, RUNNING = "waiting-idle", "holding", "running"
 RESTARTING, RELOADING, VERIFYING = "restarting", "reloading", "verifying"
@@ -1142,7 +1142,7 @@ class Runner:
             raise Refused(f"the state directory is not writable: {folder} "
                           f"({e.strerror or e})") from e
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locks.acquire(fd)
         except OSError:
             os.close(fd)
             return None

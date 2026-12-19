@@ -76,6 +76,7 @@ from igorlm import lmstudio_jobs as lj  # noqa: E402
 from igorlm import lmstudio_owner as lo  # noqa: E402
 from igorlm import lmstudio_power as lp  # noqa: E402
 from igorlm import service_control as sc  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
 
 APP = "/opt/LM-Studio/lm-studio"
 ME, OTHER = 1000, 1001
@@ -296,18 +297,19 @@ def fr34_the_quit_answer_names_the_unload_first_and_the_vram_last():
 
 
 def ppid_is_read_after_the_command_name():
-    assert lp._ppid("4242 (lm-studio) S 4100 4242 4242 0 -1") == 4100
-    assert lp._ppid("77 (a) b) c) R 9 1 1") == 9                 # ")" inside the name
-    for bad in ("", "garbage", "1 (x)", "1 (x) S notanumber"):
-        assert lp._ppid(bad) == 0, bad
+    """The parser moved to igorlm/hostos/procs.py with the rest of the /proc reading."""
+    assert hostprocs.stat_parent("4242 (lm-studio) S 4100 4242 4242 0 -1") == 4100
+    assert hostprocs.stat_parent("77 (a) b) c) R 9 1 1") == 9      # ")" inside the name
+    for bad in ("", "garbage", "1 (x)", "1 (x) S notanumber", "1 (x) S 0", None):
+        assert hostprocs.stat_parent(bad) is None, bad
 
 
 def starttime_is_read_after_the_command_name():
     stat = "4242 (llama server) S 4100 4242 4242 0 -1 4194560 1 0 0 0 5 6 0 0 20 0 9 0 987654 1"
-    assert lp._starttime(stat) == 987654                         # field 22: the start tick
-    for bad in ("", "1 (x) S 2", "1 (x) S 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 x"):
-        assert lp._starttime(bad) is None, bad
-
+    assert hostprocs.stat_started(stat) == 987654                 # field 22: the start tick
+    for bad in ("", "1 (x) S 2", "1 (x) S 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 x",
+                None):
+        assert hostprocs.stat_started(bad) is None, bad
 
 def unload_text_names_only_what_was_cut_and_what_failed():
     t = lp.Targets(["a", "b"], ["a", "b"], 2)
@@ -408,7 +410,12 @@ SYSTEMCTL_SITES = {("lmstudio.py", "unit_show"), ("server.py", "_ensure_balancer
 # EC-6), the CPU vision engine a staged bench worker started, named by the STAGED pidfile
 # (_stop_own_vision), and at teardown any process still carrying that stage's
 # IGORLM_BENCH_STAGE mark (_stop_stage_processes; feature_igorlm_bench Tasks 2.1-2.4).
-KILL_SITES = {("lmstudio_power.py", "_signal"), ("server.py", "_stop_own"),
+# igorlm/hostos/procs.py is where a signal is actually sent on Linux (and a process ended on
+# Windows): its terminate, kill and kill_group are the only functions other modules may call
+# to end a process by pid, and a call of one of them is listed here like os.kill itself.
+KILL_SITES = {("hostos/procs.py", "terminate"), ("hostos/procs.py", "kill"),
+              ("hostos/procs.py", "kill_group"),
+              ("lmstudio_power.py", "_signal"), ("server.py", "_stop_own"),
               ("server.py", "_reap_orphans"), ("server.py", "_signal_process"),
               ("clew_state.py", "_stop_probe"), ("dashboard_state.py", "_kill_group"),
               ("lmstudio_jobs.py", "_kill_group"),   # feature_lmstudio_management NFR-4
@@ -420,6 +427,7 @@ KILL_SITES = {("lmstudio_power.py", "_signal"), ("server.py", "_stop_own"),
 
 
 SIGNAL_CALLS = {"kill", "killpg", "send_signal", "pthread_kill"}
+HOST_STOPS = {"terminate", "kill", "kill_group"}     # igorlm.hostos.procs, imported as hostprocs
 
 
 def _is_systemctl(node):
@@ -436,6 +444,8 @@ def _is_signal_call(node):
     if not isinstance(node, ast.Call):
         return False
     f = node.func
+    if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "hostprocs":
+        return f.attr in HOST_STOPS
     if isinstance(f, ast.Attribute):
         return f.attr in SIGNAL_CALLS and not (f.attr == "kill" and not (
             isinstance(f.value, ast.Name) and f.value.id == "os"))
@@ -450,8 +460,8 @@ def _sites():
     systemctl, kills, imports = set(), set(), set()
     pattern = os.path.join(ROOT, "igorlm", "**", "*.py")
     for path in sorted(glob.glob(pattern, recursive=True)):
-        name = os.path.relpath(path, os.path.join(ROOT, "igorlm"))
-        with open(path) as f:
+        name = os.path.relpath(path, os.path.join(ROOT, "igorlm")).replace(os.sep, "/")
+        with open(path, encoding="utf-8") as f:
             tree = ast.parse(f.read(), path)
 
         def visit(node, fn):
@@ -608,8 +618,8 @@ def rt04_every_lms_unload_runs_behind_the_unload_refusal():
     wires."""
     sites = set()
     for path in sorted(glob.glob(os.path.join(ROOT, "igorlm", "**", "*.py"), recursive=True)):
-        name = os.path.relpath(path, os.path.join(ROOT, "igorlm"))
-        with open(path) as f:
+        name = os.path.relpath(path, os.path.join(ROOT, "igorlm")).replace(os.sep, "/")
+        with open(path, encoding="utf-8") as f:
             tree = ast.parse(f.read(), path)
 
         def visit(node, fn, name=name):

@@ -21,13 +21,15 @@ Stdlib only (`igorlmctl` runs it on the system python3).
 import collections
 import contextlib
 import datetime as _dt
-import fcntl
 import hashlib
 import json
 import os
 import shutil
 import tempfile
 import time
+
+from igorlm.hostos import files as hostfiles
+from igorlm.hostos import locks
 
 # How long a consumer waits for another process's lock before running unsaved instead.
 LOCK_TIMEOUT_S = 30.0
@@ -45,7 +47,7 @@ def _acquire(f, timeout):
     deadline = time.monotonic() + timeout
     while True:
         try:
-            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locks.acquire(f.fileno())
             return True
         except BlockingIOError:
             if time.monotonic() >= deadline:
@@ -87,9 +89,9 @@ def _copy(src, dst, mode=None):
     fd, tmp = tempfile.mkstemp(prefix=os.path.basename(dst) + ".", suffix=".tmp", dir=d)
     try:
         with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
-            os.fchmod(out.fileno(), mode)
+            hostfiles.private(out.fileno(), mode)
             shutil.copyfileobj(inp, out)
-        os.replace(tmp, dst)
+        hostfiles.replace(tmp, dst)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
@@ -109,14 +111,13 @@ def _atomic_write(path, write, mode=None, keep_bak=True, makedirs=True):
     done = False
     try:
         with os.fdopen(fd, "w") as f:
-            if mode is not None:
-                os.fchmod(f.fileno(), mode)
+            hostfiles.private(f.fileno(), mode)
             write(f)
             f.flush()
             os.fsync(f.fileno())
         if keep_bak and os.path.exists(path):
             _copy(path, path + ".bak", mode)
-        os.replace(tmp, path)
+        hostfiles.replace(tmp, path)
         done = True
     finally:
         if not done:
@@ -170,7 +171,7 @@ def move_aside(path):
     """Rename a corrupt file to .corrupt-<ts>. The new path, or None if it would not move."""
     dest = f"{path}.corrupt-{_dt.datetime.now().strftime('%Y%m%dT%H%M%S')}"
     try:
-        os.replace(path, dest)
+        hostfiles.replace(path, dest)
     except OSError:
         return None
     return dest
