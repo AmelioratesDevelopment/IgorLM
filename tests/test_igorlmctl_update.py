@@ -57,6 +57,9 @@ UNMARKED = "# Mine\n\n## Prefer Igorlm for token-heavy work\n\nA hand-pasted doc
 # igorlm/integration.py and what it imports: enough to read the wiring mode in a fake checkout.
 INTEGRATION_MODULES = ("__init__.py", "integration.py", "setting.py", "briefing_log.py",
                        "statefile.py", "version.py",
+                       # the host layer briefing_log and statefile lock and write through
+                       os.path.join("hostos", "__init__.py"), os.path.join("hostos", "files.py"),
+                       os.path.join("hostos", "locks.py"),
                        # integration.REPO is release.layout's stable root (feature_release_updates)
                        "release/__init__.py", "release/layout.py", "release/state.py",
                        "release/tree.py", "release/atomic.py")
