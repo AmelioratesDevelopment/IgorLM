@@ -23,6 +23,7 @@ install.sh
 requirements*.txt
 requirements.lock
 run-tests.sh
+run-tests.cmd
 README.md
 LICENSE
 SECURITY.md

@@ -27,5 +27,6 @@ CONTRIBUTING.md
 -tests/
 -tools/
 -run-tests.sh
+-run-tests.cmd
 -TODO.md
 -requirements-bench.txt

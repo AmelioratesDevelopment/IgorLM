@@ -20,6 +20,16 @@ given; then the run ends "PASSED, N SKIPPED" with exit 0. Configuration errors e
 
 Every suite sees IGORLM_MODELS_FILE pointed at a file that never exists
 (feature_lmstudio_multi_engine FR-2, T-39), so no suite reads the user's own selection.
+
+Windows. IgorLM is one code base for Linux and Windows, and this runner is what holds it to
+that: on both systems every suite must pass. While the Windows port is under way,
+tests/windows_pending.txt lists the suites that do not pass there yet. On Windows a listed
+suite is not run and the verdict counts it ("N PENDING ON WINDOWS"); every other suite must
+pass, so a suite written for a new feature fails the run until the feature works on Windows.
+`--pending` runs only the listed suites and exits 1 when one of them passes, naming it: a
+suite that works is taken off the list, so the list can only shrink. A listed name that is
+no suite is a configuration error (exit 2). On Linux the list is never read. Suites run in
+Python's UTF-8 mode on Windows, as every IgorLM launcher there runs Python.
 """
 import argparse
 import os
@@ -63,6 +73,8 @@ VENV_ENV = "IGORLM_VENV"
 EXIT_PASSED, EXIT_FAILED, EXIT_INCOMPLETE = 0, 1, 2
 HOW_TO_GET_A_VENV = (f"set {VENV_ENV}=<venv dir>, or build one: "
                      "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt")
+PENDING_FILE = "windows_pending.txt"     # beside this file: suites not yet passing on Windows
+PENDING_TIMEOUT = 300                    # --pending: a listed suite that hangs still fails
 
 
 class VenvError(Exception):
@@ -169,19 +181,45 @@ def resolve_venv(env, root: Path, main_root: Path | None, system: str,
     return _main_checkout_venv(root, main_root, system, check)
 
 
+def pending_suites(tests_dir: Path, system: str, suites: list[str]) -> frozenset[str]:
+    """The suites PENDING_FILE lists as not yet passing on `system` (windows only; empty
+    elsewhere and when there is no file). One name per line; `#` starts a comment.
+
+    Raises VenvError (a configuration error, exit 2) for a listed name that is not a suite.
+    """
+    if system != "windows":
+        return frozenset()
+    try:
+        text = (tests_dir / PENDING_FILE).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return frozenset()
+    names = {line.split("#", 1)[0].strip() for line in text.splitlines()} - {""}
+    unknown = sorted(names - set(suites))
+    if unknown:
+        raise VenvError(f"{PENDING_FILE} lists names that are not suites: {', '.join(unknown)}")
+    return frozenset(names)
+
+
 class Tally(NamedTuple):
-    """How a run went: how many suites ran, which failed, which venv suites could not run."""
+    """How a run went: how many suites ran, which failed, which venv suites could not run,
+    and how many were left out as pending on Windows."""
     ran: int
     failed: list[str]
     not_run: list[str]
+    pending: int = 0
 
 
 def run_suites(suites: list[Path], venv: Venv | None, env: dict[str, str],
-               skip_word: str) -> Tally:
-    """Run each suite on its interpreter; a venv suite with no venv is listed, not run."""
-    ran, failed, not_run = 0, [], []
+               skip_word: str, pending: frozenset[str] = frozenset()) -> Tally:
+    """Run each suite on its interpreter; a venv suite with no venv is listed, not run, and
+    neither is a suite in `pending`."""
+    ran, failed, not_run, left_out = 0, [], [], 0
     for suite in suites:
         name = suite.stem
+        if name in pending:
+            print(f"── {name} PENDING (not yet passing on Windows: tests/{PENDING_FILE})")
+            left_out += 1
+            continue
         python = sys.executable
         if name in VENV_SUITES:
             if venv is None:
@@ -193,7 +231,36 @@ def run_suites(suites: list[Path], venv: Venv | None, env: dict[str, str],
         ran += 1
         if subprocess.run([python, str(suite)], env=env).returncode != 0:
             failed.append(name)
-    return Tally(ran, failed, not_run)
+    return Tally(ran, failed, not_run, left_out)
+
+
+def run_pending(suites: list[Path], venv: Venv | None, env: dict[str, str]) -> int:
+    """--pending: run the listed suites; exit 1 naming those that pass (take them off the
+    list), else 0. A venv suite with no venv, and one that outlasts PENDING_TIMEOUT, counts
+    as not passing."""
+    passing = []
+    for suite in suites:
+        name = suite.stem
+        python = sys.executable
+        if name in VENV_SUITES:
+            if venv is None:
+                print(f"── {name} still pending (no venv found)")
+                continue
+            python = str(venv.python)
+        try:
+            code = subprocess.run([python, str(suite)], env=env, capture_output=True,
+                                  timeout=PENDING_TIMEOUT).returncode
+        except subprocess.TimeoutExpired:
+            code = None
+        if code == 0:
+            passing.append(name)
+        print(f"── {name} {'PASSES NOW' if code == 0 else 'still pending'}")
+    print(f"pending suites: {len(suites)} listed, {len(passing)} pass now")
+    if passing:
+        print(f"REMOVE FROM tests/{PENDING_FILE}: {', '.join(passing)}")
+        return EXIT_FAILED
+    print("NO PENDING SUITE PASSES YET")
+    return EXIT_PASSED
 
 
 def verdict(tally: Tally, allow_skip: bool) -> int:
@@ -206,11 +273,12 @@ def verdict(tally: Tally, allow_skip: bool) -> int:
             print(f"NOT RUN: {n} venv suites (no venv found)")
         print("SUITE FAILURES — see above")
         return EXIT_FAILED
+    waiting = f", {tally.pending} PENDING ON WINDOWS (tests/{PENDING_FILE})" if tally.pending else ""
     if not n:
-        print("ALL SUITES PASSED")
+        print(f"ALL PORTED SUITES PASSED{waiting}" if tally.pending else "ALL SUITES PASSED")
         return EXIT_PASSED
     if allow_skip:
-        print(f"PASSED, {n} SKIPPED (venv suites; no venv found — {HOW_TO_GET_A_VENV})")
+        print(f"PASSED, {n} SKIPPED (venv suites; no venv found — {HOW_TO_GET_A_VENV}){waiting}")
         return EXIT_PASSED
     print(f"NOT RUN: {n} venv suites (no venv found — {HOW_TO_GET_A_VENV}) — RESULT: INCOMPLETE")
     return EXIT_INCOMPLETE
@@ -221,13 +289,18 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Run every IgorLM test suite.")
     parser.add_argument("--allow-skip", action="store_true",
                         help="exit 0 even when venv suites could not run (never in CI)")
+    parser.add_argument("--pending", action="store_true",
+                        help=f"Windows: run only the suites tests/{PENDING_FILE} lists; exit 1 "
+                             "when one passes (take it off the list)")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(line_buffering=True)    # our lines interleave with the suites'
     allow_skip = args.allow_skip or os.environ.get(ALLOW_SKIP_ENV) == "1"
     root = Path(__file__).resolve().parent.parent
     suites = sorted((root / "tests").glob("test_*.py"))
+    system = platform.system().lower()
     try:
-        venv = resolve_venv(os.environ, root, main_worktree(root), platform.system().lower())
+        pending = pending_suites(root / "tests", system, [s.stem for s in suites])
+        venv = resolve_venv(os.environ, root, main_worktree(root), system)
     except VenvError as e:
         print(f"run-tests: {e}", file=sys.stderr)
         print("RESULT: NOT RUN (venv configuration error)")
@@ -239,7 +312,11 @@ def main(argv: list[str]) -> int:
     with tempfile.TemporaryDirectory() as models_dir:
         env = dict(os.environ,
                    IGORLM_MODELS_FILE=os.path.join(models_dir, "absent", "models.json"))
-        tally = run_suites(suites, venv, env, "SKIPPED" if allow_skip else "NOT RUN")
+        if system == "windows":
+            env.setdefault("PYTHONUTF8", "1")
+        if args.pending:
+            return run_pending([s for s in suites if s.stem in pending], venv, env)
+        tally = run_suites(suites, venv, env, "SKIPPED" if allow_skip else "NOT RUN", pending)
     return verdict(tally, allow_skip)
 
 

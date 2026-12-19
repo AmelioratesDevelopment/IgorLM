@@ -1,0 +1,64 @@
+# Every suite, on Linux and on Windows, for every push and pull request.
+#
+# IgorLM is one code base for both systems, and this is where that is enforced: the same
+# runner (tests/run_all.py, what ./run-tests.sh and run-tests.cmd start) must pass on both.
+# While the Windows port is under way, tests/windows_pending.txt lists the suites that do
+# not pass there yet; every suite that is not listed must pass, so a new feature's suite
+# fails the Windows job until the feature works on Windows.
+#
+# What this cannot check: the hosted machines have no GPU and no LM Studio, so nothing here
+# talks to a model. `igorlmctl bench` and the live_*.py checks stay with a real machine.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  suite:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+        # 3.11 is the oldest Python IgorLM supports (stdlib tomllib); 3.13 is a current one.
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      # The daemon's venv, built the way install.sh builds it; tests/run_all.py finds .venv.
+      - name: Build the venv (Linux)
+        if: runner.os == 'Linux'
+        run: python3 -m venv .venv && .venv/bin/pip install --disable-pip-version-check -r requirements.txt
+
+      - name: Build the venv (Windows)
+        if: runner.os == 'Windows'
+        run: python -m venv .venv; .venv\Scripts\python.exe -m pip install --disable-pip-version-check -r requirements.txt
+
+      - name: Identifier scan (no home paths, private addresses or secrets)
+        if: runner.os == 'Linux'
+        run: python3 tools/release/scrub.py
+
+      - name: Run every suite
+        run: python tests/run_all.py
+
+      # The ratchet: a suite on the pending list that passes here must come off the list.
+      # Not blocking until the list has been checked against this hosted machine once (it
+      # was recorded on a developer's Windows 11 machine, whose tools differ from a runner's).
+      - name: Pending suites that pass now (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: python tests/run_all.py --pending
