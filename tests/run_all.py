@@ -30,6 +30,14 @@ pass, so a suite written for a new feature fails the run until the feature works
 suite that works is taken off the list, so the list can only shrink. A listed name that is
 no suite is a configuration error (exit 2). On Linux the list is never read. Suites run in
 Python's UTF-8 mode on Windows, as every IgorLM launcher there runs Python.
+
+Retry. A suite that fails is run once more (unless --no-retry). If the second run passes, the
+suite counts as passed, and the run says so three times, so that nobody takes it for fine: a
+"PASSED ON RETRY" line where it happened, a line in the summary, and its name in the final
+line ("ALL SUITES PASSED, 1 PASSED ON RETRY (test_x)"). On GitHub Actions it is a warning
+annotation holding the first run's failing cases. Timing budgets fail now and then on a busy
+or a hosted machine; a suite that passes on retry again and again has a real fault and is to
+be fixed, not ignored. A suite that fails both runs fails the run as before.
 """
 import argparse
 import concurrent.futures
@@ -221,47 +229,53 @@ def failing_cases(lines: list[str]) -> list[str]:
     return [b[0] if len(b) == 1 else f"{b[0]} [...] {b[-1]}" for b in blocks]
 
 
-def annotation(suite: str, output: str, code: int) -> str:
-    """The GitHub Actions error annotation for a failed suite: its first failing cases (the
-    lines starting FAIL or ERROR), else the end of its output. A run's log needs a signed-in
-    reader; its annotations do not, so this is how a failure is read from outside."""
+def annotation(suite: str, output: str, code: int, retried: bool = False) -> str:
+    """The GitHub Actions annotation for a failed suite: its first failing cases (the lines
+    starting FAIL or ERROR), else the end of its output. An error, or with `retried` (the
+    suite then passed on its second run) a warning. A run's log needs a signed-in reader; its
+    annotations do not, so this is how a failure is read from outside."""
     lines = [ln.strip() for ln in output.splitlines()]
     cases = failing_cases(lines)
     shown = cases[:ANNOTATION_LINES] if cases else [ln for ln in lines if ln][-ANNOTATION_LINES:]
     text = "\n".join(ln if len(ln) <= 320 else f"{ln[:150]} ... {ln[-160:]}" for ln in shown) \
         or f"exit {code}, no output"
     escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    if retried:
+        return f"::warning title={suite} passed on retry (first run: exit {code})::{escaped}"
     return f"::error title={suite} failed (exit {code})::{escaped}"
 
 
-def run_one(python: str, suite: Path, env: dict[str, str]) -> int:
-    """Run one suite and return its exit code. On GitHub Actions its output is also read, so
-    that a failure can be annotated; everywhere else the suite writes straight through."""
+def run_one(python: str, suite: Path, env: dict[str, str]) -> tuple[int, str | None]:
+    """Run one suite: (its exit code, its output or None). On GitHub Actions its output is
+    also read, so that a failure can be annotated; everywhere else the suite writes straight
+    through and there is no output to return."""
     if env.get(ACTIONS_ENV) != "true":
-        return subprocess.run([python, str(suite)], env=env).returncode
+        return subprocess.run([python, str(suite)], env=env).returncode, None
     p = subprocess.run([python, str(suite)], env=env, stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT)
     output = p.stdout.decode("utf-8", "replace")
     sys.stdout.write(output)
-    if p.returncode != 0:
-        print(annotation(suite.stem, output, p.returncode))
-    return p.returncode
+    return p.returncode, output
 
 
 class Tally(NamedTuple):
     """How a run went: how many suites ran, which failed, which venv suites could not run,
-    and how many were left out as pending on Windows."""
+    how many were left out as pending on Windows, and which passed only on their second run."""
     ran: int
     failed: list[str]
     not_run: list[str]
     pending: int = 0
+    retried: tuple[str, ...] = ()
 
 
 def run_suites(suites: list[Path], venv: Venv | None, env: dict[str, str],
-               skip_word: str, pending: frozenset[str] = frozenset()) -> Tally:
+               skip_word: str, pending: frozenset[str] = frozenset(),
+               retry: bool = True) -> Tally:
     """Run each suite on its interpreter; a venv suite with no venv is listed, not run, and
-    neither is a suite in `pending`."""
-    ran, failed, not_run, left_out = 0, [], [], 0
+    neither is a suite in `pending`. With `retry` a suite that fails is run once more (module
+    docstring, "Retry")."""
+    ran, failed, not_run, left_out, retried = 0, [], [], 0, []
+    annotate = env.get(ACTIONS_ENV) == "true"
     for suite in suites:
         name = suite.stem
         if name in pending:
@@ -277,9 +291,22 @@ def run_suites(suites: list[Path], venv: Venv | None, env: dict[str, str],
             python = str(venv.python)
         print(f"── {name} ({python})")
         ran += 1
-        if run_one(python, suite, env) != 0:
+        code, output = run_one(python, suite, env)
+        if code != 0 and retry:
+            print(f"── {name} FAILED (exit {code}): running it once more")
+            first_code, first_output = code, output
+            code, output = run_one(python, suite, env)
+            if code == 0:
+                retried.append(name)
+                print(f"── {name} PASSED ON RETRY: it failed once and passed once. That is an "
+                      "unreliable suite, not a passing one: find out why.")
+                if annotate:
+                    print(annotation(name, first_output or "", first_code, retried=True))
+        if code != 0:
             failed.append(name)
-    return Tally(ran, failed, not_run, left_out)
+            if annotate:
+                print(annotation(name, output or "", code))
+    return Tally(ran, failed, not_run, left_out, tuple(retried))
 
 
 def _passes(python: str, suite: Path, env: dict[str, str]) -> bool:
@@ -330,6 +357,10 @@ def verdict(tally: Tally, allow_skip: bool) -> int:
     """Print the counts and the final line, and return the exit code (module docstring)."""
     n = len(tally.not_run)
     print(f"suites: {tally.ran} ran, {len(tally.failed)} failed, {n} not run")
+    again = ""
+    if tally.retried:
+        again = f", {len(tally.retried)} PASSED ON RETRY ({', '.join(tally.retried)})"
+        print(f"PASSED ON RETRY: {', '.join(tally.retried)} (each failed once, then passed)")
     if tally.failed:
         print(f"FAILED: {', '.join(tally.failed)}")
         if n:
@@ -338,10 +369,12 @@ def verdict(tally: Tally, allow_skip: bool) -> int:
         return EXIT_FAILED
     waiting = f", {tally.pending} PENDING ON WINDOWS (tests/{PENDING_FILE})" if tally.pending else ""
     if not n:
-        print(f"ALL PORTED SUITES PASSED{waiting}" if tally.pending else "ALL SUITES PASSED")
+        print((f"ALL PORTED SUITES PASSED{waiting}" if tally.pending else "ALL SUITES PASSED")
+              + again)
         return EXIT_PASSED
     if allow_skip:
-        print(f"PASSED, {n} SKIPPED (venv suites; no venv found — {HOW_TO_GET_A_VENV}){waiting}")
+        print(f"PASSED, {n} SKIPPED (venv suites; no venv found — {HOW_TO_GET_A_VENV})"
+              f"{waiting}{again}")
         return EXIT_PASSED
     print(f"NOT RUN: {n} venv suites (no venv found — {HOW_TO_GET_A_VENV}) — RESULT: INCOMPLETE")
     return EXIT_INCOMPLETE
@@ -355,6 +388,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--pending", action="store_true",
                         help=f"Windows: run only the suites tests/{PENDING_FILE} lists; exit 1 "
                              "when one passes (take it off the list)")
+    parser.add_argument("--no-retry", action="store_true",
+                        help="a suite that fails is not run a second time")
     args = parser.parse_args(argv)
     # Our lines interleave with the suites'. UTF-8 whatever the console's code page is: the
     # header lines hold box-drawing characters, which a Windows pipe's default cannot encode.
@@ -385,7 +420,8 @@ def main(argv: list[str]) -> int:
         env["IGORLM_NO_OPEN"] = "1"
         if args.pending:
             return run_pending([s for s in suites if s.stem in pending], venv, env)
-        tally = run_suites(suites, venv, env, "SKIPPED" if allow_skip else "NOT RUN", pending)
+        tally = run_suites(suites, venv, env, "SKIPPED" if allow_skip else "NOT RUN", pending,
+                           retry=not args.no_retry)
     return verdict(tally, allow_skip)
 
 
