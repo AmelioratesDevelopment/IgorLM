@@ -322,7 +322,9 @@ def main(argv: list[str]) -> int:
                         help=f"Windows: run only the suites tests/{PENDING_FILE} lists; exit 1 "
                              "when one passes (take it off the list)")
     args = parser.parse_args(argv)
-    sys.stdout.reconfigure(line_buffering=True)    # our lines interleave with the suites'
+    # Our lines interleave with the suites'. UTF-8 whatever the console's code page is: the
+    # header lines hold box-drawing characters, which a Windows pipe's default cannot encode.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     allow_skip = args.allow_skip or os.environ.get(ALLOW_SKIP_ENV) == "1"
     root = Path(__file__).resolve().parent.parent
     suites = sorted((root / "tests").glob("test_*.py"))

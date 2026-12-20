@@ -21,6 +21,11 @@ concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
 
+# Python's UTF-8 mode, as every IgorLM launcher on Windows runs Python (its default there is a
+# legacy code page); a no-op on Linux.
+env:
+  PYTHONUTF8: "1"
+
 jobs:
   suite:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
@@ -33,9 +38,9 @@ jobs:
         # 3.11 is the oldest Python IgorLM supports (stdlib tomllib); 3.13 is a current one.
         python: ["3.11", "3.13"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
 
