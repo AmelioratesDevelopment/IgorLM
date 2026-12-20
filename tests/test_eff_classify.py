@@ -21,6 +21,13 @@ Segments are built from real transcript rows (assistant tool_use, user tool_resu
 through eff_events, exactly as the walker will deliver them. Ledger rows are real dicts.
 Nothing is mocked.
 
+PATHS. eff_events keeps each path as one text (igorlm/hostos/spelling.py), so the fixture's
+`/w/f.c` is one file to the classifier on both systems (on Windows, read as Git Bash spells a
+drive, a file on drive W:). A case that builds a command or an output from a real temp path
+spells it as that tool does on this system (`sh()`). T-W10..T-W12 pin what Windows adds: the
+classifier takes a file's other spellings (separator, letter case where the file system
+ignores it, Git Bash's drive form) for that file, on real files.
+
 Run: python3 tests/test_eff_classify.py
 """
 import collections
@@ -32,9 +39,13 @@ import sys
 import tempfile
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from igorlm import eff_classify as cl
-from igorlm import eff_events as ev
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import gate_stubs  # noqa: E402  bash_spelling: a path as Git Bash may also spell it
+from igorlm import eff_classify as cl  # noqa: E402
+from igorlm import eff_events as ev  # noqa: E402
+from igorlm.hostos import spelling  # noqa: E402
 
 MS = "mcp__igorlm__"
 T0 = dt.datetime(2026, 10, 1, 12, tzinfo=dt.timezone.utc).timestamp()
@@ -54,6 +65,12 @@ GATE_CAT = ("PreToolUse:Bash hook error: `cat big.log` dumps 900 KB into context
 
 def iso(t):
     return dt.datetime.fromtimestamp(t, dt.timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def sh(path):
+    """`path` as a Bash command spells it unquoted on this system: with `/` (a backslash is
+    the shell's escape character, on Windows too)."""
+    return path.replace(os.sep, "/")
 
 
 class Seg:
@@ -490,7 +507,7 @@ def t25_sweeps_and_read_controls():
     with tempfile.TemporaryDirectory() as d:
         x, y = os.path.join(d, "xray.c"), os.path.join(d, "yank.c")   # basenames >= 4 chars
         for p in (x, y):
-            open(p, "w").close()
+            open(p, "w", encoding="utf-8").close()
 
         def ctrl(grep_cmd, out, *follow):
             s = Seg(cwd=d)
@@ -498,16 +515,17 @@ def t25_sweeps_and_read_controls():
             for f in follow:
                 f(s)
             return total(s.classify()["ctrl"])
-        t = ctrl(f"grep -rn foo {d}/", f"{x}:3:foo()", lambda s: s.read(x))
+        sweep = f"grep -rn foo {sh(d)}/"
+        t = ctrl(sweep, f"{x}:3:foo()", lambda s: s.read(x))
         assert all(t[k] == 1 for k in ("grep_calls", "grep_cited", "grep_loose", "dgrep_calls",
                                        "dgrep_cited", "dgrep_loose")), t
-        t = ctrl(f"grep -rn foo {d}/", f"{x}:3:foo()", lambda s: s.read(y))
+        t = ctrl(sweep, f"{x}:3:foo()", lambda s: s.read(y))
         assert (t["dgrep_loose"], t["dgrep_cited"]) == (1, 0), t
-        t = ctrl(f"grep -rn foo {d}/", f"{x}:3:foo()", lambda s: s.bash(f"cat {x}", err=True))
+        t = ctrl(sweep, f"{x}:3:foo()", lambda s: s.bash(f"cat {sh(x)}", err=True))
         assert (t["dgrep_loose"], t["dgrep_cited"]) == (0, 0), "failed Bash read (deviation 9)"
-        t = ctrl(f"grep -n foo {x}", "3:foo()", lambda s: s.read(x))
+        t = ctrl(f"grep -n foo {sh(x)}", "3:foo()", lambda s: s.read(x))
         assert (t["grep_calls"], t["dgrep_calls"]) == (1, 0), "a single-file grep is no sweep"
-        t = ctrl(f"grep -rn foo {d}/  # direct", f"{x}:3:foo()")
+        t = ctrl(sweep + "  # direct", f"{x}:3:foo()")
         assert (t["dgrep_calls"], t["dgrep_direct"]) == (1, 1), t
     s = Seg()
     s.read(F)
@@ -1340,19 +1358,21 @@ def t_42b_the_excerpt_reread_window_is_k_and_paths_match_a_relative_ledger_path(
     """A Read more than K positions after the call is not counted, and an excerpted path the
     ledger kept as the caller gave it (relative) matches the Read's absolute path by its
     tail; a different file of the same basename in another directory does not."""
+    deep = "/w/d/f.c"                  # two directories deep, so a relative tail has one
+    answer = LOCATE_ANSWER.replace(F, deep)
     s = Seg()
-    a = s.ms("locate", {"paths": [F], "question": "q", "excerpt": True}, LOCATE_ANSWER)
+    a = s.ms("locate", {"paths": [deep], "question": "q", "excerpt": True}, answer)
     s.filler(cl.K + 2)
-    s.read(F, offset=12, limit=5)                        # outside W_K
-    b = s.ms("locate", {"paths": [F], "question": "q again", "excerpt": True}, LOCATE_ANSWER)
-    s.read(F, offset=12, limit=5)                        # inside W_K
+    s.read(deep, offset=12, limit=5)                     # outside W_K
+    b = s.ms("locate", {"paths": [deep], "question": "q again", "excerpt": True}, answer)
+    s.read(deep, offset=12, limit=5)                     # inside W_K
     s.filler(cl.K + 2)
-    c = s.ms("locate", {"paths": [F], "question": "q third", "excerpt": True}, LOCATE_ANSWER)
+    c = s.ms("locate", {"paths": [deep], "question": "q third", "excerpt": True}, answer)
     s.read("/w/other/f.c", offset=12, limit=5)
     out = s.classify()
     rows = [_excerpt_row(s, a, excerpted=[["f.c", 10, 40]]),
-            _excerpt_row(s, b, excerpted=[["w/f.c", 10, 40]]),
-            _excerpt_row(s, c, excerpted=[["w/f.c", 10, 40]])]
+            _excerpt_row(s, b, excerpted=[["d/f.c", 10, 40]]),
+            _excerpt_row(s, c, excerpted=[["d/f.c", 10, 40]])]
     cl.join_ledger(out["calls"], rows)
     inc = cl.bucket_increments(out, DIMS)
     x = cl.rollup(inc, "variant", by=("tool", "variant"))[("locate", "excerpt")]
@@ -1583,6 +1603,128 @@ def t_5_05_exposure_counters_add_up_in_the_footer_family():
     assert (hold["ok"], hold["fx_n"], hold.get("fx_reads", 0)) == (1, 1, 0), hold
 
 
+# ---- one file, every spelling Claude Code records (what Windows adds) ----------------------
+def _real_tree(d):
+    """A real file with capitals in its path, one directory down. (directory, file)."""
+    d = os.path.realpath(d)
+    path = os.path.join(d, "Src", "Main.c")
+    os.makedirs(os.path.dirname(path))
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("int main(void) { return 0; }\n")
+    return d, path
+
+
+def _taken_for(path):
+    """{name: spelling} of the spellings THIS system takes for the real file `path`: its own;
+    on Windows also `/` separators, another letter case, a lower-case drive (the file system
+    judges), and Git Bash's `/c/...` form (hostos.shell.native_path names the same file,
+    pinned by tests/test_hostos_shell.py). On Linux only the first."""
+    cands = {"native": path, "forward slashes": path.replace(os.sep, "/"),
+             "other case": path.swapcase(), "first letter lowered": path[:1].lower() + path[1:]}
+    out = {n: p for n, p in cands.items() if os.path.exists(p) and os.path.samefile(p, path)}
+    out["the shell's"] = gate_stubs.bash_spelling(path)
+    return out
+
+
+def tw10_a_reread_in_any_spelling_is_a_reread_of_the_answered_file():
+    """T-W10: IgorLM answered about a file; Claude then reads it. Whatever spelling the
+    digest call, the answer's citation and the follow-up used, it is a strict re-read of
+    that file, the cited line is compared with the lines read, and a Bash or PowerShell view
+    counts on its channel. Another file is not. The measurement the report exists for."""
+    with tempfile.TemporaryDirectory() as d:
+        d, path = _real_tree(d)
+        spellings = _taken_for(path)
+        assert os.sep == "/" or len(spellings) == 5, spellings
+        cited = {os.path.basename(p) for p in spellings.values()}     # Main.c, mAIN.C, ...
+        for asked in spellings.values():
+            for name, spelled in spellings.items():
+                for cite in sorted(cited):
+                    s = Seg(cwd=d)
+                    s.ms("digest", {"paths": [asked], "question": "q"}, f"the bug is at {cite}:12")
+                    s.read(spelled, offset=10, limit=5)
+                    c = calls(s)[0]
+                    assert (m(c, "rr_k"), m(c, "rr_rd_k"), m(c, "rr_full_k"), m(c, "x_direct")) \
+                        == (1, 1, 0, 0), (asked, name, cite, c["m"])
+                    assert (m(c, "m2_cmp"), m(c, "m2_hit")) == (1, 1), (name, cite, c["m"])
+                    assert a(c, "a_k_rd_ranged_n") == 1, "its cost is charged to the call (M3)"
+        for cmd, tool in ((f"cat {sh(path)}", "Bash"), (f'sed -n "1,9p" "{path}"', "Bash"),
+                          (f"cat {gate_stubs.bash_spelling(path)}", "Bash"),
+                          (f"Get-Content {path}", "PowerShell")):
+            s = Seg(cwd=d)
+            s.ms("search", {"pattern": "main", "paths": [d], "question": "q"}, "see Main.c:1")
+            s.add(tool, {"command": cmd})
+            c = calls(s)[0]
+            assert (m(c, "rr_k"), m(c, "rr_bs_k"), m(c, "lrr_k")) == (1, 1, 1), (cmd, c["m"])
+        s = Seg(cwd=d)
+        s.ms("digest", {"paths": [path], "question": "q"}, "see Main.c:1")
+        s.read(os.path.join(d, "Src", "Other.c"))
+        s.edit(os.path.join(d, "Src", "Main.c"))
+        c = calls(s)[0]
+        assert (m(c, "rr_k"), m(c, "ed_k"), m(c, "x_direct")) == (0, 1, 1), c["m"]
+
+
+def tw11_a_located_range_and_an_excerpt_match_the_read_in_any_spelling():
+    """T-W11: locate prints a path the one way IgorLM prints paths (hostos.paths.shown) and
+    the ledger keeps an excerpted path as the caller gave it; the Read that follows spells
+    the file the system's way. It is the located Read (L1), and the excerpt's re-read."""
+    from igorlm.hostos import paths as hostpaths
+    with tempfile.TemporaryDirectory() as d:
+        d, path = _real_tree(d)
+        answer = f"1 range in 1 file:\n{hostpaths.shown(path)}:10-40  the parser\n[ms:0123456789ab]"
+        for name, spelled in _taken_for(path).items():
+            s = Seg(cwd=d)
+            pos = s.ms("locate", {"paths": [path], "question": "q", "excerpt": True}, answer)
+            s.read(spelled, offset=12, limit=20)
+            out = s.classify()
+            (c,) = out["calls"]
+            assert (m(c, "l1"), m(c, "l2"), m(c, "rr_k")) == (1, 0, 0), (name, c["m"])
+            for kept in (path, hostpaths.shown(path), os.path.join("Src", "Main.c"), "Src/Main.c"):
+                out = s.classify()
+                cl.join_ledger(out["calls"], [_excerpt_row(s, pos, excerpted=[[kept, 10, 40]])])
+                x = cl.rollup(cl.bucket_increments(out, DIMS), "variant")
+                assert (x["ex_n"], x["ex_rr"]) == (1, 1), (name, kept, x)
+            out = s.classify()
+            cl.join_ledger(out["calls"], [_excerpt_row(
+                s, pos, excerpted=[[os.path.join("Other", "Main.c"), 10, 40]])])
+            x = cl.rollup(cl.bucket_increments(out, DIMS), "variant")
+            assert (x["ex_n"], x["ex_rr"]) == (1, 0), "another directory's Main.c is no re-read"
+
+
+def tw12_raw_output_gate_targets_and_grep_citations_in_any_spelling():
+    """T-W12: the other places a path in a transcript is matched with one in a call. The
+    answer's raw-output file read back is a fallback, never a re-read; the response to a
+    gate denial is judged against the denied file; a file read after a sweep is "cited" when
+    the search's output named it."""
+    from igorlm import gate_kinds as gk
+    from igorlm.hostos import paths as hostpaths
+    with tempfile.TemporaryDirectory() as d:
+        d, path = _real_tree(d)
+        raw = os.path.join(d, "raw", "hits1.txt")
+        answer = f"summary of hits1.txt\nfull raw output: {hostpaths.shown(raw)}"
+        follows = [lambda s: s.read(raw), lambda s: s.bash("tail -50 " + sh(raw)),
+                   lambda s: s.bash(f'tail -50 "{raw}"'),
+                   lambda s: s.add("PowerShell", {"command": f"Get-Content {raw} -Tail 50"})]
+        for k, follow in enumerate(follows):
+            s = Seg(cwd=d)
+            s.ms("digest", {"paths": [os.path.dirname(raw)], "question": "q"}, answer)
+            follow(s)
+            c = calls(s)[0]
+            assert (m(c, "rr_k"), m(c, "rr_any"), m(c, "fbs_k"), m(c, "fb_rawfile")) == \
+                (0, 0, 1, 1), (k, c["m"])
+        denial = "PreToolUse:Read hook error: " + gk.read_whole(path, 900, 40, 500, 120)
+        for name, spelled in _taken_for(path).items():
+            s = Seg(cwd=d)
+            s.read(path, result=denial, err=True)
+            s.read(spelled, offset=1, limit=40)
+            g = total(s.classify()["gate"])
+            assert (g["denials"], g["resp:ranged_read"]) == (1, 1), (name, g)
+            s = Seg(cwd=d)
+            s.bash(f"grep -rn main {sh(d)}/", result=f"{path}:1:int main(void)")
+            s.read(spelled)
+            t = total(s.classify()["ctrl"])
+            assert (t["dgrep_calls"], t["dgrep_loose"], t["dgrep_cited"]) == (1, 1, 1), (name, t)
+
+
 TESTS = [t10_reread_within_k_and_anywhere,
          rt_41_bare_direct_and_fixits_are_counted_per_day,
          ec_42_a_bare_marker_with_a_reason_word_in_a_comment_is_not_bare,
@@ -1637,7 +1779,10 @@ TESTS = [t10_reread_within_k_and_anywhere,
          t_5_02_band_edges_are_60_61_120_121,
          t_5_03_the_footer_arm_comes_from_the_joined_row_and_either_tag_joins,
          t_5_04_exposure_counters_span_result_to_the_next_calls_message,
-         t_5_05_exposure_counters_add_up_in_the_footer_family]
+         t_5_05_exposure_counters_add_up_in_the_footer_family,
+         tw10_a_reread_in_any_spelling_is_a_reread_of_the_answered_file,
+         tw11_a_located_range_and_an_excerpt_match_the_read_in_any_spelling,
+         tw12_raw_output_gate_targets_and_grep_citations_in_any_spelling]
 
 if __name__ == "__main__":
     failed = 0

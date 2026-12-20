@@ -49,6 +49,8 @@ from igorlm import ledger_stats as ls
 from igorlm import scan_cadence
 from igorlm import statefile as sf
 from igorlm import transcripts as tx
+from igorlm.hostos import paths as hostpaths
+from igorlm.hostos import spelling
 
 SCHEMA = 1
 STATE_DIR = "~/.local/state/igorlm"
@@ -166,7 +168,7 @@ def _row(line):
 def ledger_rows(path=None):
     """Every well-formed row of the append-only ledger (a malformed line is skipped)."""
     try:
-        with open(_ledger_path(path), errors="replace") as f:
+        with open(_ledger_path(path), encoding="utf-8", errors="replace") as f:
             return [r for r in map(_row, f) if r is not None]
     except OSError:
         return []
@@ -529,7 +531,9 @@ CODE_FILES = [os.path.join(_PKG_DIR, n) for n in (
     "transcripts.py", "effectiveness.py", "eff_classify.py", "eff_events.py",
     "answer_signals.py", "briefing_log.py", "evidence.py", "gate_kinds.py",
     # eff_events reads a PowerShell tool call with the gate's own parser
-    os.path.join("gates", "pwsh_grammar.py"))]
+    os.path.join("gates", "pwsh_grammar.py"),
+    # the one text a summary keeps for a path, and the shell's spelling it reads it from
+    os.path.join("hostos", "spelling.py"), os.path.join("hostos", "shell.py"))]
 
 
 def code_fingerprint():
@@ -702,10 +706,25 @@ def _brief(c):
             "acted_directly": _pct(c.get("x_direct", 0), ok)}
 
 
+_NOT_IN_A_PROJECT_DIR = re.compile(r"[^A-Za-z0-9]")
+
+
+def project_dir(path):
+    """The name Claude Code gives the transcript directory of the project at `path`: the
+    path with every character that is no ASCII letter or digit turned into `-`
+    (`/home/me/proj.x` is `-home-me-proj-x`, `C:\\Users\\me\\proj` is `C--Users-me-proj`).
+    The path is used as it is spelled: Claude Code keeps the letter case it was started with
+    (a session VS Code starts on Windows has a lower-case drive, `c--Projects-x`)."""
+    return _NOT_IN_A_PROJECT_DIR.sub("-", path)
+
+
 def project_display(name):
-    """A transcript project dir without the `-home-<user>-` prefix $HOME gives it."""
-    prefix = "-" + os.path.expanduser("~").strip("/").replace("/", "-") + "-"
-    return name[len(prefix):] if name.startswith(prefix) and len(name) > len(prefix) else name
+    """A transcript project dir without the prefix the home directory gives it
+    (`-home-<user>-` on Linux, `C--Users-<user>-` on Windows), compared as this system
+    compares names (spelling.folded: the drive's letter case varies on Windows)."""
+    prefix = project_dir(os.path.expanduser("~")) + "-"
+    under_home = spelling.folded(name).startswith(spelling.folded(prefix))
+    return name[len(prefix):] if under_home and len(name) > len(prefix) else name
 
 
 def _projects(win):
@@ -1453,7 +1472,7 @@ def status_path(index_path=None):
 def scan_status(index_path=None):
     """The background scan's record: last_attempt, last_success, last_error, results."""
     try:
-        with open(status_path(index_path)) as f:
+        with open(status_path(index_path), encoding="utf-8") as f:
             st = json.load(f)
     except (OSError, ValueError):
         return {}
@@ -2515,7 +2534,9 @@ def _scan_cost(roots, usage_index_path):
 
 def _scan_effectiveness(roots, path, ledger_path, stamp):
     state_dir = os.path.dirname(path)
-    if os.path.isdir(state_dir) and not os.access(state_dir, os.W_OK):
+    # hostpaths.writable: the system's own answer to "may this user create a file here"
+    # (os.access reads only the read-only flag on Windows, which a directory does not obey)
+    if os.path.isdir(state_dir) and hostpaths.writable(state_dir) is False:
         return {"status": "error", "error": f"state dir {state_dir} is not writable",
                 "scan": {"bytes_read": 0, "files_read": 0}}
     try:

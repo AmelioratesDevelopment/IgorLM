@@ -25,6 +25,12 @@ Every rate is a ratio of counters, computed at report time, so any window and an
 combination of FAMILY_DIMS can be recomputed from the buckets alone (FR-3). A definition
 change bumps METRIC_VERSION so the store starts a new, labelled series (FR-14).
 
+PATHS. Every path in a summary is eff_events' one text for it (igorlm/hostos/spelling.py,
+`recorded`: POSIX-shaped on both systems, one text per file), so the rules here are text
+rules: equality, `startswith(dir + "/")`, a basename found in an answer. Whatever is compared
+with those texts is brought to the same form first: an answer's text when a basename is
+looked for in it (`folded`), a path an answer or a ledger row names (`recorded`).
+
 Stdlib only (`igorlmctl` runs it on the system python3); no I/O.
 """
 import bisect
@@ -39,6 +45,8 @@ import re
 from igorlm import answer_signals as sig
 from igorlm import eff_events as ev
 from igorlm import gate_kinds
+from igorlm.hostos import paths as hostpaths
+from igorlm.hostos import spelling
 
 METRIC_VERSION = 1
 K = 10                        # D6: the follow-up window, in tool calls
@@ -402,7 +410,9 @@ class _Call:
         self.scope = self.u.get("sc", [])
         self.explicit = set(self.u.get("ex", ()))
         self.answer = self.r.get("ans", "")
-        self.raw = set(self.r.get("raw", ()))
+        self.cite_text = spelling.folded(self.answer)     # where a recorded basename is found
+        self.raw_texts = list(self.r.get("raw", ()))      # the raw-output paths as printed
+        self.raw = set(self.raw_texts) | {spelling.recorded(p) for p in self.raw_texts}
         self.pattern, self.question = self.u.get("pat", ""), self.u.get("q", "")
         self.script = self.u.get("scr", "")
         self.topic = ident_toks(self.pattern + " " + self.question)
@@ -417,7 +427,7 @@ class _Call:
     def cited_names(self):
         """The segment basenames the answer cites (computed once per call)."""
         if self._names is None:
-            self._names = self.seg.names.cited(self.answer)
+            self._names = self.seg.names.cited(self.cite_text)
         return self._names
 
     def cited(self, path):
@@ -427,7 +437,7 @@ class _Call:
             return False
         if base in self.seg.names.paths_of:
             return base in self.cited_names()
-        return base in self.answer
+        return base in self.cite_text
 
     def strict(self, path):
         """D5 strict cover: explicitly named, or loosely covered and cited by basename."""
@@ -561,8 +571,9 @@ def _scan_reads_any(seg, c):
 def _fb_rawfile(c, v):
     if not c.raw:
         return False
-    cmd = v.get("cmd", "")
-    return any(r in cmd for r in c.raw) or any(p in c.raw for p, _ in v.get("rd", ()))
+    cmd = spelling.folded(v.get("cmd", ""))
+    return any(spelling.folded(r) in cmd for r in c.raw_texts) or \
+        any(p in c.raw for p, _ in v.get("rd", ()))
 
 
 def _fb_named(c, v):
@@ -673,7 +684,8 @@ def _cited_line_hit(seg, c, first):
     if not pick:
         return {}
     j, path = pick
-    ranges, nums = seg.uses[j].get("lr"), sig.cited_lines(c.answer, path)
+    ranges = seg.uses[j].get("lr")
+    nums = sig.cited_lines(c.answer, path, spelling.NAME_FLAGS)
     if not ranges or not nums:
         return {}
     hit = any(a - M2_SLACK <= n <= b + M2_SLACK for a, b in ranges for n in nums)
@@ -718,7 +730,7 @@ def _bare_refs(c):
 def _located_ranges(c):
     """The (path, first, last) ranges a locate answer names."""
     spans, _ = sig.cited_spans(c.answer)
-    return [(os.path.normpath(s.path), s.start, s.end) for s in spans if s.valid]
+    return [(spelling.recorded(s.path), s.start, s.end) for s in spans if s.valid]
 
 
 def _read_span(u):
@@ -1227,7 +1239,7 @@ def _excerpted(row):
     for item in raw[:EXCERPT_SPANS] if isinstance(raw, list) else ():
         if isinstance(item, (list, tuple)) and len(item) == 3:
             try:
-                out.append([os.path.normpath(str(item[0])), int(item[1]), int(item[2])])
+                out.append([spelling.recorded(str(item[0])), int(item[1]), int(item[2])])
             except (TypeError, ValueError, OverflowError):    # OverflowError: int(float("inf"))
                 continue
     return out
@@ -1388,7 +1400,7 @@ def _same_file(read_path, ledger_path):
     """The Read's absolute path is the ledger's path, or ends with it when the ledger kept the
     path as the caller gave it (relative)."""
     return read_path == ledger_path or (
-        not os.path.isabs(ledger_path) and read_path.endswith(os.sep + ledger_path))
+        not hostpaths.absolute(ledger_path) and read_path.endswith("/" + ledger_path))
 
 
 def _excerpt_counters(rec):
