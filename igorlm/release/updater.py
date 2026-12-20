@@ -421,8 +421,8 @@ def _rehome_and_start(ctx: Context, old: str, new: str, old_label: str) -> None:
     again; then _Stop. Both installers must know --refresh, checked before anything stops."""
     for root in (new, old):
         if not mg.supports_refresh(root):
-            raise _refuse(f"{root}/install.sh has no --refresh (it predates release installs): "
-                          "update that tree first; nothing was changed")
+            raise _refuse(f"{so.installer_path(root)} has no --refresh (it predates release "
+                          "installs): update that tree first; nothing was changed")
     ctx.out(ur.step(f"stopping IgorLM ({ctx.ops.name})"))
     try:
         ctx.ops.stop_all()
@@ -448,8 +448,8 @@ def _go_back(ctx: Context, new: str, old: str, why: str, old_label: str) -> str:
         _rehome(ctx, new, old)
         ctx.ops.start_all()
     except (mg.MigrateError, so.OpsError) as e:
-        return (f"{why}; going back to {old} also failed: {e}. Run {old}/install.sh --force, "
-                "then igorlmctl restart")
+        return (f"{why}; going back to {old} also failed: {e}. Run {so.installer_path(old)} "
+                "--force, then igorlmctl restart")
     return f"{why}; went back to {old_label}"
 
 
@@ -501,8 +501,8 @@ def do_migrate(ctx: Context, req: MigrateRequest) -> int:
     def body() -> int:
         checkout = _git_checkout(req.checkout)
         if not mg.supports_refresh(checkout):     # the way back must exist before anything moves
-            raise _refuse(f"{checkout}/install.sh has no --refresh (it predates release "
-                          "installs): update the checkout first; nothing was changed")
+            raise _refuse(f"{so.installer_path(checkout)} has no --refresh (it predates "
+                          "release installs): update the checkout first; nothing was changed")
         if not req.confirmed:                     # before anything is created or repaired
             raise _refuse(f"migrating moves this host's IgorLM from {checkout} to "
                           f"{ctx.layout.current}; confirm with --yes")
@@ -533,8 +533,8 @@ def do_migrate(ctx: Context, req: MigrateRequest) -> int:
             except _Stop:
                 _forget_current(ctx)
                 raise
-        ctx.out(ur.step(GO_BACK.format(checkout=checkout) + f" (then {checkout}/install.sh "
-                        "--force re-registers it fully)"))
+        ctx.out(ur.step(GO_BACK.format(checkout=checkout) + f" (then "
+                        f"{so.installer_path(checkout)} --force re-registers it fully)"))
         ctx.out(ur.step(f"migrated to release {version} (was the git checkout {checkout})"))
         return ur.EXIT_OK
     return _run(ctx, body)

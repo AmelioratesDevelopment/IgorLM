@@ -192,7 +192,7 @@ class World:
 @contextlib.contextmanager
 def world(**kw):
     with tempfile.TemporaryDirectory() as tmp:
-        w = World(tmp, **kw)
+        w = World(os.path.realpath(tmp), **kw)    # the spelling an installer registers by
         try:
             yield w
         finally:

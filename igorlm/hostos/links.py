@@ -65,9 +65,6 @@ RETARGET_POLL_S = 0.02
 
 if WINDOWS:
     import _winapi
-    import ctypes
-    import struct
-    from ctypes import wintypes
 
     _GENERIC_WRITE = 0x40000000
     _SHARE_ALL = 0x0001 | 0x0002 | 0x0004            # read | write | delete
@@ -75,24 +72,35 @@ if WINDOWS:
     _FILE_FLAG_BACKUP_SEMANTICS = 0x02000000         # needed to open a directory
     _FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000       # the junction itself, not its target
     _FSCTL_SET_REPARSE_POINT = 0x000900A4
-    _INVALID_HANDLE = wintypes.HANDLE(-1).value
     _NT_PREFIX = "\\??\\"                             # what a junction's target starts with
+    _kernel32 = None
 
-    _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    _kernel32.CreateFileW.restype = wintypes.HANDLE
-    _kernel32.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
-                                      ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
-                                      wintypes.HANDLE)
-    _kernel32.DeviceIoControl.restype = wintypes.BOOL
-    _kernel32.DeviceIoControl.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p,
-                                          wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
-                                          ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p)
-    _kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    def _kernel():
+        """kernel32 with the three calls _retarget() makes, loaded at the first switch: this
+        module is imported by every hook (through igorlm/release/layout.py), and a hook
+        switches nothing, so it does not pay for ctypes."""
+        global _kernel32
+        if _kernel32 is None:
+            import ctypes
+            from ctypes import wintypes
+            dll = ctypes.WinDLL("kernel32", use_last_error=True)
+            dll.CreateFileW.restype = wintypes.HANDLE
+            dll.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                        ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
+                                        wintypes.HANDLE)
+            dll.DeviceIoControl.restype = wintypes.BOOL
+            dll.DeviceIoControl.argtypes = (wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p,
+                                            wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+                                            ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p)
+            dll.CloseHandle.argtypes = (wintypes.HANDLE,)
+            _kernel32 = dll
+        return _kernel32
 
     def _junction_data(target):
         """The REPARSE_DATA_BUFFER of a junction to the absolute path `target`: the tag, the
         data length, then the mount point's two names (the one the system follows, with the
         NT prefix, and the one it shows) as offsets and lengths into UTF-16 text."""
+        import struct
         if target.startswith("\\\\?\\"):
             target = target[4:]
         followed = (_NT_PREFIX + target).encode("utf-16-le")
@@ -103,19 +111,21 @@ if WINDOWS:
 
     def _retarget(link, target):
         """Rewrite the junction `link` to name `target`, in place. Raises OSError."""
-        data = _junction_data(target)
-        handle = _kernel32.CreateFileW(
+        import ctypes
+        from ctypes import wintypes
+        kernel32, data = _kernel(), _junction_data(target)
+        handle = kernel32.CreateFileW(
             link, _GENERIC_WRITE, _SHARE_ALL, None, _OPEN_EXISTING,
             _FILE_FLAG_BACKUP_SEMANTICS | _FILE_FLAG_OPEN_REPARSE_POINT, None)
-        if handle == _INVALID_HANDLE:
+        if handle == wintypes.HANDLE(-1).value:
             raise ctypes.WinError(ctypes.get_last_error())
         try:
             done = wintypes.DWORD()
-            if not _kernel32.DeviceIoControl(handle, _FSCTL_SET_REPARSE_POINT, data, len(data),
-                                             None, 0, ctypes.byref(done), None):
+            if not kernel32.DeviceIoControl(handle, _FSCTL_SET_REPARSE_POINT, data, len(data),
+                                            None, 0, ctypes.byref(done), None):
                 raise ctypes.WinError(ctypes.get_last_error())
         finally:
-            _kernel32.CloseHandle(handle)
+            kernel32.CloseHandle(handle)
 
     def _is_junction(path):
         try:

@@ -27,7 +27,6 @@ test_doctor_balancer_line
 test_eff_classify
 test_eff_events
 test_effectiveness
-test_export_public
 test_gather_directories
 test_history_scan
 test_history_scan_api
@@ -38,18 +37,8 @@ test_ledger_stats
 test_lmstudio_power
 test_model_profiles
 test_model_selection
-test_product_name
 test_profiles_api
 test_profiles_routes
-test_release_build
-test_release_channel
-test_release_dashboard
-test_release_layout
-test_release_migrate
-test_release_stage
-test_release_symlink_identity
-test_release_update
-test_run_tests_runner
 test_scan_cadence
 test_settings_api
 test_setup_actions
@@ -58,6 +47,3 @@ test_setup_cli
 test_setup_verify_chat
 test_tier_candidates
 test_transcripts
-test_update_job
-test_update_result
-test_version

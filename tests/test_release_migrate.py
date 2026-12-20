@@ -186,6 +186,7 @@ def t27_the_adopt_cli_runs_without_the_release_client_dependencies():
 
 def t28_rehome_moves_the_hooks_and_registrations_and_nothing_else():
     with tempfile.TemporaryDirectory() as tmp:
+        tmp = os.path.realpath(tmp)       # the one spelling an installer registers a tree by
         home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
         old = os.path.join(tmp, "IgorLM")
         os.makedirs(old)
@@ -271,7 +272,7 @@ class Scene:
 @contextlib.contextmanager
 def scene(**kw):
     with tempfile.TemporaryDirectory() as tmp:
-        s = Scene(tmp, **kw)
+        s = Scene(os.path.realpath(tmp), **kw)    # the spelling an installer registers by
         try:
             yield s
         finally:

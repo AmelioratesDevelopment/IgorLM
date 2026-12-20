@@ -254,7 +254,7 @@ def main() -> int:
     sys.path.insert(0, ROOT)
     import release_install_fixture as rif
     keep = os.environ.get(KEEP) == "1"
-    tmp = tempfile.mkdtemp(prefix="igorlm-it-release-")
+    tmp = os.path.realpath(tempfile.mkdtemp(prefix="igorlm-it-release-"))
     home = os.path.join(tmp, "home")
     env = rif.installer_env(home, IGORLM_APP_DIR=os.path.join(tmp, "app"))
     os.environ.clear()

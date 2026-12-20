@@ -72,7 +72,9 @@ class ServiceOps(Protocol):
 
 def installer_path(root: str) -> str:
     """The file that starts the installer of the tree at `root` on this system: install.sh,
-    or the install.cmd beside it where a script starts by its extension."""
+    or the install.cmd beside it where a script starts by its extension. It is also the name
+    every message about a tree's installer shows, so the command a person is told to run is
+    one that exists where they read it."""
     return launchers.script(os.path.join(root, INSTALLER))
 
 

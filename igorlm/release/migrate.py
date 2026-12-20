@@ -191,7 +191,8 @@ def rehome(old_root: str, new_root: str, *, home: str | None = None, out: Out = 
         raise MigrateError("hooks", f"the hooks of {old_root} could not be retired: {e}") from e
     for line in lines:
         out(ur.step(line))
-    out(ur.step(f"registering {new_root} ({so.INSTALLER} {so.REFRESH_FLAG} {so.FORCE_FLAG})"))
+    out(ur.step(f"registering {new_root} ({os.path.basename(so.installer_path(new_root))} "
+                f"{so.REFRESH_FLAG} {so.FORCE_FLAG})"))
     try:
         so.refresh_tree(new_root, force=True, env=env)
     except so.OpsError as e:
