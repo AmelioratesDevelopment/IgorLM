@@ -325,7 +325,7 @@ if [ "$CLAUDE_ONLY" != 1 ]; then
         bad "$BAL_PY $BAL_PYV — igorlm-balancer.service's interpreter must be Python >= 3.11 (it imports the stdlib tomllib); a newer python3 first on PATH does not help the service. Upgrade the system python3 (Ubuntu 24.04 ships 3.12) and re-run"
     fi
 fi
-command -v jq >/dev/null && ok "jq" || bad "jq (apt install jq) — the gate hooks and this installer need it"
+command -v jq >/dev/null && ok "jq" || bad "jq (apt install jq) — this installer needs it (it reads LM Studio's model lists with it)"
 if command -v systemctl >/dev/null && systemctl --user status >/dev/null 2>&1; then ok "systemd user session"
 elif [ "$CLAUDE_ONLY" = 1 ]; then todo "no systemd --user session (not needed for --claude-only)"
 elif [ "$REFRESH" = 1 ]; then todo "no systemd --user session: --refresh writes the unit files only"

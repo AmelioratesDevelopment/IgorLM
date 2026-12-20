@@ -4,7 +4,10 @@ Windows: what `~/.claude/settings.json` registers, and what the plugin's hooks.j
 A hook is a Python script in this directory. How Claude Code can start one differs by system,
 and the difference is the host layer's (igorlm.hostos.shell.script_argv); this module turns
 it into the hook entry, so the installer, the plugin entry and every test that starts a hook
-use the same command.
+use the same command. igorlm/claude_config.py, which writes and reads settings.json, takes
+all of it from here: argv() for what a hook is registered as, fields() for how an argument
+vector is spelled in an entry, entry_argv() to read one back, and same() to tell whether an
+entry is one of ours.
 
 settings.json (the installer writes it per machine, so it can say what this machine needs):
 
@@ -72,11 +75,40 @@ def argv(gate, root=REPO):
     return started
 
 
+def fields(argv):
+    """The `command` (and, in exec form, `args`) fields of a settings.json hook entry that
+    starts the argument vector `argv`: one element is shell form (no `args` key), more are
+    exec form."""
+    command, *args = argv
+    return {"command": command, "args": args} if args else {"command": command}
+
+
 def settings_fields(gate, root=REPO):
     """The `command` (and, in exec form, `args`) fields of hook `gate`'s settings.json entry
     on this system: no `args` key means shell form."""
-    command, *args = argv(gate, root)
-    return {"command": command, "args": args} if args else {"command": command}
+    return fields(argv(gate, root))
+
+
+def entry_argv(entry):
+    """The argument vector the settings.json hook entry `entry` starts: its `command`, then
+    its `args` (fields() read back). None for anything else: no text `command`, or `args`
+    that are not a list of text."""
+    command = entry.get("command") if isinstance(entry, dict) else None
+    args = entry.get("args", []) if isinstance(entry, dict) else None
+    if type(command) is not str or not isinstance(args, list):
+        return None
+    if any(type(arg) is not str for arg in args):
+        return None
+    return [command, *args]
+
+
+def same(a, b):
+    """Whether the argument vectors `a` and `b` start the same thing: equal, element by
+    element, as this system compares file names (os.path.normcase: exactly on Linux; letter
+    case and the two separators aside on Windows, where `c:/igorlm/gates/x.py` is the file
+    `C:\\IgorLM\\gates\\x.py`). It is how "is this hook ours" is asked, so a checkout
+    reached under another spelling finds the hook it registered instead of adding a second."""
+    return [os.path.normcase(x) for x in a] == [os.path.normcase(x) for x in b]
 
 
 def plugin_command(hook):

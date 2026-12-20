@@ -24,7 +24,7 @@ here. Both switches write the mode LAST, after the files are in the new shape:
     only then does switch() write the mode, after checking that they are back.
 
 Reads and edits of settings.json and CLAUDE.md go through igorlm/claude_config.py, the one
-implementation of the hook table, the exact-command rule and the doctrine's markers. The
+implementation of the hook table, of which hooks are ours and of the doctrine's markers. The
 installer's bash (lib/hooks.sh, lib/doctrine.sh) runs that same module, so the rules stay the
 installer's, and nothing here starts bash or needs jq: the same code runs on Linux and on
 Windows. A symlinked settings.json or CLAUDE.md is edited at its target, so the link
@@ -233,8 +233,8 @@ def hook_table(root: str = REPO) -> list[Hook]:
 
 
 def wired_hooks(rows: list[Hook], settings: str | None = None) -> list[Hook]:
-    """The rows whose command is registered for their event in settings.json (claude_config's
-    exact-command rule). WiringError when the file exists but is not JSON."""
+    """The rows registered for their event in settings.json (claude_config's rule: the entry
+    starts the row's argument vector). WiringError when the file exists but is not JSON."""
     settings = settings or settings_path()
     try:
         data, _marked = claude_config.load_settings(settings)
@@ -242,7 +242,7 @@ def wired_hooks(rows: list[Hook], settings: str | None = None) -> list[Hook]:
         return []
     except claude_config.ConfigError as e:
         raise WiringError(str(e)) from None
-    return [row for row in rows if claude_config.hook_registered(data, row.event, row.command)]
+    return [row for row in rows if claude_config.hook_registered(data, row.event, row.argv)]
 
 
 def _backup(path, dest=None):
@@ -261,7 +261,7 @@ def _remove_hook(settings, hook):
     """Take `hook` out of `settings`; False when the file could not be edited (it is then
     as it was)."""
     try:
-        claude_config.remove_hook(settings, hook.event, hook.command)
+        claude_config.remove_hook(settings, hook.event, hook.argv)
     except (OSError, claude_config.ConfigError):
         return False
     return True

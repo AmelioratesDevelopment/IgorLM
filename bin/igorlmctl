@@ -906,17 +906,17 @@ do_register() {
 # uninstall_hooks — take this checkout's Claude Code hooks (lib/hooks.sh's hooks_table: the
 # Read, Bash and clew gates and the SubagentStart briefing) out of ~/.claude/settings.json: back
 # the file up once, then drop only the entries whose command is exactly one of THIS checkout's
-# (hooks_remove). Someone else's hooks are never touched. Without jq, the lib or a backup it
-# edits nothing and names the manual removal instead. Plain bash: no python3 needed. Always
-# returns 0.
+# (hooks_remove). Someone else's hooks are never touched. Without python3 (lib/hooks.sh runs
+# igorlm/claude_config.py on it: the one implementation of these edits; jq is not needed), the
+# lib or a backup it edits nothing and names the manual removal instead. Always returns 0.
 uninstall_hooks() {
     local lib=$REPO/lib/hooks.sh settings=$HOME/.claude/settings.json bak spec
     local event matcher cmd name present=()
     local gates=$REPO/igorlm/gates
     local by_hand="remove the hooks running $gates/{read_gate.sh,bash_gate.py,clew_gate.py,subagent_brief.py} from $settings by hand (/hooks)"
     [ -f "$settings" ] || { log "no $settings — no IgorLM hooks to remove"; return 0; }
-    if [ ! -r "$lib" ] || ! command -v jq >/dev/null 2>&1; then
-        log "⚠ jq or lib/hooks.sh is missing, so settings.json was not edited: $by_hand"
+    if [ ! -r "$lib" ] || ! command -v python3 >/dev/null 2>&1; then
+        log "⚠ python3 or lib/hooks.sh is missing, so settings.json was not edited: $by_hand"
         return 0
     fi
     # shellcheck source=../lib/hooks.sh

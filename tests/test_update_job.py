@@ -96,7 +96,7 @@ INSTALLER_FAILED_OUTPUT = f"""\
   running ./install.sh --no-doctrine
   installer FAILED — code is at 9f1c2d0; roll back with: git -C {REPO} reset --hard 3245479
     [1/11] prerequisites
-    ✗ jq (apt install jq) — the gate hooks and this installer need it
+    ✗ jq (apt install jq) — this installer needs it (it reads LM Studio's model lists with it)
 """
 MIDWAY_OUTPUT = f"""\
 ── update ({REPO})
