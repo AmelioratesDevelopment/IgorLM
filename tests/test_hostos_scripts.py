@@ -123,13 +123,13 @@ def sc3_the_command_line_spelled_out():
                                "/opt/IgorLM/igorlm/gates/read_gate.sh") == \
             "/opt/IgorLM/igorlm/gates/read_gate.sh"
         return
-    assert scripts.command(r"C:\Users\Jo Doe\IgorLM\igorlm\gates\bash_gate.py") == \
-        r"python 'C:\Users\Jo Doe\IgorLM\igorlm\gates\bash_gate.py'"
-    assert scripts.command("C:/Users/Jo/IgorLM/igorlm/gates/read_gate.py",
-                           "C:/Users/Jo/IgorLM/igorlm/gates/read_gate.sh") == \
-        r"python 'C:\Users\Jo\IgorLM\igorlm\gates\read_gate.py'", "one spelling of separators"
-    assert scripts.command(r"C:\Users\O'Brien\gates\bash_gate.py") == \
-        "python \"C:/Users/O'Brien/gates/bash_gate.py\""
+    assert scripts.command(r"D:\Tools\Jo Doe\IgorLM\igorlm\gates\bash_gate.py") == \
+        r"python 'D:\Tools\Jo Doe\IgorLM\igorlm\gates\bash_gate.py'"
+    assert scripts.command("D:/Tools/Jo/IgorLM/igorlm/gates/read_gate.py",
+                           "D:/Tools/Jo/IgorLM/igorlm/gates/read_gate.sh") == \
+        r"python 'D:\Tools\Jo\IgorLM\igorlm\gates\read_gate.py'", "one spelling of separators"
+    assert scripts.command(r"D:\Tools\O'Brien\gates\bash_gate.py") == \
+        "python \"D:/Tools/O'Brien/gates/bash_gate.py\""
     assert scripts.command(r"C:\a $b\O'Brien\gate.py") == \
         r"python 'C:\a $b\O'\''Brien\gate.py'"
 

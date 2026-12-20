@@ -349,7 +349,7 @@ def h6_someone_elses_values_go_back_exactly_as_they_came():
     quotes, backslashes and spaces keeps every one of them: after our hook is added and
     removed again the file is byte for byte the file it was. Our own Windows-style command
     survives the same round trip and is found by its exact text."""
-    ours = "python 'C:\\Users\\Jo Doe\\My IgorLM\\igorlm\\gates\\bash_gate.py'"
+    ours = "python 'D:\\Tools\\Jo Doe\\My IgorLM\\igorlm\\gates\\bash_gate.py'"
     with tempfile.TemporaryDirectory() as home:
         settings = os.path.join(home, "settings.json")
         write_bytes(settings, FOREIGN_TEXT.encode("utf-8"))
@@ -819,8 +819,8 @@ def s3_the_libs_pass_their_arguments_through_as_written():
     with tempfile.TemporaryDirectory() as home:
         settings = os.path.join(home, "settings.json")
         for command in (scripts.command(CMD), WINDOWS_COMMAND,
-                        "python 'C:\\Users\\Jo Doe\\gates\\bash_gate.py'",
-                        "python \"C:/Users/O'Brien/gates/bash_gate.py\""):
+                        "python 'D:\\Tools\\Jo Doe\\gates\\bash_gate.py'",
+                        "python \"D:/Tools/O'Brien/gates/bash_gate.py\""):
             rc, out, err = run_lib(HOOKS_LIB, 'hooks_ensure "$@"', settings,
                                    os.path.join(home, "bak"), "SubagentStart", "", command, "5",
                                    LABEL)
