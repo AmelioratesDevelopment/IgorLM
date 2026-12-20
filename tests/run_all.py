@@ -379,6 +379,10 @@ def main(argv: list[str]) -> int:
                    IGORLM_MODELS_FILE=os.path.join(models_dir, "absent", "models.json"))
         if system == "windows":
             env.setdefault("PYTHONUTF8", "1")
+        # No suite may open anything on the desktop of whoever runs the tests (a browser page
+        # on Windows really opens their browser). A test that must observe an open clears
+        # this for its own child and uses a stand-in opener.
+        env["IGORLM_NO_OPEN"] = "1"
         if args.pending:
             return run_pending([s for s in suites if s.stem in pending], venv, env)
         tally = run_suites(suites, venv, env, "SKIPPED" if allow_skip else "NOT RUN", pending)
