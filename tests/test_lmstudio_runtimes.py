@@ -103,6 +103,36 @@ def t2_marks_land_on_the_right_row_only():
         assert all(m == (False, False, False) for m in marks.values()), marks
 
 
+def rt_v2_the_newer_preferences_file_is_the_selection_and_a_first_file_beside_it_is_stale():
+    """Found on a real LM Studio 0.4.32 (2026-12-20): it writes backend-preferences-v2.json
+    and leaves backend-preferences-v1.json as an older version wrote it, so the v1 file named
+    1.104.2 while 2.89.0 was selected (and listed as selected by `lms runtime ls`). The v2
+    file is the selection; v1 answers only when v2 is missing, corrupt or names none."""
+    with tempfile.TemporaryDirectory() as d:
+        home, _backends = _home(d)                      # the v1 file names CUDA12 2.73.0
+        internal = os.path.join(home, ".internal")
+
+        def v2(value):
+            with open(os.path.join(internal, lmstudio.BACKEND_PREFS_V2), "w") as f:
+                f.write(value if isinstance(value, str) else json.dumps(value))
+
+        assert lmstudio.runtime_selected(home) == (CUDA12, "2.73.0"), "v1 alone"
+        v2({"formatDefaults": {"gguf": VULKAN}, "versions": {VULKAN: "2.71.0"}})
+        assert lmstudio.runtime_selected(home) == (VULKAN, "2.71.0"), "v2 wins over a stale v1"
+        inv = lr.inventory(home, lmstudio.runtime_selected(home))
+        assert inv.selected == (VULKAN, "2.71.0"), inv.selected      # what the listing marks
+        assert lmstudio.runtime_selected(home, "mlx") is None, "another format names none"
+        for unusable in ("{not json", [], {"formatDefaults": {"gguf": VULKAN}},
+                         {"formatDefaults": {"gguf": VULKAN}, "versions": {VULKAN: 7}},
+                         {"formatDefaults": [], "versions": {}}):
+            v2(unusable)
+            assert lmstudio.runtime_selected(home) == (CUDA12, "2.73.0"), unusable
+        os.remove(os.path.join(internal, lmstudio.BACKEND_PREFS))
+        assert lmstudio.runtime_selected(home) is None, "neither file names one"
+        v2({"formatDefaults": {"gguf": VULKAN}, "versions": {VULKAN: "2.71.0"}})
+        assert lmstudio.runtime_selected(home) == (VULKAN, "2.71.0"), "v2 alone"
+        assert lmstudio.BACKEND_PREFS_FILES == (lmstudio.BACKEND_PREFS_V2, lmstudio.BACKEND_PREFS)
+
 def t3_names_that_do_not_parse_are_skipped_never_raised():
     """T-3 (FR-1): no numeric tail, a file not a directory, a symlink out of the tree."""
     with tempfile.TemporaryDirectory() as d:
@@ -203,7 +233,8 @@ def t35_the_module_makes_no_network_call():
     assert not mods & {"urllib", "http", "socket", "requests", "subprocess"}, mods
 
 
-TESTS = [t1_the_laptop_listing_is_24_runtimes_in_5_variants_with_the_selected_marked,
+TESTS = [rt_v2_the_newer_preferences_file_is_the_selection_and_a_first_file_beside_it_is_stale,
+         t1_the_laptop_listing_is_24_runtimes_in_5_variants_with_the_selected_marked,
          t2_marks_land_on_the_right_row_only,
          t3_names_that_do_not_parse_are_skipped_never_raised,
          ec1_no_or_corrupt_preferences_leave_the_selection_unknown,

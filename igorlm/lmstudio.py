@@ -196,21 +196,45 @@ def read_json(path):
     return _read_json(path)
 
 
-BACKEND_PREFS = "backend-preferences-v1.json"   # under .internal/ (the bench snapshot reads it too)
+# LM Studio's record of the runtime it selected, under .internal/ (the bench snapshot reads
+# both too). It has had two formats. LM Studio 0.4.32 writes the second and leaves the first
+# as it was, so a first file beside a second one is STALE (seen on Windows, 2026-12-20: the
+# first still named 1.104.2 after 2.89.0 was selected and listed as selected by `lms runtime
+# ls`).
+#   v1  [{"model_format": "gguf", "name": <runtime>, "version": <version>}, ...]
+#   v2  {"formatDefaults": {"gguf": <runtime>}, "versions": {<runtime>: <version>}}
+BACKEND_PREFS = "backend-preferences-v1.json"
+BACKEND_PREFS_V2 = "backend-preferences-v2.json"
+BACKEND_PREFS_FILES = (BACKEND_PREFS_V2, BACKEND_PREFS)      # the newer one first
 
 
-def runtime_selected(home_dir, model_format="gguf"):
-    """(name, version) of the runtime LM Studio selected for `model_format`, from its own
-    `.internal/backend-preferences-v1.json` (a list of {model_format, name, version}), or
-    None when the file is missing, corrupt or names none (feature_lmstudio_model_catalog
-    Task 1.3, T-19). A read-only read of an LM Studio file; the same on every OS."""
-    prefs = _read_json(_internal(home_dir, BACKEND_PREFS))
+def _selected_v2(prefs, model_format):
+    """(name, version) from a v2 preferences value, or None when it names none."""
+    if not isinstance(prefs, dict):
+        return None
+    defaults, versions = prefs.get("formatDefaults"), prefs.get("versions")
+    name = defaults.get(model_format) if isinstance(defaults, dict) else None
+    version = versions.get(name) if isinstance(versions, dict) and isinstance(name, str) else None
+    return (name, version) if isinstance(name, str) and isinstance(version, str) else None
+
+
+def _selected_v1(prefs, model_format):
+    """(name, version) from a v1 preferences value, or None when it names none."""
     for p in prefs if isinstance(prefs, list) else ():
         if isinstance(p, dict) and p.get("model_format") == model_format \
                 and isinstance(p.get("name"), str) and isinstance(p.get("version"), str):
             return p["name"], p["version"]
     return None
 
+
+def runtime_selected(home_dir, model_format="gguf"):
+    """(name, version) of the runtime LM Studio selected for `model_format`, from its own
+    `.internal/backend-preferences-v2.json`, else, when that file is missing, corrupt or
+    names none, from `backend-preferences-v1.json` (the formats are above); None when
+    neither names one (feature_lmstudio_model_catalog Task 1.3, T-19). A read-only read of
+    LM Studio's files; the same on every OS."""
+    return (_selected_v2(_read_json(_internal(home_dir, BACKEND_PREFS_V2)), model_format)
+            or _selected_v1(_read_json(_internal(home_dir, BACKEND_PREFS)), model_format))
 
 def _as_list(insts):
     """One install dict, or a list of them, as a list."""
