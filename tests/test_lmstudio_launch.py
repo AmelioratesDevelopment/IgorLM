@@ -888,8 +888,15 @@ def wl1_the_healer_starts_the_app_reads_its_death_backs_off_and_starts_it_again(
       3. forced (doctor fix=True) the app is started again, now answering on LM Studio's
          port: up, attempts reset, the app runs in the unit, outside this process's tree;
       4. with the API answering, and with the app's process alive, nothing more is started.
-    The unit is IgorLM-test-..., stopped at the end with everything in it."""
+    The unit is IgorLM-test-..., stopped at the end with everything in it. Where the suite
+    itself runs without a desktop session (a service, an ssh login, some CI runners) the
+    healer rightly refuses the launch, so this test is skipped, saying so; WL-3 pins the
+    refusal."""
     stage = _stage()
+    here, why_not = hostsession.desktop()
+    if not here:
+        raise Skip(f"this process has no desktop session ({why_not}), so the healer refuses "
+                   "to start a desktop app from it: see WL-3")
     unit = stage.unit("lmstudio")[:-len(".service")]
     saved_unit, lmstudio.UNIT = lmstudio.UNIT, unit
     apps = tempfile.mkdtemp(prefix="igorlm-launch-app-")

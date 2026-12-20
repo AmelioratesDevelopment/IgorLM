@@ -202,9 +202,12 @@ def _drop_stage_of(folder):
 
 
 def _task_dir(name):
-    """The --dir a registered test task gives its supervisor, or None."""
+    """The --dir a registered test task gives its supervisor, or None (also for a task that
+    another suite, still running, deleted between the listing and this read)."""
     try:
         text, _error = hostservices.definition(name)
+        if text is None:
+            return None
         words = hostservices.split_command_line(hostservices.parse_task(text).arguments)
         return words[words.index("--dir") + 1]
     except (ValueError, TypeError, IndexError):
