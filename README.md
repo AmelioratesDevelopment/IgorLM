@@ -1382,6 +1382,9 @@ hooks from `~/.claude/settings.json` (backed up first), the install pointer, and
 `~/.local/bin/igorlmctl` link when it points into this install (a link to anything else, or
 a regular file, is kept and named). A later `install.sh` from another place also replaces a
 leftover link into an IgorLM tree that is gone or that no install claims, without `--force`.
+`igorlmctl` runs on the system Python (3.11 or newer), uninstall included: `bin/igorlmctl`
+(and `bin\igorlmctl.cmd` on Windows) only start `igorlm/ctl.py`, the one implementation for
+both systems, and say so when no Python is on `PATH`.
 It prints what it left behind; you'll want to clean that up by hand for a full wipe:
 
 - `~/.config/igorlm/` — your `backends.toml`
