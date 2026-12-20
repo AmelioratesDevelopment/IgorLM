@@ -39,10 +39,11 @@ import json
 import os
 import re
 import sys
-import tempfile
 import tomllib
 import urllib.parse
 import urllib.request
+
+from igorlm.hostos import files as hostfiles
 
 DEFAULT_PATH = os.path.expanduser("~/.config/igorlm/backends.toml")
 # The legacy engine names the five routing modes route between (routing_mode reads this
@@ -1068,7 +1069,7 @@ def _write_new(path, engine):
         os.makedirs(folder, exist_ok=True)
     except FileExistsError:                 # a file where the folder should be
         raise NotADirectoryError(f"{folder} is not a directory") from None
-    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".backends-", suffix=".toml.tmp")
+    fd, tmp = hostfiles.create_temp(folder, prefix=".backends-", suffix=".toml.tmp")
     try:
         with os.fdopen(fd, "w") as f:
             f.write(render_toml([engine]))

@@ -43,6 +43,7 @@ def closed_port():
 def staged_env(home):
     env = {k: v for k, v in os.environ.items() if k not in DESKTOP_VARS}
     env.update({"HOME": home, "IGORLM_SKIP_SERVICES": "1", "IGORLM_SKIP_SETUP_SUMMARY": "1",
+                "IGORLM_NO_OPEN": "1",          # nothing here may open a real browser
                 "IGORLM_DAEMON_PORT": closed_port()})
     return env
 

@@ -456,7 +456,7 @@ What the checklist never does:
   reads ready there when every enabled
   engine answers, with a note that IgorLM does not manage LM Studio on that host. The
   Settings page's existing model listing is unchanged by setup.
-- Setup supports Linux for now. On another OS every check reads `does not apply`.
+- Setup supports Linux and Windows for now. On another OS every check reads `does not apply`.
 
 Every result is also written to `~/.local/state/igorlm/setup-summary.json` (the time, the
 counts and the failing check ids), except under `./install.sh --check`, which writes nothing.
