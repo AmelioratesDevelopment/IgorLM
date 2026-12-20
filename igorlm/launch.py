@@ -471,12 +471,13 @@ def headless_hint(url: str) -> str:
     return desktop_rule.remote_hint(url)
 
 
-def _show(out: TextIO, target: str, opener: Opener, headless: str | None, url: str) -> None:
-    """Open `target` (the dashboard at `url`, or the failure page about it), or with no
-    desktop print it and headless_hint(url)."""
+def _show(out: TextIO, target: str, opener: Opener, headless: str | None,
+          url: str | None = None) -> None:
+    """Open `target` (the dashboard's address, or the failure page about the dashboard at
+    `url`), or with no desktop print it and headless_hint() for that address."""
     if headless:
         _say(out, target)
-        _say(out, f"no desktop here to open it ({headless}); {headless_hint(url)}")
+        _say(out, f"no desktop here to open it ({headless}); {headless_hint(url or target)}")
     else:
         opener(target)
 
@@ -558,7 +559,7 @@ def execute(actions: list[Action], *, base: str, opener: Opener, state: str,
         if answering:
             from igorlm import settings_client      # FR-22; statefile's flock: import here
             _say(out, settings_client.scan_on_launch(base))   # answers at once, no scan wait
-            _show(out, url, opener, headless, url)
+            _show(out, url, opener, headless)
             clear_error_page(state)
             return 0
         failed = ((FATAL_STEPS.get(blocker.kind, blocker.kind), blocker.detail) if blocker else

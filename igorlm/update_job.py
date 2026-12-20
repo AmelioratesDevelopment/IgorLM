@@ -59,6 +59,7 @@ from igorlm import briefing_log
 from igorlm import service_control
 from igorlm import statefile
 from igorlm import update_result as ur
+from igorlm.hostos import launchers as hostlaunchers
 
 IDLE, RUNNING, DONE, REFUSED, FAILED = "idle", "running", "done", "refused", "failed"
 FINAL_STATES = frozenset({DONE, REFUSED, FAILED})
@@ -102,8 +103,12 @@ def valid_unit(unit: Any) -> bool:
 
 
 def command(repo: str, stash: bool) -> list[str]:
-    """<repo>/bin/igorlmctl update [--stash]: a git checkout's update."""
-    return [os.path.join(repo, "bin", "igorlmctl"), "update", *(["--stash"] if stash else [])]
+    """<repo>/bin/igorlmctl update [--stash]: a git checkout's update, through the checkout's
+    own launcher of the control command on this system (bin/igorlmctl, or bin\\igorlmctl.cmd
+    where no file starts by its `#!` line: igorlm.hostos.launchers.command). Both start
+    igorlm/ctl.py, the one implementation of `update`."""
+    launcher = os.path.join(repo, "bin", hostlaunchers.command("igorlmctl"))
+    return [launcher, "update", *(["--stash"] if stash else [])]
 
 
 def release_command(app_root: str, action: str, restore_state: bool = False) -> list[str]:
