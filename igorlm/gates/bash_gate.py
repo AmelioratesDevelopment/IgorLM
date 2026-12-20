@@ -132,7 +132,6 @@ def clew_repo_for(path):
         p = nxt
 
 
-
 # ---- the Bash grammar: the facts a command line holds -----------------------------------------
 def _producer_argv(text):
     """A simple command's words, cut at a BARE `|` token (judge the producer, not the

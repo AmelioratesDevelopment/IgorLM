@@ -1245,7 +1245,7 @@ not on `main`, and after the branch is merged you go back with
 `git checkout main && igorlmctl update`.
 
 A host that does not have Claude Code installed — an engine box you only ever reach over
-the network — installs and updates fine: the MCP registration, the four hooks and the doctrine
+the network — installs and updates fine: the MCP registration, the five hooks and the doctrine
 (steps 9-11) skip themselves, and the daemon still serves any MCP client on
 `http://127.0.0.1:1236/mcp`.
 
@@ -1276,11 +1276,12 @@ IgorLM can reach Claude Code in one of two ways, chosen by one setting, the **wi
 mode** (`igorlmctl integration` shows it; `igorlmctl doctor` prints it on its `wiring`
 line):
 
-- **`settings`** (the default): `install.sh` writes this checkout's four hooks (the Read,
-  Bash and clew gates and the SubagentStart briefing) into `~/.claude/settings.json` and the
+- **`settings`** (the default): `install.sh` writes this checkout's five hooks (the Read
+  gate, the Bash gate once for the Bash tool and once for the PowerShell tool, the clew gate
+  and the SubagentStart briefing) into `~/.claude/settings.json` and the
   doctrine block into `~/.claude/CLAUDE.md`, as described under [Quick setup](#quick-setup).
 - **`plugin`**: the IgorLM Claude Code plugin (`claude-plugin/` in this repo) runs the same
-  four hooks and has a fifth, a SessionStart hook that injects the same doctrine when a
+  five hooks and has a sixth, a SessionStart hook that injects the same doctrine when a
   session starts (`startup`, `/clear`, `/compact`). `install.sh` then writes nothing into
   `~/.claude/settings.json` or `CLAUDE.md`, and takes out what an earlier settings-mode
   install put there.
@@ -1351,7 +1352,7 @@ igorlmctl integration plugin            # retire the settings.json hooks and the
 
 Then start a new Claude Code session. `igorlmctl integration plugin` backs up
 `~/.claude/settings.json` and `~/.claude/CLAUDE.md` into `~/.local/state/igorlm/backups/`,
-removes only the four hooks whose command is exactly this checkout's (anyone else's hooks stay),
+removes only the five hooks whose command is exactly this checkout's (anyone else's hooks stay),
 removes only the managed block between the `IGORLM:BEGIN`/`END` markers, and only then sets
 the mode. If `CLAUDE.md` holds a hand-pasted doctrine copy (unmarked, or next to the managed
 block) it changes nothing and tells you what to remove by hand first. Run it from the checkout
