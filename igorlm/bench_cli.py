@@ -111,6 +111,7 @@ from igorlm import tier_approval  # noqa: E402
 from igorlm import tier_report  # noqa: E402
 from igorlm import vram_tiers  # noqa: E402
 from igorlm.hostos import procs as hostprocs  # noqa: E402
+from igorlm.release import tree as release_tree  # noqa: E402
 
 VERBS = ("run", "score", "report", "list", "compare", "regrade", "corpus", "judge", "session",
          "approval", "pass-record", "tiers")
@@ -318,7 +319,11 @@ def _corpus_info(corpus: Any) -> dict:
 
 # ---- run ------------------------------------------------------------------------------------
 def _worker_python() -> str:
-    venv = os.path.join(REPO, ".venv", "bin", "python")
+    """The interpreter the bench worker and the staged daemon run under: this checkout's venv
+    (the worker imports the daemon, which needs its packages), found by the release client's
+    one rule for where a venv keeps its interpreter (bin/python on Linux,
+    Scripts\\python.exe on Windows); this interpreter where there is no venv."""
+    venv = release_tree.venv_python(REPO)
     return venv if os.access(venv, os.X_OK) else sys.executable
 
 

@@ -149,7 +149,7 @@ def tm1_an_unavailable_model_cools_with_cause_model_and_sets_the_mark():
         assert code == 200 and served(headers) == ("b", "1"), dict(headers)
     assert st.get(URL, "/status")["input_budget"] == {"smart": 32768, "fast": 32768}
     with bal._lock:
-        bal._down_until["a"] = time.time() - 1                   # past COOLDOWN
+        bal._down_until["a"] = bal._clock() - 1                   # past COOLDOWN
     assert st.get(URL, "/status")["input_budget"]["smart"] == 32768, "the mark holds"
     code, headers, _ = st.post(URL, "ordered")
     assert code == 200 and served(headers) == ("a", "0"), "the recovery probe is admitted"
