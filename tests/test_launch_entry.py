@@ -114,7 +114,10 @@ def launcher_writes_the_template_and_install_check_calls_it_current():
                 assert f.read() == rendered()
         assert hostinstall.entry_current(path, template, ROOT), \
             "the installer would rewrite the entry `igorlmctl launcher` just wrote"
-        assert not hostinstall.entry_current(path, template + "X-Changed=1\n", ROOT)
+        # A template whose description changed makes the entry out of date on both systems
+        # (a desktop entry is compared whole, a shortcut by what it starts and says).
+        changed = template.replace("Comment=", "Comment=changed: ", 1)
+        assert changed != template and not hostinstall.entry_current(path, changed, ROOT)
         assert not hostinstall.entry_foreign(path, ROOT)
 
 
