@@ -255,7 +255,6 @@ REPORT_UNIT_ENV = "IGORLM_REPORT_UNIT"          # another name for that timer (a
 # The legacy tray's autostart entry: the installer's step 8a retires it; uninstall still
 # removes it, by the same rule (only an entry whose Exec= starts an IgorLM legacy tray).
 LEGACY_AUTOSTART = (".config", "autostart", "igorlm-tray.desktop")
-LEGACY_TRAY_TAIL = "/igorlm/tray.py"
 DEFAULT_APP = (".local", "share", "igorlm", "app")
 VERSIONS_DIR = "versions"
 CREDIT_LINE = re.compile(r'^CREDIT = "([^"]+)"')
@@ -1440,27 +1439,15 @@ def uninstall_ctl_link(tree):
         log(caution(f"could not remove {link} — delete it by hand"))
 
 
-def legacy_tray_entry_is_ours(path):
-    """True when the autostart entry's first Exec= line ends in /igorlm/tray.py, the only
-    line an install ever wrote there (the installer's step 8a follows the same rule). An
-    entry of the same name that starts anything else is not ours and is never removed."""
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                if line.startswith("Exec="):
-                    return line.rstrip("\n").rstrip("\r").endswith(LEGACY_TRAY_TAIL)
-    except OSError:
-        pass
-    return False
-
-
 def uninstall_legacy_autostart(tree):
-    """Remove the legacy tray's autostart entry, when it is one (legacy_tray_entry_is_ours):
-    an entry of the same name that starts something else is kept."""
+    """Remove the legacy tray's autostart entry, when it is one (legacy_tray.entry_is_ours,
+    the rule the installer's step 8a follows): an entry of the same name that starts
+    something else is kept."""
+    from igorlm import legacy_tray
     entry = os.path.join(tree.home, *LEGACY_AUTOSTART)
     if not os.path.exists(entry):
         return
-    if not legacy_tray_entry_is_ours(entry):
+    if not legacy_tray.entry_is_ours(entry):
         log(f"kept {entry} — it does not start an IgorLM legacy tray")
     elif remove_file(entry):
         log(f"removed the legacy tray autostart entry ({entry})")

@@ -26,10 +26,8 @@ desktop's list of applications.
                            told
 
 The names CTL_NAME, NOT_A_LINK, TARGET_MARK, LAUNCHER_NOTE, home(), link_text(), link_write()
-and claims() are the ones the installer's host module (igorlm/hostos/install.py, written at
-the same time as this one) gives the same things, with the same file formats, so that
-igorlm/ctl_link.py reads an entry the installer wrote. Where both modules are in one tree,
-that one is the home of these names and this module's copies go.
+and claims() have their one home here: the installer's host module (igorlm/hostos/install.py)
+imports them, so igorlm/ctl_link.py reads an entry exactly as the installer wrote it.
 
 Launchers in the tree. A tree ships each launcher twice, with one body of code behind both:
 a `#!` script (bin/igorlmctl, install.sh, run-tests.sh) that Linux starts by its path and
