@@ -9,22 +9,15 @@
 # One suite name per line. Recorded 2026-12-19 against 0.10.0 plus the host layer.
 test_balancer_no_engine
 test_balancer_reach
-test_bench_cli
-test_bench_corpus
-test_bench_engine
-test_bench_grade
-test_bench_judge
-test_bench_probe
-test_bench_regrade
-test_bench_run
-test_bench_session
-test_bench_settings_gate
-test_bench_shared
-test_bench_stage
+test_bench_cli   # two cases left: they run bin/igorlmctl, which calls python3
+test_bench_corpus   # one case left: t6 runs bin/igorlmctl, which calls python3
+test_bench_engine   # three cases left: answer_signals drops citations of backslash paths
+test_bench_grade   # five cases left: search_hits' citation matching
+test_bench_regrade   # four cases left: bin/igorlmctl's python3 (rg8, rg10), search_hits (rg1, rg7)
+test_bench_shared   # one case left: tm_k11, keeper's os.getuid
 test_catalog   # three cases left: they spawn /usr/bin/python3 (t_09, t_09b, t_28)
 test_catalog_api
-test_catalog_ctx_variant
-test_catalog_healer
+test_catalog_healer   # one case left: tc7 (the daemon's snapshot file paths, server.py)
 test_catalog_jobs
 test_clew_build
 test_clew_digest
@@ -33,7 +26,6 @@ test_clew_gate
 test_clew_state
 test_context_fit
 test_context_overflow
-test_cost_scan
 test_credit_line
 test_ctl_link
 test_daemon_budget
@@ -71,7 +63,7 @@ test_install_release
 test_integration_mode
 test_keeper
 test_keeper_lease
-test_launch
+test_launch   # two cases left: a release layout's path forms (rt03, fr15)
 test_launch_entry
 test_launch_execute
 test_ledger_stats
@@ -84,11 +76,10 @@ test_lmstudio_power
 test_locate
 test_locate_tool
 test_model_profiles
-test_model_select
+test_model_select   # passes where the checkout has no .venv; with one, t4_4 runs bin/igorlmctl
 test_model_selection
-test_perf_job
-test_performance
-test_performance_refresh
+test_performance   # one case left: t28 runs bin/igorlmctl, which calls python3
+test_performance_refresh   # one case left: t20 runs bin/igorlmctl, which calls python3
 test_plugin_entry
 test_plugin_package
 test_product_name
@@ -108,7 +99,6 @@ test_scan_cadence
 test_search_hits
 test_search_output
 test_settings_api
-test_settings_client
 test_settings_tabs
 test_settings_tui_pty
 test_setup_actions
@@ -116,7 +106,6 @@ test_setup_api
 test_setup_check_keeper   # one case left: keeper.keeper_alive() reads /proc (rt_08)
 test_setup_cli
 test_setup_verify_chat
-test_statefile
 test_subagent_brief
 test_tier_approval
 test_tier_candidates
