@@ -22,18 +22,27 @@ started; the only process those tests run is `git`.
 
 The post-spike deltas and Phase 2 added the doxygen preflight (T-18..T-20, EC-16, EC-17),
 index health and the `partial` state (T-21, T-22, EC-15), `build_args(force)` (T-23) and
-the refresh-reply reader (T-24). ONE stand-in is used, in ONE test: TM-D1 runs the
-preflight on "doxygen" shell scripts written into a temp dir (stand-in B2, approved by the
-user on 2026-11-16: one that prints the tag, one that prints nothing, one that sleeps past
-a shortened probe timeout). T-19 runs /bin/echo and /bin/false for what they really do,
-EC-17 a link to the real /bin/echo, EC-16 files that are not executable, and T-20 the
-machine's real `doxygen -g -`, which prints a config template and builds nothing.
+the refresh-reply reader (T-24). ONE stand-in is used: TM-D1 runs the preflight on
+"doxygen" programs written into a temp dir (stand-in B2, approved by the user on
+2026-11-16: one that prints the tag, one that prints nothing, one that sleeps past a
+shortened probe timeout; installed by tests/standin.py so that Linux and Windows both start
+them by path, shell scripts while IgorLM was Linux-only), and EC-17c puts the first of them
+in the current directory. T-19 runs /bin/echo and /bin/false for what they really do, EC-17
+a link to the real /bin/echo (both SKIP where there is none), EC-16 files that are not
+executable, and T-20 the machine's real `doxygen -g -`, which prints a config template and
+builds nothing.
+
+A test of a directory that lies in NO repository stages it with tests/unenclosed.py: the
+system temp directory where no checkout encloses it, else a shared place outside the home
+directory (a home directory that is itself a checkout holds its own temp directory on
+Windows, and repo_root would answer every such test with the home directory).
 
 Run: python3 tests/test_clew_state.py
 """
 import contextlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -41,9 +50,14 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from igorlm import clew_state  # noqa: E402
+from igorlm.hostos import paths as hostpaths  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from clew_install import installed_clew  # noqa: E402
+from clew_install import installed_clew, installed_clew_launcher  # noqa: E402
+import standin  # noqa: E402  (stand-in programs both systems can start)
+import unenclosed  # noqa: E402  (a temp directory that lies in no repository)
 
 # ---- captured replies (clew 1.0.39, IgorLM repo, 2026-10-09), trimmed to the keys read
 STATUS_CURRENT = {
@@ -138,7 +152,7 @@ def t02_unregistered_root_is_not_indexed_and_says_how_to_build():
             v = clew_state.lookup(root)
     assert v.indexed is False, v
     assert "not indexed" in v.reason, v.reason
-    assert f"clew_build(target='{root}')" in v.reason, v.reason
+    assert f"clew_build(target={root!r})" in v.reason, v.reason
 
 
 def t03_split_first_party_without_db_is_not_indexed():
@@ -197,33 +211,28 @@ def t07_root_spellings_resolve_to_the_same_verdict():
         root = _repo(d, "home", "proj")
         link = os.path.join(d, "link-to-proj")
         os.symlink(root, link)
-        saved_home = os.environ.get("HOME")
-        with _Registry({"proj-1": (root, True, {})}):
-            os.environ["HOME"] = os.path.dirname(root)
-            try:
-                for spelling in (root + "/", "~/proj", os.path.join(root, "sub", ".."),
-                                 link):
-                    if spelling.endswith("/sub/.."):
-                        os.makedirs(os.path.join(root, "sub"), exist_ok=True)
-                    v = clew_state.lookup(spelling)
-                    assert v.indexed is True and v.slug == "proj-1", (spelling, v)
-            finally:
-                os.environ["HOME"] = saved_home
+        home = os.path.dirname(root)
+        os.makedirs(os.path.join(root, "sub"))
+        with _Registry({"proj-1": (root, True, {})}), _env(HOME=home, USERPROFILE=home):
+            for spelling in (root + "/", "~/proj", os.path.join(root, "sub", ".."), link):
+                v = clew_state.lookup(spelling)
+                assert v.indexed is True and v.slug == "proj-1", (spelling, v)
 
 
 def t08_state_home_resolution_order():
-    saved = {k: os.environ.get(k) for k in ("CLEW_STATE_HOME", "XDG_STATE_HOME", "HOME")}
+    saved = {k: os.environ.get(k) for k in ("CLEW_STATE_HOME", "XDG_STATE_HOME", "HOME",
+                                            "USERPROFILE")}
     try:
-        os.environ["HOME"] = "/home/user"
+        os.environ["HOME"] = os.environ["USERPROFILE"] = "/home/user"   # `~` on each system
         os.environ.pop("CLEW_STATE_HOME", None)
         os.environ.pop("XDG_STATE_HOME", None)
-        assert clew_state.state_home() == "/home/user/.local/state/clew"
+        assert clew_state.state_home() == os.path.join("/home/user", ".local", "state", "clew")
         os.environ["XDG_STATE_HOME"] = "/xdg/state"
-        assert clew_state.state_home() == "/xdg/state/clew"
+        assert clew_state.state_home() == os.path.join("/xdg/state", "clew")
         os.environ["CLEW_STATE_HOME"] = "/explicit/clew"
         assert clew_state.state_home() == "/explicit/clew"
         os.environ["CLEW_STATE_HOME"] = ""                       # empty = unset, as clew
-        assert clew_state.state_home() == "/xdg/state/clew"
+        assert clew_state.state_home() == os.path.join("/xdg/state", "clew")
     finally:
         for k, v in saved.items():
             if v is None:
@@ -535,6 +544,10 @@ def td1b_file_names_and_paths_are_never_question_symbols():
     assert qs("is power_mgr_tick in src/power_mgr.c or my_dir/other_mod.c?") == [
         "power_mgr_tick"]
     assert qs("does `clew_digest` read `docs/claude_instructions.md`?") == ["clew_digest"]
+    # ... and a path written the Windows way, on either system
+    assert qs("is power_mgr_tick in src\\power_mgr.c or C:\\proj\\my_dir\\other_mod.c?") == [
+        "power_mgr_tick"]
+    assert qs("does `clew_digest` read `docs\\claude_instructions.md`?") == ["clew_digest"]
 
 
 def td2_wants_callees():
@@ -599,7 +612,10 @@ def rt33_a_longer_path_in_the_question_still_names_the_file():
     sigs = C_SIGS + [clew_state.Signature("init", "src/ble/ble_conn.c", 4),
                      clew_state.Signature("init", "src/ble/ble_gatt.c", 8)]
     for q in ("what does init in /home/u/proj/src/ble/ble_adv.c do?",
-              "init in ~/proj/src/ble/ble_adv.c", "proj/src/ble/ble_adv.c: init?"):
+              "init in ~/proj/src/ble/ble_adv.c", "proj/src/ble/ble_adv.c: init?",
+              # the same file, written the Windows way (read the same on either system)
+              "what does init in C:\\Users\\u\\proj\\src\\ble\\ble_adv.c do?",
+              "init in ble\\ble_adv.c", "proj\\src/ble\\ble_adv.c: init?"):
         assert _files(nar(sigs, q)) == ["src/ble/ble_adv.c"], (q, nar(sigs, q))
 
 
@@ -653,7 +669,7 @@ def t36_repo_root_is_the_one_rule():
     exactly the root clew_digest does): the nearest ancestor with `.git` (a directory, or a
     worktree's file) or `.clew.yaml`; a file's directory; else the path itself."""
     rr = clew_state.repo_root
-    with tempfile.TemporaryDirectory() as d:
+    with unenclosed.tempdir() as d:
         d = os.path.realpath(d)
         a = os.path.join(d, "a")
         os.makedirs(os.path.join(a, ".git"))
@@ -718,9 +734,10 @@ def _env(**values):
 
 @contextlib.contextmanager
 def _sandbox(raw=None, home=("home",)):
-    """A temp directory (realpath'd), an empty temp clew registry and a temp HOME inside
-    the directory, with the build switches unset. Yields (dir, registry)."""
-    with tempfile.TemporaryDirectory() as tmp, _Registry(raw=raw) as reg:
+    """A temp directory (realpath'd) that lies in no repository (tests/unenclosed.py), an
+    empty temp clew registry and a temp HOME inside the directory, with the build switches
+    unset. Yields (dir, registry)."""
+    with unenclosed.tempdir() as tmp, _Registry(raw=raw) as reg:
         d = os.path.realpath(tmp)
         h = _repo(d, *home)
         with _env(HOME=h, USERPROFILE=h, IGORLM_CLEW_BUILD=None,
@@ -754,11 +771,18 @@ def cb_t02_relative_or_missing_target_is_not_eligible():
     with _sandbox() as (d, _):
         rel = clew_state.build_eligible(os.path.join("some", "relative", "dir"))
         gone = clew_state.build_eligible(os.path.join(d, "nope", "missing"))
+        rooted = clew_state.build_eligible(os.sep + "nope-zzqq")
+        driveless = clew_state.build_eligible("C:nope-zzqq")
         odd = [clew_state.build_eligible(t) for t in (None, 7, "", "a\0b")]
         clew_state.lookup(os.path.join("some", "relative", "dir"))      # never raises
         clew_state.lookup(os.path.join(d, "nope", "missing"))
     assert rel.ok is False and rel.code == "relative", rel
     assert "absolute" in rel.reason, rel.reason
+    # A path that starts at a separator names one place on Linux. On Windows it names a
+    # place on whatever drive the daemon stands on: relative, like `C:nope` (no separator).
+    assert rooted.code == ("missing" if hostpaths.absolute(os.sep + "nope-zzqq") else
+                           "relative"), rooted
+    assert driveless.code == "relative", driveless
     assert gone.ok is False and gone.code == "missing", gone
     assert "does not exist" in gone.reason, gone.reason
     assert all(e.ok is False and e.reason for e in odd), odd
@@ -917,11 +941,11 @@ def cb_t14_reason_texts_name_clew_build():
             modes.append(clew_state.build_mode())
     for text in (reason, note):
         assert "never builds" not in text and "clew_build" in text, text
-    assert "not indexed" in reason and f"clew_build(target='{root}')" in reason, reason
+    assert "not indexed" in reason and f"clew_build(target={root!r})" in reason, reason
     assert note.startswith("⚠ clew index is NOT BUILT (DETAIL)"), note
     for text in (old_reason, old_note):
         assert "clew_build" not in text and "index(action='refresh'" in text, text
-    assert f"index(action='refresh', target='{root}')" in old_reason, old_reason
+    assert f"index(action='refresh', target={root!r})" in old_reason, old_reason
     assert modes == ["explicit", "never", "explicit"], modes
 
 
@@ -1013,7 +1037,8 @@ PARTIAL_AXIS = [{"axis": "partial"}]
 
 
 def _script(directory, name, body, mode=0o755):
-    """A real shell script in a temp directory."""
+    """A real shell script in a temp directory. Only ever looked at, never started (EC-16:
+    files that are no program); a stand-in that is started is a _doxygen()."""
     path = os.path.join(directory, name)
     with open(path, "w") as f:
         f.write("#!/bin/sh\n" + body)
@@ -1021,20 +1046,32 @@ def _script(directory, name, body, mode=0o755):
     return path
 
 
+def _doxygen(directory, name, source):
+    """Stand-in B2 (approved by the user 2026-11-16): a "doxygen" program, written in
+    Python and installed by tests/standin.py so that both systems start it by path. It
+    builds nothing."""
+    return standin.program(directory, name, source)
+
+
+# The slow stand-in: a child that sleeps, then its own pid and the child's written to the
+# file named beside it, then it waits. Both must be gone after the probe's timeout.
+SLOW_DOXYGEN = (
+    "import os, subprocess, sys\n"
+    "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+    "with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pids'), 'w') as f:\n"
+    "    f.write(f'{os.getpid()} {child.pid}')\n"
+    "child.wait()\n"
+    f"print({DOXYGEN_TAG!r})\n")
+
+
 def _alive(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
+    if not hostprocs.alive(pid):
         return False
-    except PermissionError:
-        return True
-    try:                                    # a zombie is not a running process
+    try:                                    # Linux: a zombie is not a running process
         with open(f"/proc/{pid}/stat") as f:
             return f.read().rsplit(")", 1)[1].split()[0] != "Z"
-    except (FileNotFoundError, ProcessLookupError):
-        return False                        # reaped between the two looks
-    except (OSError, IndexError):
-        return True
+    except (OSError, IndexError):           # no /proc here, or reaped between the two looks
+        return hostprocs.alive(pid)
 
 
 def cb_t18_a_missing_doxygen_is_refused_with_the_whole_instruction():
@@ -1075,7 +1112,7 @@ def cb_t20_the_machines_real_doxygen_is_ready():
         return
     got = clew_state.doxygen_ready()
     assert got.ok is True and got.code == "ok" and got.reason == "", got
-    assert got.exe == real, (got, real)
+    assert hostpaths.same(got.exe, real), (got, real)    # which() says `doxygen.EXE`
 
 
 def cb_ec16_a_directory_or_a_non_executable_file_is_missing():
@@ -1114,6 +1151,27 @@ def cb_ec17_empty_path_entries_never_mean_the_current_directory():
         assert res.ok is False and res.code == "missing" and res.exe == "", res
 
 
+def cb_ec17c_a_doxygen_in_the_current_directory_is_never_found_by_name():
+    """EC-17 on both systems (stand-in B2): a working `doxygen` lies in the current
+    directory. A shell takes an empty PATH entry for that directory, and Windows searches
+    it before PATH unasked; neither may find it. Named by PATH, the same program is found."""
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as empty:
+        d = os.path.realpath(tmp)
+        here = _doxygen(d, "doxygen", "print('GENERATE_SQLITE3      = NO')\n")
+        cwd = os.getcwd()
+        os.chdir(d)
+        try:
+            named = clew_state.doxygen_ready(path=d)
+            specs = (empty, os.pathsep + empty + os.pathsep, "", os.pathsep * 2)
+            results = [clew_state.doxygen_ready(path=p, probe=probe)
+                       for p in specs for probe in (True, False)]
+        finally:
+            os.chdir(cwd)
+    assert named.ok is True and named.exe == here, named
+    for res in results:
+        assert res.ok is False and res.code == "missing" and res.exe == "", res
+
+
 def cb_ec17b_doxygen_ready_never_raises_on_odd_arguments():
     for odd in (None, 7, "", "\0bad", b"doxygen"):
         got = clew_state.doxygen_ready(doxygen=odd)
@@ -1126,16 +1184,15 @@ def cb_tmd1_the_preflight_on_a_stand_in_doxygen():
     branch and the timeout branch, none of which needs a real doxygen."""
     with tempfile.TemporaryDirectory() as tmp:
         d = os.path.realpath(tmp)
-        good = _script(d, "doxygen", "echo 'GENERATE_SQLITE3      = NO'\nexit 0\n")
-        silent = _script(d, "doxygen-silent", "exit 0\n")
+        good = _doxygen(d, "doxygen", "print('GENERATE_SQLITE3      = NO')\n")
+        silent = _doxygen(d, "doxygen-silent", "")
         pids = os.path.join(d, "pids")
-        slow = _script(d, "doxygen-slow",
-                       f"sleep 30 &\necho $$ $! > {pids}\nwait\necho {DOXYGEN_TAG}\n")
+        slow = _doxygen(d, "doxygen-slow", SLOW_DOXYGEN)
         passing = clew_state.doxygen_ready(doxygen=good)
         by_name = clew_state.doxygen_ready(path=d)
         no_tag = clew_state.doxygen_ready(doxygen=silent)
         saved = clew_state.DOXYGEN_PROBE_TIMEOUT
-        clew_state.DOXYGEN_PROBE_TIMEOUT = 0.5
+        clew_state.DOXYGEN_PROBE_TIMEOUT = 2    # long enough for two interpreters to start
         try:
             timed_out = clew_state.doxygen_ready(doxygen=slow)
         finally:
@@ -1361,13 +1418,14 @@ def cb_p3b_a_question_is_told_how_to_build_or_why_not():
     """FR-9, FR-15: the ONE text a question gets for an unindexed root. An eligible root
     names clew_build; an ineligible one gives the eligibility reason and no call that
     would refuse; a doxygen that does not resolve adds the instruction (PATH lookup only:
-    /bin/false resolves, and is never run)."""
+    the program named here resolves on every system, and is never run; it was /bin/false
+    while IgorLM was Linux-only)."""
     with _sandbox() as (d, reg):
         repo = _git_repo(d, "proj")
         plain = _repo(d, "plain")
         empty_path = _repo(d, "nothing-here")
-        ok = clew_state.query_refusal(repo, doxygen="/bin/false")
-        bad = clew_state.query_refusal(plain, doxygen="/bin/false")
+        ok = clew_state.query_refusal(repo, doxygen=sys.executable)
+        bad = clew_state.query_refusal(plain, doxygen=sys.executable)
         no_dox = clew_state.query_refusal(repo, path=empty_path)
         with _env(IGORLM_CLEW_BUILD="never"):
             never = clew_state.query_refusal(repo, path=empty_path)
@@ -1569,6 +1627,48 @@ def buc_d2a_the_clew_version_is_read_beside_its_venv():
         assert clew_state.clew_version(exe) == "2.1.0", "the Windows venv layout"
 
 
+def buc_d2e_a_windows_launcher_names_its_python():
+    """The version reader on a Windows install, as files (read the same on both systems): a
+    console-script launcher `clew-mcp.exe` has no `#!` first line; pip appends the line
+    `#!<the venv's python>` and a zip archive to the launcher, and the venv keeps its
+    dist-info under Lib\\site-packages. pipx puts a COPY of the launcher in ~/.local/bin
+    (no link on Windows), so only that line leads back to the venv. A path with a space is
+    quoted on it. A program with no such line, or no archive, reads as no version."""
+    with tempfile.TemporaryDirectory() as d:
+        exe = installed_clew_launcher(os.path.join(d, "pipx venvs"), "2.1.0")
+        assert clew_state.clew_version(exe) == "2.1.0", "found beside the launcher's venv"
+        copy = os.path.join(d, "home", ".local", "bin", "clew-mcp.exe")
+        os.makedirs(os.path.dirname(copy))
+        shutil.copy2(exe, copy)
+        assert clew_state.clew_version(copy) == "2.1.0", "found through the launcher's line"
+        python = clew_state._shebang_python(copy)
+        assert os.path.dirname(os.path.dirname(python)) == os.path.dirname(
+            os.path.dirname(exe)), python
+        plain = installed_clew_launcher(os.path.join(d, "plain"), "1.3.0")
+        assert clew_state.clew_version(plain) == "1.3.0", "an unquoted line"
+        for name, data in (("no-archive.exe", b"MZ" + b"\0" * 64 + b"#!C:\\x\\python.exe\n"),
+                           ("empty.exe", b"")):
+            odd = os.path.join(d, name)
+            with open(odd, "wb") as f:
+                f.write(data)
+            assert clew_state._shebang_python(odd) == "", name
+            assert clew_state.clew_version(odd) is None, name
+
+
+def buc_d2f_a_real_console_script_launcher_names_its_python():
+    """The same reader on a launcher pip really wrote, where this interpreter has one (a
+    Windows install's Scripts folder): the line names a python by its full path."""
+    import glob
+    import sysconfig
+    launchers = sorted(glob.glob(os.path.join(sysconfig.get_path("scripts"), "pip*.exe")))
+    if not launchers:
+        print("SKIP buc_d2f: this interpreter has no pip*.exe console-script launcher")
+        return
+    python = clew_state._shebang_python(launchers[0])
+    assert os.path.isfile(python), (launchers[0], python)
+    assert clew_state._PYTHON_NAME.fullmatch(os.path.basename(python)), python
+
+
 def buc_d2a2_a_reinstall_is_read_again():
     """Quality gate L-d: the version is remembered per script, and a reinstall (the script
     rewritten, its stat changed) is read again."""
@@ -1670,12 +1770,17 @@ def buc_t_upgrade_note_reads_the_installed_clew():
 
 def buc_t_find_clew_mcp_is_the_one_detection_order():
     """The detection order moved here from server.py, unchanged: $IGORLM_CLEW_MCP as given,
-    then ~/.local/bin/clew-mcp when executable, then PATH, else the default path."""
+    then ~/.local/bin/clew-mcp when executable, then PATH, else the default path. The
+    program carries the name this system starts it by (`clew-mcp.exe` on Windows)."""
+    name = hosttools.exe_name("clew-mcp")
     with tempfile.TemporaryDirectory() as d:
         home, bindir = os.path.join(d, "home"), os.path.join(d, "bin")
-        default = os.path.join(home, ".local", "bin", "clew-mcp")
+        default = os.path.join(home, ".local", "bin", name)
         assert clew_state.find_clew_mcp({"HOME": home, "PATH": bindir}) == default
-        on_path = installed_clew(os.path.join(d, "p"), None)
+        on_path = os.path.join(os.path.dirname(installed_clew(os.path.join(d, "p"), None)),
+                               name)
+        if not os.path.exists(on_path):
+            shutil.copy2(os.path.join(os.path.dirname(on_path), "clew-mcp"), on_path)
         env = {"HOME": home, "PATH": os.path.dirname(on_path)}
         assert clew_state.find_clew_mcp(env) == on_path
         os.makedirs(os.path.dirname(default))
@@ -1706,6 +1811,8 @@ TESTS = [buc_rt06_a_past_eof_line_end_is_clamped_to_the_file,
          buc_rt08_anything_unexpected_is_left_untouched,
          buc_rt08b_the_clamp_runs_with_no_clew_anywhere,
          buc_d2a_the_clew_version_is_read_beside_its_venv,
+         buc_d2e_a_windows_launcher_names_its_python,
+         buc_d2f_a_real_console_script_launcher_names_its_python,
          buc_d2a2_a_reinstall_is_read_again,
          buc_rt08c_a_failure_inside_the_clamp_says_one_line_and_never_raises,
          buc_d2b_an_unreadable_clew_version_is_none_never_an_error,
@@ -1773,6 +1880,7 @@ TESTS = [buc_rt06_a_past_eof_line_end_is_clamped_to_the_file,
          cb_t20_the_machines_real_doxygen_is_ready,
          cb_ec16_a_directory_or_a_non_executable_file_is_missing,
          cb_ec17_empty_path_entries_never_mean_the_current_directory,
+         cb_ec17c_a_doxygen_in_the_current_directory_is_never_found_by_name,
          cb_ec17b_doxygen_ready_never_raises_on_odd_arguments,
          cb_tmd1_the_preflight_on_a_stand_in_doxygen,
          cb_t21_classify_status_knows_an_empty_and_a_partial_index,
