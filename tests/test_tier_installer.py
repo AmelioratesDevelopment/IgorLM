@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""feature_vram_tiers Task 4.4: the Linux installer picks the tier (FR-15, OD-11). No model loads.
+"""feature_vram_tiers Task 4.4: the installer picks the tier (FR-15, OD-11). No model loads.
 
 Pinned here (the plan's Test Plan IDs):
 
@@ -15,20 +15,23 @@ Pinned here (the plan's Test Plan IDs):
           could not be read; a host with no NVIDIA card at all says so instead (CPU-only).
   * H5    the card readers work from fixture text and fixture directories only: nvidia-smi's
           CSV (one card, two cards, [N/A], a failed run), and a sysfs PCI tree.
-  * FR-15 install.sh takes CHAT_* from `installer-pins --card` (a fixture catalog's
-          largest entry is what step 5 names), prints the card line in step 4, keeps today's
-          defaults when the catalog cannot answer (with the CLI's reason), and leaves
-          IGORLM_CHAT_MODEL's and IGORLM_CHAT_GET's behaviour as it was (no card read,
-          context 172032); IGORLM_CHAT_CTX and _PARALLEL win over the pick and the card line
-          says so. install.sh never calls sudo.
+  * FR-15 the installer takes CHAT_* from the pins `installer-pins --card` prints (a fixture
+          catalog's largest entry is what step 5 names), prints the card line in step 4,
+          keeps today's defaults when the catalog cannot answer (with the CLI's reason), and
+          leaves IGORLM_CHAT_MODEL's and IGORLM_CHAT_GET's behaviour as it was (no card
+          read, context 172032); IGORLM_CHAT_CTX and _PARALLEL win over the pick and the card
+          line says so. The installer never calls sudo.
 
 bug_cli_help_keeper_tick_lows (Package 1, Tasks 1.4-1.6):
 
-  * RT-I1  install.sh sets a trap naming CARD_ERR right after the card read's mktemp and resets
-           it after the rm; a normal --check leaves no igorlm-card.* in TMPDIR;
+  * RT-I1  the card read leaves nothing behind when it is interrupted. The bash installer
+           kept the read's errors in a temp file and needed a trap to remove it; the Python
+           installer reads the card in its own process and writes no file for it, turns
+           Ctrl-C into exit 130 and a termination into 143, and a normal --check leaves
+           nothing at all in the temp directory;
   * RTM-I1 (APPROVED by the user 2026-11-27) a sleeping stand-in nvidia-smi holds the card read
-           open; Ctrl-C (SIGINT to install.sh's process group) then exits 130 and leaves no
-           igorlm-card.* behind. The stand-in is the only double in this file;
+           open; Ctrl-C (SIGINT to the installer's process group) then exits 130 and leaves
+           nothing in the temp directory. The stand-in is the only double in this file;
   * RT-I2  catalog.pin_lines() refuses a value with a \n or \r (no lines, each key named) and
            prints a clean list byte for byte as before;
   * RT-I3  installer_pins(chat=x) uses x; card_pins picks the chat entry once, and its CLI output
@@ -38,18 +41,18 @@ bug_cli_help_keeper_tick_lows (Package 1, Tasks 1.4-1.6):
 The five golden files are in tests/fixtures/tier_installer/; the README there says what each
 is and when one may be regenerated. No test here runs git or needs this clone's history.
 
-Real catalog documents, the real CLI on /usr/bin/python3 and the real install.sh --check;
-nothing else is mocked. nvidia-smi is never run here: every CLI and install.sh run points
-IGORLM_NVIDIA_SMI at a path that does not exist (the "no nvidia-smi" case is real), and HOME
-is a temp dir, so nothing reads LM Studio or the user's config. The install.sh runs are not
-sealed (release_install_fixture.installer_env): each still asks this machine's systemd user
-manager whether a session exists (step 1), and each full --check asks whether something
-answers on port 1235 (step 6). Both only read, and no test here asserts on either answer.
+Real catalog documents, the real CLI on the system Python (/usr/bin/python3; on Windows the
+interpreter the suite's own was made from) and the real installer's --check, started through
+install.sh (install.cmd); nothing else is mocked. nvidia-smi is never run here: every CLI and
+installer run points IGORLM_NVIDIA_SMI at a path that does not exist (the "no nvidia-smi"
+case is real), and HOME is a temp dir, so nothing reads LM Studio or the user's config. The
+installer runs are not sealed (release_install_fixture.installer_env): each still asks this
+machine's service manager whether a user session exists (step 1). That only reads, and no
+test here asserts on the answer.
 
 Run: python3 tests/test_tier_installer.py
 """
 import atexit
-import glob
 import inspect
 import json
 import os
@@ -67,7 +70,10 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import test_tier_select as ts  # noqa: E402  (its tier fixtures; it sandboxes HOME on import)
 import release_install_fixture as rif  # noqa: E402
-from igorlm import catalog  # noqa: E402
+import standin  # noqa: E402
+from igorlm import catalog, installer  # noqa: E402
+from igorlm.hostos import WINDOWS  # noqa: E402
+from igorlm.hostos import install as hostinstall  # noqa: E402
 
 atexit.register(shutil.rmtree, ts._SANDBOX, True)
 _SANDBOX = tempfile.mkdtemp(prefix="igorlm-tier-installer-")
@@ -112,10 +118,12 @@ def catalog_file(entries, name):
 
 
 def pci_tree(devices):
-    """A sysfs /sys/bus/pci/devices fixture: {slot: (vendor, class)}."""
+    """A sysfs /sys/bus/pci/devices fixture: {slot: (vendor, class)}. One folder per device,
+    named for its slot; where a file name cannot hold a colon (Windows) the slot is spelled
+    without, which the reader does not mind: it reads each folder's two files."""
     root = tempfile.mkdtemp(dir=_SANDBOX)
     for slot, (vendor, cls) in devices.items():
-        d = os.path.join(root, slot)
+        d = os.path.join(root, slot.replace(":", "_") if WINDOWS else slot)
         os.makedirs(d)
         for name, value in (("vendor", vendor), ("class", cls)):
             with open(os.path.join(d, name), "w", encoding="utf-8") as f:
@@ -130,13 +138,18 @@ def golden(name):
 
 
 def cli(*args, catalog_path=None):
-    env = {"PATH": "/usr/bin:/bin", "HOME": os.path.join(_SANDBOX, "home"), "LC_ALL": "C.UTF-8",
-           "IGORLM_NVIDIA_SMI": NO_SMI}
-    os.makedirs(env["HOME"], exist_ok=True)
+    """`python3 -m igorlm.catalog ARGS` on the system Python (the one the installer's own
+    prerequisites are about), with a temp home and nothing else of the caller's."""
+    home = os.path.join(_SANDBOX, "home")
+    os.makedirs(home, exist_ok=True)
+    env = {k: v for k, v in os.environ.items() if k.upper() in rif.WINDOWS_KEEP}
+    env.update(rif.home_vars(home), PATH=rif.SYSTEM_PATH, LC_ALL="C.UTF-8",
+               IGORLM_NVIDIA_SMI=NO_SMI)
     if catalog_path:
         env["IGORLM_CATALOG_FILE"] = catalog_path
-    return subprocess.run(["/usr/bin/python3", "-m", "igorlm.catalog", *args], cwd=ROOT,
-                          env=env, capture_output=True, text=True, timeout=60)
+    return subprocess.run([hostinstall.system_python(), "-m", "igorlm.catalog", *args],
+                          cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8",
+                          timeout=60)
 
 
 def pins_of(stdout):
@@ -300,7 +313,17 @@ def t22_usage_errors_exit_2():
         assert r.returncode == 2 and r.stdout == "", (args, r)
 
 
-# ---- FR-15: install.sh ------------------------------------------------------------------------
+# ---- FR-15: the installer ---------------------------------------------------------------------
+INSTALLER_FILES = [os.path.join(ROOT, *rel) for rel in (
+    ("igorlm", "installer.py"), ("igorlm", "hostos", "install.py"), ("install.sh",),
+    ("install.cmd",))]
+
+
+def _temp_vars(folder):
+    """The variables that name `folder` as the temp directory, on either system."""
+    return {"TMPDIR": folder, "TEMP": folder, "TMP": folder}
+
+
 def _install_check(**extra):
     home = tempfile.mkdtemp(dir=_SANDBOX)
     r = rif.run_installer(os.path.join(ROOT, "install.sh"), home, "--check",
@@ -358,64 +381,65 @@ def fr15_chat_ctx_wins_over_the_pick():
 
 
 def fr15_install_sh_never_calls_sudo():
-    with open(os.path.join(ROOT, "install.sh"), encoding="utf-8") as f:
-        code = [ln.split("#", 1)[0] for ln in f]
-    assert not any(re.search(r"\bsudo\b", ln) for ln in code)
+    """No file of the installer runs anything as root, or tells the user to in passing."""
+    for path in INSTALLER_FILES:
+        with open(path, encoding="utf-8") as f:
+            hits = [ln.strip() for ln in f if re.search(r"\bsudo\b|\brunas\b", ln)]
+        assert not hits, f"{os.path.relpath(path, ROOT)}: {hits}"
 
 
 # ---- bug_cli_help_keeper_tick_lows Package 1: the card read's temp file, pin_lines, card_pins --
-def _install_sh() -> str:
-    with open(os.path.join(ROOT, "install.sh"), encoding="utf-8") as f:
-        return f.read()
-
-
 def rt_i1_install_sh_traps_the_card_read_temp_file():
-    """Structural half: a trap naming CARD_ERR between the mktemp and the installer-pins call,
-    reset after the rm (EC-11: the /dev/null fallback is never removed)."""
-    text = _install_sh()
-    made = text.index("mktemp -t igorlm-card")
-    call = text.index("installer-pins --card", made)
-    traps = [m.start() for m in re.finditer(r"^\s*trap .*card_err_rm.* EXIT", text, re.M)]
-    assert any(made < t < call for t in traps), "no EXIT trap for CARD_ERR before the card read"
-    assert re.search(r"trap 'card_err_rm; exit 130' INT", text), "no INT trap"
-    assert re.search(r"trap 'card_err_rm; exit 143' TERM", text), "no TERM trap"
-    body = text[text.index("card_err_rm()"):]
-    body = body[:body.index("\n")]
-    assert '[ "$CARD_ERR" = /dev/null ] || rm -f "$CARD_ERR"' in body, body
-    removed = text.index("card_err_rm\n", call)
-    reset = text.index("trap - EXIT INT TERM", call)
-    assert removed < reset < text.index('echo "[4/11]', call), (removed, reset)
+    """Structural half. The bash installer kept the card read's errors in a temp file and
+    removed it by traps (EXIT, INT with exit 130, TERM with exit 143). The Python installer
+    has nothing to remove: the card is read in its own process (install_card, no file), and
+    the exit codes of an interrupted run are kept."""
+    card = inspect.getsource(installer.Installer.card_pins)
+    assert "install_card.card_pins(install_card.read_card())" in card, card
+    for made in ("mkstemp", "mktemp", "NamedTemporaryFile", "TemporaryDirectory", "open("):
+        assert made not in card, f"the card read makes a file ({made})"
+    main = inspect.getsource(installer.main)
+    assert "except KeyboardInterrupt:" in main and "return INTERRUPTED" in main, main
+    assert (installer.INTERRUPTED, installer.TERMINATED) == (130, 143)
+    assert "signal.signal(signal.SIGTERM, _terminated)" in main, main
+    assert "Stop(TERMINATED)" in inspect.getsource(installer._terminated)
 
 
 def rt_i1_a_normal_install_check_leaves_no_card_temp_file():
     tmpdir = tempfile.mkdtemp(dir=_SANDBOX)
-    steps = _install_check(TMPDIR=tmpdir)
+    steps = _install_check(**_temp_vars(tmpdir))
     assert "[4/11]" in steps
-    assert glob.glob(os.path.join(tmpdir, "igorlm-card.*")) == [], os.listdir(tmpdir)
+    assert os.listdir(tmpdir) == [], os.listdir(tmpdir)
 
 
 def rtm_i1_ctrl_c_during_the_card_read_removes_the_temp_file():
     """RTM-I1 (APPROVED 2026-11-27): IGORLM_NVIDIA_SMI is a stand-in that marks its start and
-    sleeps; SIGINT to install.sh's process group (what Ctrl-C sends) lands while installer-pins
-    runs. install.sh exits 130 and leaves no igorlm-card.* in TMPDIR."""
+    sleeps; SIGINT to the installer's process group (what Ctrl-C sends) lands while the card
+    is read. The installer exits 130 and leaves nothing in the temp directory.
+
+    Not run on Windows: a console's Ctrl-C reaches every process attached to that console
+    (this suite and whatever started it included) and cannot be sent to one child's process
+    group, which ignores it by design; rt_i1's structural half holds there."""
+    if WINDOWS:
+        print("  SKIPPED: Ctrl-C cannot be sent to one process group on Windows (see the "
+              "docstring); the structural half, rt_i1, runs")
+        return
     tmpdir = tempfile.mkdtemp(dir=_SANDBOX)
     marker = os.path.join(_SANDBOX, f"smi-started-{os.getpid()}")
-    smi = os.path.join(tempfile.mkdtemp(dir=_SANDBOX), "nvidia-smi")
-    with open(smi, "w", encoding="utf-8") as f:
-        f.write(f"#!/bin/sh\n: > {shlex.quote(marker)}\nexec sleep 30\n")
-    os.chmod(smi, 0o755)
+    smi = standin.program(tempfile.mkdtemp(dir=_SANDBOX), "nvidia-smi",
+                          f"import time\nopen({marker!r}, 'w').close()\ntime.sleep(30)\n")
     home = tempfile.mkdtemp(dir=_SANDBOX)
-    env = rif.installer_env(home, IGORLM_NVIDIA_SMI=smi, TMPDIR=tmpdir)
-    proc = subprocess.Popen([os.path.join(ROOT, "install.sh"), "--check"], env=env,
-                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True, start_new_session=True)
+    env = rif.installer_env(home, IGORLM_NVIDIA_SMI=smi, **_temp_vars(tmpdir))
+    proc = subprocess.Popen([*rif.installer_argv(os.path.join(ROOT, "install.sh")), "--check"],
+                            env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                            start_new_session=True)
     try:
         deadline = time.monotonic() + 120
         while not os.path.exists(marker) and time.monotonic() < deadline \
                 and proc.poll() is None:
             time.sleep(0.05)
         assert os.path.exists(marker), "the stand-in nvidia-smi never ran"
-        assert glob.glob(os.path.join(tmpdir, "igorlm-card.*")), "no temp file to clean"
         os.killpg(proc.pid, signal.SIGINT)
         out, err = proc.communicate(timeout=60)
     finally:
@@ -425,8 +449,8 @@ def rtm_i1_ctrl_c_during_the_card_read_removes_the_temp_file():
         if os.path.exists(marker):
             os.remove(marker)
     assert proc.returncode == 130, (proc.returncode, out[-800:], err[-800:])
-    assert glob.glob(os.path.join(tmpdir, "igorlm-card.*")) == [], os.listdir(tmpdir)
-    assert "[4/11]" not in out, "the install went on after Ctrl-C"
+    assert os.listdir(tmpdir) == [], os.listdir(tmpdir)
+    assert "[3/11]" in out and "[4/11]" not in out, "the install went on after Ctrl-C"
 
 
 def rt_i2_pin_lines_refuses_line_breaks_and_prints_clean_pins_as_before():
