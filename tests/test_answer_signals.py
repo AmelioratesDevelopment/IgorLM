@@ -20,7 +20,12 @@ appears, in any case and in any module, that answer_signals does not list. The p
     back from parse_footer_note, and a `]`, a newline or too long a note is refused (T-05b),
   * error signatures mask paths and digits so one cause pools into one signature (T-05),
   * the clew_explore wordings (budget exhausted, clew_state.py staleness notes) and the
-    historical ones classify alike (T-07b).
+    historical ones classify alike (T-07b),
+  * ONE citation grammar on Linux and Windows (W-01..W-03): a path written the Windows way
+    (a drive, either separator, a doubled backslash) parses whole, with the same result on
+    both systems; text that holds no backslash and no drive root parses exactly as under
+    the 0.10.0 grammar, checked against every source and document of this repository; an
+    error signature masks a path at a drive like any absolute path.
 
 Pure functions over strings; nothing is mocked.
 
@@ -485,9 +490,14 @@ def ep_t01c_a_bare_open_line_left_open_is_answer_text():
 
 def ep_t03b_the_citation_grammar_stays_linear():
     """Quality gate M2: a path followed by a long run of whitespace (or a long word) must
-    not make the grammar backtrack quadratically; every tracked answer is parsed."""
+    not make the grammar backtrack quadratically; every tracked answer is parsed. The same
+    for a long run of backslash-separated parts (escaped newlines in a quoted string, a
+    path written the Windows way)."""
     for text in ("a.c" + " " * 20_000, "a.c" + " " * 20_000 + "line 5",
-                 "x" * 50_000 + ".c:1", ("a.c " * 10_000) + "lines"):
+                 "x" * 50_000 + ".c:1", ("a.c " * 10_000) + "lines",
+                 "a\\" * 20_000, "C:\\" + "x\\" * 20_000, "x\\ny" * 20_000,
+                 "a\\\\" * 20_000 + "b.py", "\\" * 50_000 + "a.py:3", "C:/" * 20_000,
+                 ("C:\\a.c " * 10_000) + "lines"):
         t0 = time.monotonic()
         sig.cited_spans(text)
         sig.citations(text)
@@ -552,6 +562,106 @@ def ab01_bare_line_refs_count_lines_named_without_a_file():
     assert time.monotonic() - t0 < 0.5, time.monotonic() - t0
 
 
+# ---- one grammar on Linux and Windows ------------------------------------------------------
+# The citation grammar as 0.10.0 shipped it (igorlm/answer_signals.py at tag 0.10.0), kept
+# here as the reference W-02 compares with: POSIX paths only.
+_PATH_0_10 = (r"(?:~?/)?(?:[\w.~-]+/)*[\w.-]*\w\.[A-Za-z][\w+-]{0,9}"
+              r"|(?:~?/)?(?:[\w.~-]+/)+(?:[A-Za-z_.][\w.-]*)?")
+_N = r"(\d{1,9})(?!\d)"
+_SEP_0_10 = r"(?:[-–]|\.\.)"
+SPAN_RE_0_10 = re.compile(
+    rf"(?<![\w/.~-])({_PATH_0_10})(?:"
+    rf"[`*]{{0,2}}:{_N}(?:{_SEP_0_10}{_N})?"
+    rf"|#L{_N}(?:-L?{_N})?"
+    rf"|[`*'\")\]]*[^\S\n]*(?:[(,:][^\S\n]*)?(?:(?:at|on|in)[^\S\n]+)?[Ll]ines?[^\S\n]+"
+    rf"{_N}(?:[^\S\n]*{_SEP_0_10}[^\S\n]*{_N})?)")
+_WINDOWS_WAY = re.compile(r"\\|[A-Za-z]:/")      # a backslash, or a drive root
+
+
+def win_t01_a_path_written_the_windows_way_parses_whole():
+    r"""W-01: a drive (`C:\`, `C:/`), a backslash between the parts (single or doubled), `~\`
+    and a share parse to the whole path with its lines, in every citation form, and to the
+    same result on both systems: the drive's colon is never the one before the line."""
+    cases = {
+        r"see C:\dir\a.py:4 now": [(r"C:\dir\a.py", 4, 4)],
+        r"C:/dir/a.py:4-9": [("C:/dir/a.py", 4, 9)],
+        r"c:\Users\me\src\x.c:12–20": [(r"c:\Users\me\src\x.c", 12, 20)],
+        r"`C:\dir\a.py`:5-11": [(r"C:\dir\a.py", 5, 11)],
+        r"**D:/w/b.h**:3": [("D:/w/b.h", 3, 3)],
+        r"C:\dir\a.py#L12-L20": [(r"C:\dir\a.py", 12, 20)],
+        r"C:\dir\a.py lines 12-20": [(r"C:\dir\a.py", 12, 20)],
+        r"in `C:/dir/a.py`, line 7": [("C:/dir/a.py", 7, 7)],
+        r"C:\dir\a.py:7: def f()": [(r"C:\dir\a.py", 7, 7)],
+        r"C:\src\Makefile:3": [(r"C:\src\Makefile", 3, 3)],
+        r"sub\a.py:4 and src\Makefile:9": [(r"sub\a.py", 4, 4), (r"src\Makefile", 9, 9)],
+        r"C:\\dir\\a.py:2": [(r"C:\\dir\\a.py", 2, 2)],                # doubled, as in code
+        r"C:\dir/sub\a.py:2": [(r"C:\dir/sub\a.py", 2, 2)],            # mixed
+        r"~\w\x.py:7": [(r"~\w\x.py", 7, 7)],
+        r"\\srv\share\a.py:3": [(r"\\srv\share\a.py", 3, 3)],
+        r"C:\dir\a.py:3 then /abs/b.h:9-10": [(r"C:\dir\a.py", 3, 3), ("/abs/b.h", 9, 10)],
+    }
+    for text, want in cases.items():
+        spans, over = sig.cited_spans(text)
+        assert [(s.path, s.start, s.end) for s in spans] == want and over == 0, (text, spans)
+    # Not a drive: a letter inside a word, a URL scheme, a time.
+    for text in ("http://h:80/x", "https://example.com/a.py:12", "abc:/x", "12:30"):
+        assert sig.cited_spans(text) == ([], 0), (text, sig.cited_spans(text))
+    assert sig.citations(r"C:\dir\a.py:4 and C:/dir/a.py:9") == \
+        [[r"C:\dir\a.py", 4], ["C:/dir/a.py", 9]], "FR-20 `cited` keeps the path as written"
+    assert sig.Span(r"C:\dir\a.py", 4, 9).label == r"C:\dir\a.py:4-9"
+    (again,), _ = sig.cited_spans(sig.Span("C:/dir/a.py", 4, 9).label)
+    assert again == sig.Span("C:/dir/a.py", 4, 9), "a printed label parses back to itself"
+    assert sig.bare_line_refs(r"C:\dir\a.py line 5 and then line 9") == 1
+
+
+def _corpus():
+    """Every source and document of this repository, as text: thousands of real citations,
+    paths, URLs and near-misses."""
+    for pattern in ("igorlm/**/*.py", "tests/**/*.py", "tools/**/*.py", "**/*.md", "bin/*",
+                    "*.sh"):
+        for path in sorted(glob.glob(os.path.join(ROOT, pattern), recursive=True)):
+            if os.path.isfile(path) and f"{os.sep}.venv{os.sep}" not in path:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    yield path, f.read()
+
+
+def _matches(rx, text):
+    return [(m.span(), m.groups()) for m in rx.finditer(text)]
+
+
+def win_t02_text_without_a_windows_path_parses_as_under_0_10_0():
+    """W-02: the Windows additions change nothing for POSIX text. Every line of this
+    repository's sources and documents that holds no backslash and no drive root gives the
+    same matches, at the same offsets, under the grammar 0.10.0 shipped and under today's
+    (a citation never spans lines, so lines can be compared one set at a time). So does the
+    whole text of each file once its backslashes are spaces and its drive roots lose their
+    colon, which keeps the many citations that sit in a line beside an escape."""
+    files = spans = 0
+    for path, text in _corpus():
+        plain = "\n".join(line for line in text.split("\n") if not _WINDOWS_WAY.search(line))
+        defused = re.sub(r"([A-Za-z]):/", r"\1 /", text.replace("\\", " "))
+        for posix in (plain, defused):
+            assert not _WINDOWS_WAY.search(posix), path
+            old = _matches(SPAN_RE_0_10, posix)
+            assert _matches(sig._SPAN_RE, posix) == old, path
+            spans += len(old)
+        files += 1
+    assert files > 200 and spans > 500, (files, spans)
+
+
+def win_t03_an_error_signature_masks_a_path_at_a_drive():
+    """W-03: one cause, one signature, whatever temp directory the path names: a path at a
+    drive is masked like any absolute path; a backslash alone starts none."""
+    a = sig.error_signature(r"IGORLM ERROR: cannot read C:\Users\a\Temp\tmp1x2\f.py: gone")
+    b = sig.error_signature("IGORLM ERROR: cannot read D:/work/other.py: gone")
+    assert a == b == "cannot read <path>: gone", (a, b)
+    assert sig.error_signature("IGORLM ERROR: cannot read /tmp/x1/f.py: gone") == a
+    assert sig.error_signature(r"IGORLM ERROR: bad text 'a\nb' at byte 12") == \
+        r"bad text 'a\nb' at byte #"
+    assert sig.raw_paths(r"raw hits: C:\Users\a\Temp\search-1.out") == \
+        [r"C:\Users\a\Temp\search-1.out"]
+
+
 TESTS = [t01_flags_follow_the_oracle_patterns_and_is_error_adds_error,
          t05b_the_footer_may_carry_a_capacity_note_and_both_forms_parse_and_strip,
          t04d_a_note_never_changes_the_signals_of_the_same_answer,
@@ -571,7 +681,10 @@ TESTS = [t01_flags_follow_the_oracle_patterns_and_is_error_adds_error,
          ep_t03_cited_spans_parse_the_citation_forms,
          ep_t04_evidence_phrases_and_fences_are_registered,
          so_t09_hits_phrases_and_fences_are_registered,
-         ab01_bare_line_refs_count_lines_named_without_a_file]
+         ab01_bare_line_refs_count_lines_named_without_a_file,
+         win_t01_a_path_written_the_windows_way_parses_whole,
+         win_t02_text_without_a_windows_path_parses_as_under_0_10_0,
+         win_t03_an_error_signature_masks_a_path_at_a_drive]
 
 if __name__ == "__main__":
     failed = 0

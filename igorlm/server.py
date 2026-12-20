@@ -132,6 +132,7 @@ from igorlm import vision_ram          # may the own CPU vision engine start: ho
 from igorlm import profiles_api        # the model profiles' dashboard block (stdlib)
 from igorlm.credit import CREDIT       # the author credit, doctor's last line (D-8)
 from igorlm.hostos import files as hostfiles    # replacing a file a reader may hold open
+from igorlm.hostos import paths as hostpaths    # a path as text: absolute, compared, printed
 from igorlm.hostos import procs as hostprocs    # process facts and stops (Linux | Windows)
 from igorlm.hostos import tools as hosttools    # external programs: names, bash, libraries
 
@@ -1366,9 +1367,9 @@ def _grant_targets(params):
     A relative path names nothing this daemon can resolve, so it grants nothing."""
     paths = params.get("paths") if isinstance(params.get("paths"), list) else []
     out = [gate_journal.grant_root(p) for p in paths
-           if isinstance(p, str) and os.path.isabs(os.path.expanduser(p))]
+           if isinstance(p, str) and hostpaths.absolute(os.path.expanduser(p))]
     target = params.get("target")
-    if isinstance(target, str) and os.path.isabs(os.path.expanduser(target)):
+    if isinstance(target, str) and hostpaths.absolute(os.path.expanduser(target)):
         out.append(_repo_root(target))
     return out
 
@@ -1818,10 +1819,12 @@ _BIND_HOST = None                   # ... and, under http, the --host it binds (
 def _relative_paths_refusal(paths):
     """FR-7: an IGORLM ERROR naming the relative paths and the daemon's cwd when this process
     serves --transport http and any of `paths` is relative after expanduser (`~/x` is
-    absolute; a relative glob is relative), else None."""
+    absolute; a relative glob is relative), else None. Absolute is hostpaths.absolute: on
+    Windows `C:\\x` and `C:/x`, while `\\x`, `/x` and `C:x` are relative to the drive or
+    directory the daemon stands in, and are refused like any relative path."""
     if _TRANSPORT != "http":
         return None
-    rel = [p for p in paths if not os.path.isabs(os.path.expanduser(p))]
+    rel = [p for p in paths if not hostpaths.absolute(os.path.expanduser(p))]
     if not rel:
         return None
     try:
@@ -5188,7 +5191,14 @@ EVIDENCE_PROMPT = (" The server appends the lines you cite, verbatim, after your
                    "write every citation as the file's path, a colon and its exact line range "
                    "(start-end), and do not paste code.")
 _HIT_PATH_RE = re.compile(r"^(.+?):\d+:", re.M)     # a ripgrep match line: path:N:text
-_CLEW_FILE_RE = re.compile(r'"(?:file|path)":\s*"([^"\\]+)"')   # a path clew's JSON names
+# A path clew's JSON names. The one escape read is `\\` (JSON for one backslash): the separator
+# in a path a clew on Windows may write (`"file": "src\\a.py"`, unverified: no clew there yet).
+_CLEW_FILE_RE = re.compile(r'"(?:file|path)":\s*"((?:[^"\\]|\\\\)+)"')
+
+
+def _clew_files(text):
+    """The files a clew result names in a "file" or "path" field, in order."""
+    return [name.replace("\\\\", "\\") for name in _CLEW_FILE_RE.findall(text)]
 
 
 def _cut_off(text, finish):
@@ -5239,7 +5249,7 @@ class _Evidence:
         """The clew tools: the repo root; quotable are only the files the clew results fed
         name in a "file"/"path" field. A path mentioned inside a JSON string (a dossier
         body) names a file the model never saw."""
-        self.from_disk([root], _CLEW_FILE_RE.findall(fed), root, fresh)
+        self.from_disk([root], _clew_files(fed), root, fresh)
 
     def block(self, text, finish, only=None):
         """The block for the model's `text`, its stats noted for the ledger row; "" when
@@ -6416,7 +6426,7 @@ def _with_clew(run, clew, fresh, budget=None, *, model_key):
     fed = (f"{run.fed}\n\n=== clew dossier for {run.pattern} (code index: definition, "
            f"callers, callees) ===\n{clew}")
     return run._replace(fed=fed, note=run.note + "clew dossier attached. " + fresh,
-                        clew_files=tuple(_CLEW_FILE_RE.findall(clew)))
+                        clew_files=tuple(_clew_files(clew)))
 
 
 def _refit_run(run, budget):
@@ -7885,7 +7895,7 @@ def _build_target_root(target: object) -> str:
     """The canonical repository root a clew_build `target` names, judged by where a
     symlink points (as clew_state.build_eligible judges it); '' for a target that is not
     an absolute path, which names nothing this daemon can resolve."""
-    if not isinstance(target, str) or not os.path.isabs(os.path.expanduser(target)):
+    if not isinstance(target, str) or not hostpaths.absolute(os.path.expanduser(target)):
         return ""
     try:
         return os.path.realpath(_repo_root(os.path.realpath(os.path.expanduser(target))))
@@ -8014,7 +8024,7 @@ def _clew_grant_root(tool, params, result):
     which reads neither the evidence block nor the footer). The ONE decision; _finish_call
     writes the grant (_grant_roots), which lets the clew gate pass the fallback dossier."""
     target = params.get("target") if tool in CLEW_TOOLS else None
-    if not isinstance(target, str) or not os.path.isabs(os.path.expanduser(target)):
+    if not isinstance(target, str) or not hostpaths.absolute(os.path.expanduser(target)):
         return None                    # as _grant_targets: a relative path names nothing here
     flagged = {"ERROR", "NOT_FOUND"} & set(answer_signals.flags(result))
     return _repo_root(target) if flagged else None

@@ -71,6 +71,10 @@ os.environ["IGORLM_MAX_INPUT_TOKENS"] = "100000"
 from igorlm import server  # noqa: E402
 from igorlm import answer_signals as sig  # noqa: E402
 from igorlm import gate_journal as gj  # noqa: E402
+from igorlm.hostos import paths as hostpaths  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
+
+shown = hostpaths.shown     # a path as locate prints it (the path itself on Linux)
 from igorlm import locate as loc  # noqa: E402
 
 KNOBS = ("IGORLM_LOCATE_BUDGET_S", "IGORLM_LOCATE_MAX_INPUT", "IGORLM_LOCATE_NARROW_CHARS")
@@ -159,7 +163,8 @@ def tm_a2_locate_answers_verified_ranges_and_records_them():
     body = sig.strip_footer(out)
     lines = body.split("\n")
     assert lines[0].startswith("2 ranges in 2 files"), lines[0]
-    assert lines[1:3] == [f"{a}:8-16  the parser", f"{b}:98-132  config loader"], lines
+    assert lines[1:3] == [f"{shown(a)}:8-16  the parser",
+                          f"{shown(b)}:98-132  config loader"], lines
     assert lines[3] == "(2 cited ranges dropped: not in the lines read)", lines
     assert sig.parse_footer(out) == row["call_id"], "the footer joins the row"
     key, messages, max_tokens, kw = model.calls[0]
@@ -212,7 +217,7 @@ def ec_a16_the_input_cap_is_loud_and_bounds_the_ranges():
             out = server.locate(paths=[a], question="where?")
     body = sig.strip_footer(out)
     assert "INPUT TRUNCATED" in body and "PARTIAL" in body, body
-    assert f"{a}:3-10  early" in body and "1 cited range dropped" in body, body
+    assert f"{shown(a)}:3-10  early" in body and "1 cited range dropped" in body, body
     assert len(model.calls[0][1][1]["content"]) < 3500, len(model.calls[0][1][1]["content"])
 
 
@@ -271,8 +276,9 @@ def it_a2_locate_then_the_read_gate_allows_the_cited_range_only():
             def gate(offset, limit):
                 data = json.dumps({"session_id": "it", "tool_input": {
                     "file_path": big, "offset": offset, "limit": limit}})
-                return subprocess.run([shim], input=data, capture_output=True, text=True,
-                                      env=env, timeout=20).stdout
+                return subprocess.run([hosttools.bash(), shim], input=data,
+                                      capture_output=True, text=True, env=env,
+                                      timeout=20).stdout
             assert gate(98, 145) == "", "the cited range passes"
             assert '"deny"' in gate(400, 150), "an uncited range is denied"
     finally:
@@ -321,7 +327,7 @@ def t_1_5_a_large_input_is_narrowed_to_keyword_windows():
     assert "2900\tdef frobnicate_widget(config):" in fed, "the line keeps its true number"
     assert fed.startswith(f"=== FILE: {a} (lines shown: 2870-2930 of 3000) ==="), fed[:120]
     body = sig.strip_footer(out)
-    assert f"{a}:2898-2905  frobnicate_widget definition" in body, body
+    assert f"{shown(a)}:2898-2905  frobnicate_widget definition" in body, body
     assert "narrowed to 1 keyword window" in body, body
     assert (row["narrow"], row["windows"], row["excerpt"]) == ("hit", 1, False), row
     assert row["source_bytes"] == row["narrow_chars"] == len(fed), row
@@ -367,7 +373,8 @@ def ec_1_3_a_narrowed_pass_that_verifies_nothing_is_retried_whole():
     assert len(model.calls) == 2, len(model.calls)
     assert len(fed_content(model, 0)) < 40_000 < len(fed_content(model, 1)), "whole retry"
     body = sig.strip_footer(out)
-    assert f"{a}:8-14  found on the whole file" in body and "retried on the whole" in body, body
+    assert f"{shown(a)}:8-14  found on the whole file" in body, body
+    assert "retried on the whole" in body, body
     assert (row["narrow"], row["prompt_tokens"], row["completion_tokens"]) == ("retry", 140, 60)
     assert row["source_bytes"] == row["full_chars"] > 150_000 and row["narrow_chars"] < 40_000
 
@@ -381,7 +388,8 @@ def ec_1_4_a_cap_hit_on_the_retry_is_loud():
         (row,) = rows()
     assert len(fed_content(model, 0)) <= 5_000 and len(fed_content(model, 1)) <= 20_000
     body = sig.strip_footer(out)
-    assert "INPUT TRUNCATED" in body and "PARTIAL" in body and f"{a}:1-7  early" in body, body
+    assert "INPUT TRUNCATED" in body and "PARTIAL" in body, body
+    assert f"{shown(a)}:1-7  early" in body, body
     assert row["narrow"] == "retry" and "TRUNCATED" in row["flags"], row
 
 
@@ -442,9 +450,9 @@ def rtm_01_locate_and_digest_answer_over_a_directory():
         with scripted(f"beta returns 2 ({b}:1-2).") as model:
             digested = server.digest(paths=[d], question="what does beta return?")
     assert f"=== FILE: {b} ===" in whole_fed and "def beta():" in whole_fed, whole_fed
-    assert f"{b}:1-" in whole and "beta" in whole, whole
+    assert f"{shown(b)}:1-" in whole and "beta" in whole, whole
     assert len(narrowed_fed) < 40_000 and "def frobnicate_widget" in narrowed_fed
-    assert f"{big}:2898-2905" in narrowed and "narrowed to" in narrowed, narrowed
+    assert f"{shown(big)}:2898-2905" in narrowed and "narrowed to" in narrowed, narrowed
     assert not digested.startswith("IGORLM ERROR"), digested
     assert "beta returns 2" in digested and "def beta():" in digested, digested
 
