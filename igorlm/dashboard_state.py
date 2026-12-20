@@ -51,6 +51,7 @@ from typing import Any
 from igorlm import backends
 from igorlm import capacity
 from igorlm import catalog_panel
+from igorlm import checkout
 from igorlm import ledger_stats
 from igorlm import model_select
 from igorlm import perf_job
@@ -521,26 +522,11 @@ def fetch_env(ssh: Mapping[str, str], base: Mapping[str, str]) -> dict[str, str]
     return {**base, **ssh, **update_job.no_prompt()}
 
 
-DANGLING_HINT = "; try running"     # how git leads into a hint on its next line
-
-
 def git_failure_reason(text: str) -> str | None:
-    """The reason in a failed git command's output: its first non-empty line that is not a
-    warning or a hint (any case, so ssh's "Warning: Permanently added ..." too), trimmed; None
-    when there is none. Never git's last line, which is boilerplate ("and the repository
-    exists.", the `git remote prune origin` hint). bin/igorlmctl's fetch_reason() is the
-    same rule (it prints "git fetch failed" for None); tests/test_dashboard_state.py feeds
-    both the same samples.
-
-    A reason that git ends with "; try running" loses that tail. Git 2.5x reports a partial
-    fetch with nothing but "error: some local refs could not be updated; try running" and,
-    on the next line, the prune hint (older gits printed "error: cannot lock ref ..." first),
-    so the reason would otherwise stop in mid-sentence."""
-    for line in text.split("\n"):              # lines as awk sees them (fetch_reason)
-        line = line.strip()
-        if line and not line.lower().startswith(("warning:", "hint:")):
-            return line.removesuffix(DANGLING_HINT).rstrip() or None
-    return None
+    """The reason in a failed git command's output, or None when it holds none:
+    igorlm.checkout.failure_reason(), the one rule `igorlmctl update` and `igorlmctl version
+    --fetch` print by too (they say "git fetch failed" for None)."""
+    return checkout.failure_reason(text)
 
 
 def fetch_origin(repo: str, env: Mapping[str, str],
