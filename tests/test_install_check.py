@@ -665,7 +665,7 @@ def _rt_env(home, extra=None):
            if k not in RULE_VARS and not k.startswith("IGORLM_")}
     env.update(rif.home_vars(home))
     env.update(rif.safe_vars(home))
-    env.pop("IGORLM_REPORT_TIMER")                 # each case says what it wants
+    env.update({name: "" for name in RULE_VARS})   # empty reads as unset: each case says
     env.update(extra or {})
     return env
 

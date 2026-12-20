@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Tests for lib/hooks.sh and install.sh step 10 (feature_subagent_briefing, Phase 2).
+"""Tests for lib/hooks.sh and the installer's step 10 (feature_subagent_briefing, Phase 2).
 
 lib/hooks.sh holds no logic of its own any more: its functions run igorlm/claude_config.py,
 the one implementation Linux and Windows share (tests/test_claude_config.py pins that module
-directly). This suite pins what install.sh and `igorlmctl` see through the lib, in a real
-bash: Linux's own, and Git for Windows' on Windows.
+directly). This suite pins what `igorlmctl` sees through the lib, in a real bash (Linux's
+own, and Git for Windows' on Windows), and what the installer's step 10 does: the step is
+igorlm/installer.py's, one program for both systems, and is run here on its own
+(tests/installer_steps.py) as a host with Claude Code runs it.
 
 ~/.claude/settings.json belongs to Claude Code and to everything else the operator runs;
 a real one measured 132 KB. IgorLM adds four hooks to it (the Read, Bash and clew gates and
@@ -24,21 +26,24 @@ removable without touching anyone else's entries. The properties pinned here:
     matcher, and hooks_remove takes it out again leaving the file as it was (the same
     lib, so install and removal stay symmetric).
 
-Every case sources the real lib in a real bash over real temp files under a temp HOME;
+Every lib case sources the real lib in a real bash over real temp files under a temp HOME,
+and every step-10 case runs the real step in a process of its own under one;
 nothing is mocked and the real ~/.claude/settings.json is never opened. The hook is the one
 each system registers (igorlm/gates/launch.py: the script's path on Linux; `python` with the
 script as its argument on Windows, which the lib carries as one tab-joined command field).
-RT-1's reference is the shipped step 10, which is jq: where
-jq is not installed (Windows) that half is not run and says so; what the current step must
-write is spelled out in the test either way.
+RT-1's reference is the step 10 that shipped when the installer was bash, which is jq
+(tests/fixtures/install_step10_pre_hooks_lib.sh, with the bash installer's own helpers frozen
+beside it in install_helpers_pre_python.sh): where jq is not installed, or where this system
+registers a gate another way (Windows), that half is not run and says so; what the current
+step must write is spelled out in the test either way.
 
 Run: python3 tests/test_hooks_lib.py
 """
 import copy
 import glob
+import inspect
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -51,15 +56,16 @@ if ROOT not in sys.path:
 if TESTS_DIR not in sys.path:
     sys.path.insert(1, TESTS_DIR)
 import bench_fixture as fx                            # noqa: E402  run() and Skip
-from igorlm import claude_config                      # noqa: E402
+import installer_steps                                # noqa: E402
+from igorlm import claude_config, installer           # noqa: E402
 from igorlm.hostos import files as hostfiles          # noqa: E402
 from igorlm.gates import launch                       # noqa: E402
 from igorlm.hostos import shell                       # noqa: E402
 from igorlm.hostos import tools as hosttools          # noqa: E402
 
 LIB = os.path.join(ROOT, "lib", "hooks.sh")
-INSTALL = os.path.join(ROOT, "install.sh")
 FROZEN_STEP10 = os.path.join(ROOT, "tests", "fixtures", "install_step10_pre_hooks_lib.sh")
+FROZEN_HELPERS = os.path.join(ROOT, "tests", "fixtures", "install_helpers_pre_python.sh")
 # What this system starts a script at this path with, and the command field lib/hooks.sh
 # carries for it: on Linux the path itself, "/opt/igorlm/igorlm/gates/subagent_brief.py".
 ARGV = shell.script_argv(os.path.join(os.sep, "opt", "igorlm", "igorlm", "gates",
@@ -234,25 +240,11 @@ def ec6_a_malformed_settings_file_is_never_rewritten():
         assert not os.path.exists(settings + ".tmp")
 
 
-# --- install.sh step 10, run in isolation --------------------------------------------------
-def _install_text():
-    with open(INSTALL, encoding="utf-8") as f:
-        return f.read()
-
-
-def _step10(text):
-    """Step 10's block: from its banner up to step 11's."""
-    start = text.index('echo "[10/11]')
-    return text[start:text.index('echo "[11/11]', start)]
-
-
-def _helpers(text):
-    """install.sh's own output helpers and backup_file, so messages match the real run."""
-    lines = [ln for ln in text.splitlines()
-             if re.match(r"^(ok|todo|bad|collision|act)\(\) ", ln)]
-    backup = re.search(r"^BACKUP_DIR=.*?^backup_file\(\) \{.*?^\}$", text, re.S | re.M)
-    assert backup, "install.sh lost backup_file"
-    return "\n".join(lines) + "\n" + backup.group(0) + "\n"
+# --- the installer's step 10, run in isolation ---------------------------------------------
+def _step10_source():
+    """The source of the installer's step 10 and of the one-hook registration it calls."""
+    return (inspect.getsource(installer.Installer.step_10)
+            + inspect.getsource(installer.Installer.register_hook))
 
 
 def _fake_repo(tmp):
@@ -265,13 +257,23 @@ def _fake_repo(tmp):
     return repo
 
 
-def _run_step10(block, home, repo, check=0, no_hook=0):
-    """One step-10 block in bash with install.sh's helpers and lib/hooks.sh, as the real
-    installer has them; returns (rc, output)."""
-    script = (f'set -uo pipefail\nREPO="$1"; CHECK={check}; NO_HOOK={no_hook}; HAVE_CLAUDE=1\n'
-              'MISSING=0; WARNINGS=0\n'
-              f'if [ -f "$2" ]; then . "$2"; fi\n{_helpers(_install_text())}{block}\n'
-              'echo "MISSING=$MISSING"\n')
+def _run_step10(home, repo, check=0, no_hook=0):
+    """The installer's step 10 for the checkout `repo` in `home`, as a host with Claude Code
+    runs it (installer_steps: the real step, on its own); returns (rc, output), the output
+    ending in MISSING=0|1."""
+    return installer_steps.run(["step_10"], home, repo=repo, check=bool(check),
+                               no_hook=bool(no_hook))
+
+
+def _run_frozen_step10(home, repo):
+    """The step 10 that shipped while the installer was bash (FROZEN_STEP10, jq), with that
+    installer's own helpers (FROZEN_HELPERS) and lib/hooks.sh; returns (rc, output)."""
+    with open(FROZEN_HELPERS, encoding="utf-8") as f:
+        helpers = f.read()
+    with open(FROZEN_STEP10, encoding="utf-8") as f:
+        block = f.read()
+    script = ('set -uo pipefail\nREPO="$1"; CHECK=0; NO_HOOK=0; HAVE_CLAUDE=1\n'
+              f'MISSING=0; WARNINGS=0\n. "$2"\n{helpers}\n{block}\necho "MISSING=$MISSING"\n')
     r = subprocess.run([bash(), "-c", script, "_", repo, LIB], capture_output=True, text=True,
                        encoding="utf-8", timeout=120, env=home_env(home))
     return r.returncode, r.stdout + r.stderr
@@ -368,22 +370,20 @@ def rt1_the_step10_refactor_leaves_the_gates_exactly_as_shipped():
     SubagentStart group; (b) on a host with both gates already registered, the gates are
     not duplicated and nothing but our SubagentStart group is added.
 
-    The frozen step is the installer as shipped for Linux: it needs jq, and it registers each
+    The frozen step is the bash installer as shipped for Linux: it needs jq, and it registers each
     gate as the bare path of its script. It is the reference only where both hold: where jq
     is not installed, or where this system registers a gate another way (Windows: `python`
     and the script, since no file starts by its path there; the shipped step under Git Bash
     would write Linux's entries, which is how this case failed on a hosted Windows machine
     that has jq), it is not run and a line says so. The current step is held to the same
     spelled-out entries either way."""
-    with open(FROZEN_STEP10, encoding="utf-8") as f:
-        frozen = f.read()
     start = {"model": "opus", "hooks": {"PreToolUse": [FOREIGN_PRE],
                                         "SubagentStart": [FOREIGN_START]}}
     with tempfile.TemporaryDirectory() as tmp:
         repo = _fake_repo(tmp)
         gates = os.path.join(repo, "igorlm", "gates")
         shipped = [(os.path.join(gates, "read_gate.sh"),), (os.path.join(gates, "bash_gate.py"),)]
-        blocks = {"current": _step10(_install_text())}
+        runs = {"current": _run_step10}
         if [_argv(repo, "Read gate"), _argv(repo, "Bash gate")] != shipped:
             print("  (this system does not register a gate as the bare path of its script: RT-1 "
                   "does not run the shipped Linux step 10; the current step is checked against "
@@ -392,12 +392,12 @@ def rt1_the_step10_refactor_leaves_the_gates_exactly_as_shipped():
             print("  (jq not installed: RT-1 does not run the shipped jq step 10; the current "
                   "step is checked against the same expected entries)")
         else:
-            blocks["frozen"] = frozen
+            runs["frozen"] = _run_frozen_step10
         homes = {}
-        for name, block in blocks.items():
+        for name, run in runs.items():
             homes[name] = os.path.join(tmp, name)
             _write(os.path.join(homes[name], ".claude", "settings.json"), start)
-            rc, out = _run_step10(block, homes[name], repo)
+            rc, out = run(homes[name], repo)
             assert rc == 0 and "MISSING=0" in out, f"{name}:\n{out}"
         new = _read(os.path.join(homes["current"], ".claude", "settings.json"))
         _same(new["hooks"]["PreToolUse"], [FOREIGN_PRE] + _gates(repo) + [_clew_gate(repo)],
@@ -421,7 +421,7 @@ def rt1_the_step10_refactor_leaves_the_gates_exactly_as_shipped():
                                             PreToolUse=[FOREIGN_PRE] + _gates(repo)))
         settings = os.path.join(tmp, "host", ".claude", "settings.json")
         _write(settings, registered)
-        rc, out = _run_step10(_step10(_install_text()), os.path.join(tmp, "host"), repo)
+        rc, out = _run_step10(os.path.join(tmp, "host"), repo)
         assert rc == 0 and "MISSING=0" in out, out
         after = _read(settings)
         cmds = [tuple(launch.entry_argv(h)) for g in after["hooks"]["PreToolUse"]
@@ -441,36 +441,44 @@ def ec6_step10_reports_a_malformed_settings_file_and_leaves_it():
         os.makedirs(os.path.dirname(settings))
         with open(settings, "w", newline="\n") as f:
             f.write("{ not json\n")
-        rc, out = _run_step10(_step10(_install_text()), home, repo)
+        rc, out = _run_step10(home, repo)
         assert "✗" in out and "failed to update" in out and "MISSING=1" in out, out
         assert _raw(settings) == b"{ not json\n"
         assert not os.path.exists(settings + ".tmp")
 
 
 def t39_the_clew_gate_registers_once_and_removes_cleanly():
-    """T-3.9 (FR-3.3): the hook table step 10 registers (lib/hooks.sh's hooks_table since
-    feature_claude_code_plugin Task 1.3) carries the clew gate's spec; step 10 adds it once (a
-    second run says registered and edits nothing); hooks_remove takes exactly it out, leaving
-    the file as it was before step 10 added it."""
+    """T-3.9 (FR-3.3): the hook table step 10 registers (claude_config.hook_table, which
+    lib/hooks.sh's hooks_table prints since feature_claude_code_plugin Task 1.3) carries the
+    clew gate's spec; step 10 adds it once (a second run says registered and edits nothing);
+    hooks_remove takes exactly it out, leaving the file as it was before step 10 added it."""
     root = os.path.join(tempfile.gettempdir(), "r")
     spec = (f"PreToolUse|mcp__(plugin_clew_)?clew__dossier|{_command(root, 'Clew gate')}|"
             "Clew gate|igorlm clew gate|10")
     rc, table = _bash('hooks_table "$1"', root)
     assert rc == 0 and spec in table.splitlines(), f"hooks_table lost the clew gate:\n{table}"
-    assert 'hooks_table "$REPO"' in _step10(_install_text()), "step 10 must read hooks_table"
+    assert "claude_config.hook_table(self.repo)" in _step10_source() \
+        and "claude_config.ensure_hook(" in _step10_source(), \
+        "step 10 must read the hook table and register through claude_config"
     with tempfile.TemporaryDirectory() as tmp:
         repo, home = _fake_repo(tmp), os.path.join(tmp, "home")
         settings = os.path.join(home, ".claude", "settings.json")
         _write(settings, {"model": "opus", "hooks": {"PreToolUse": [FOREIGN_PRE]}})
-        rc, out = _run_step10(_step10(_install_text()), home, repo)
+        rc, out = _run_step10(home, repo)
         assert rc == 0 and "MISSING=0" in out and "Clew gate registered" in out, out
         added = _read(settings)
         assert added["hooks"]["PreToolUse"][-1] == _clew_gate(repo), added
         if hostfiles.MODES_ENFORCED:       # where a script starts by its execute bit
             assert os.access(_argv(repo, "Clew gate")[-1], os.X_OK), "step 10 chmods it"
         snap = _snap(settings)
-        rc, out = _run_step10(_step10(_install_text()), home, repo)
+        rc, out = _run_step10(home, repo)
         assert rc == 0 and "Clew gate hook registered" in out and _snap(settings) == snap, out
+        rc, out = _run_step10(home, repo, no_hook=1)
+        assert rc == 0 and "Clew gate hook skipped (--no-hook)" in out \
+            and _snap(settings) == snap, out
+        rc, out = _run_step10(os.path.join(tmp, "dry"), repo, check=1)
+        assert rc == 0 and "would: register PreToolUse" in out \
+            and not os.path.exists(os.path.join(tmp, "dry", ".claude")), out
         before = copy.deepcopy(added)
         before["hooks"]["PreToolUse"].pop()
         rc, out = _bash('hooks_remove "$1" PreToolUse "$2"', settings,
