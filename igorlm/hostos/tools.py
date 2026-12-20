@@ -158,7 +158,8 @@ if WINDOWS:
 
     def find(name, env=None):
         """The Unix tool `name` (grep, rg, ...): on PATH, else among the tools Git for
-        Windows installs (`usr\\bin`, which it leaves off PATH), else None."""
+        Windows installs (`usr\\bin`, which it leaves off PATH), else None. `bash` is
+        bash()."""
         env = os.environ if env is None else env
         if name == "bash":
             return bash(env)
@@ -214,8 +215,10 @@ else:
         return shutil.which("bash", path=env.get("PATH"))
 
     def find(name, env=None):
-        """The Unix tool `name` (grep, rg, ...) on PATH, or None."""
+        """The Unix tool `name` (grep, rg, ...) on PATH, or None. `bash` is bash()."""
         env = os.environ if env is None else env
+        if name == "bash":
+            return bash(env)
         return shutil.which(name, path=env.get("PATH"))
 
     def library_env(env, directory):
