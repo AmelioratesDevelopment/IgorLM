@@ -485,12 +485,17 @@ def backoff(n):
 
 
 def next_due(state, now, force=False):
-    """(due, next_at) for the persisted launch state. `force` (doctor fix=True) is due."""
+    """(due, next_at) for the persisted launch state. `force` (doctor fix=True) is due. So is
+    an attempt dated after `now`: the system clock was set back since (Windows corrects it
+    after a restart on a machine that also starts Linux; measured 2026-12-20, five hours), and
+    waiting for the old date would hold the next launch back by the size of the step. The
+    in-progress mark has the same rule (_in_progress)."""
     n = _num(state.get("attempts"), int)
     if n <= 0:
         return True, 0.0
-    next_at = _num(state.get("last_ts"), float) + backoff(n)
-    return (force or now >= next_at), next_at
+    last = _num(state.get("last_ts"), float)
+    next_at = last + backoff(n)
+    return (force or last > now or now >= next_at), next_at
 
 
 def record_attempt(state, ok, outcome, now, **facts):

@@ -390,6 +390,8 @@ def t_a5_backoff_grows_to_thirty_minutes_and_force_overrides_it():
     assert lmstudio.next_due(st, 1010.0, force=True) == (True, 1030.0)
     assert lmstudio.next_due({"attempts": 3, "last_ts": 1000.0}, 1100.0) == (False, 1600.0)
     assert lmstudio.next_due({"attempts": "x", "last_ts": "y"}, 5.0) == (True, 0.0)
+    # The clock was set back after the attempt: its date is no reason to wait.
+    assert lmstudio.next_due({"attempts": 3, "last_ts": 19000.0}, 1000.0) == (True, 19600.0)
     failed = lmstudio.record_attempt(st, False, "signal SEGV after 1.1 s", 2000.0,
                                      method="systemd-run", plan="launch-app")
     assert (failed["attempts"], failed["last_ts"], failed["last_outcome"]) == \
