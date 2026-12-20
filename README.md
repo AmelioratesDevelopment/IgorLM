@@ -500,12 +500,18 @@ left. `excerpt=True` appends the located lines themselves, read from the lines t
 fed (at most 40 lines / 2,400 chars, inside an evidence fence; a range the cap cuts names the
 Read that finishes it), so "show me the lines" needs no second call; it is off by default.
 The ledger row says how it went (`narrow`: off, hit, none or retry, `narrow_chars`,
-`full_chars`, `windows`, `excerpt`, `excerpt_chars`, `excerpted`). Two of the installer's
-three PreToolUse hooks redirect
+`full_chars`, `windows`, `excerpt`, `excerpt_chars`, `excerpted`). Three of the installer's
+four PreToolUse hooks redirect
 understanding-reads to it: the Read gate (`igorlm/gates/read_gate.sh`, a fail-open shim
 around `read_gate.py`) denies a whole-file Read over 300 lines or 32 KB and a ranged Read
 over 120 lines AND 6 KB; the Bash gate (`bash_gate.py`) denies a `sed -n`/`head`/`tail`/
-`cat`/`nl`/`awk NR` view of a source file over the same size. 120 lines and 6 KB are the
+`cat`/`nl`/`awk NR` view of a source file over the same size, and it is registered once
+more for Claude Code's PowerShell tool (`powershell_gate.py`, matcher `PowerShell`; on
+Windows most commands go through that tool), where the same rules read `Get-Content`/`gc`/
+`type` with `-TotalCount`/`-Tail` or `| Select-Object`, `(Get-Content f)[a..b]`,
+`Get-ChildItem -Recurse | Select-String`, `findstr /s` and test runs through a PowerShell
+parser (`igorlm/gates/pwsh_grammar.py`, which lists what it reads and what it lets through:
+when it is not sure a command is an expensive view, the command runs). 120 lines and 6 KB are the
 defaults of a knob, not constants: `<state>/view-lines` and `view-bytes` (written by
 `igorlmctl gates lines N` / `gates bytes N`; `gates reset` clears them), then
 `IGORLM_VIEW_MAX_LINES` / `IGORLM_VIEW_MAX_BYTES`, are read on every decision, a bad value
@@ -522,7 +528,7 @@ Bash, append `# direct: <reason>` (also `# direct - <reason>` or `# direct (<rea
 reason is mandatory: a bare `# direct` is refused with a one-line fix-it (add a reason, or drop
 the marker if no gate redirected the command), and `# directory` is not the marker. The
 effectiveness and performance reports sort the reasons into categories (verbatim, edit, small,
-side effect, IgorLM unfit, check, other, bare). The third PreToolUse hook, the clew gate
+side effect, IgorLM unfit, check, other, bare). The fourth PreToolUse hook, the clew gate
 (`igorlm/gates/clew_gate.py`, matcher `mcp__(plugin_clew_)?clew__dossier`), denies a direct
 clew `dossier` call in a clew-indexed repo and names the `clew_digest` call that answers it
 server-side (`clew_explore` for a walk of depth 2 or more), in at most 400 chars. It lets the

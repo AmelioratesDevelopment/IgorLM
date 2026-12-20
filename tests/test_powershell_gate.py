@@ -258,7 +258,10 @@ def g4_dumps_sweeps_and_noisy_commands():
                 "cat big.log | findstr ERROR"):
         assert others(cmd) == [vp.Dump(big, cmd)], (cmd, others(cmd))
     for cmd in ("gc big.log -TotalCount 50", "gc big.log -Tail 50", "$x = gc big.log",
-                "gc big.log > out.txt", "gc big.log | Out-File out.txt -Encoding utf8 > x",
+                "gc big.log > out.txt", "gc big.log | Out-File out.txt -Encoding utf8",
+                "gc big.log | Set-Content copy.log", "gc big.log | Out-Null",
+                "gc big.log | Select-String ERROR | Add-Content errors.log",
+                "gc big.log | Set-Clipboard", "gc big.log | clip",
                 "gc a.log, b.log", "gc *.log"):
         assert not [f for f in others(cmd) if isinstance(f, vp.Dump)], cmd
     sweeps = [
@@ -321,6 +324,10 @@ def g4_dumps_sweeps_and_noisy_commands():
         ("git log", gate_kinds.BASH_GITLOG, "git log"),
         ("git log --stat -- src", gate_kinds.BASH_GITLOG, "git log --stat -- src"),
         ("journalctl -u igorlm", gate_kinds.BASH_JOURNALCTL, "journalctl -u igorlm"),
+        # A run sent to a file is still a run (the Bash gate judges `pytest > log` so): the
+        # script handed over leaves the redirection out, run_and_digest keeps the output.
+        ("pytest -q > out.txt 2>&1", gate_kinds.BASH_BUILD, "pytest -q"),
+        ("pytest -q *> out.txt", gate_kinds.BASH_BUILD, "pytest -q"),
     ]
     for cmd, kind, script in noisy:
         assert others(cmd) == [vp.Noisy(kind, cmd, script)], (cmd, others(cmd))
@@ -328,7 +335,7 @@ def g4_dumps_sweeps_and_noisy_commands():
         vp.Noisy(gate_kinds.BASH_BUILD, "pytest -q", "pytest -q")]
     for cmd in ("git log -5", "git log --oneline", "git log -n 20", "git status", "git diff",
                 "journalctl -n 50", "python script.py", "python -m pip list", "invoke test",
-                "pytest > out.txt", "$r = pytest", "pytest $args", "pytest --% -q",
+                "$r = pytest", "pytest $args", "pytest --% -q",
                 "Start-Job { pytest }", "if ($x) { pytest }", "'pytest'", "echo pytest",
                 "echo x | pytest", ".\\venv\\Scripts\\pytest.exe -q"):
         assert others(cmd) == [], (cmd, others(cmd))

@@ -31,14 +31,17 @@ an alias, or any unambiguous prefix, as PowerShell binds them; `-Name value` and
               | Out-String | Out-Host | oh | Write-Output     (with no arguments: all lines)
           and  (Get-Content FILE ...)[A..B]  /  [N]  /  [-N..-1]  (a parenthesised view, indexed)
   Dump    the same whole-file Get-Content / more as the first command of a pipeline that
-          nothing bounds (below)
+          nothing bounds (below) and that does not end in a file or nowhere (Out-File,
+          Set-Content, Add-Content, Out-Null, Export-Csv, Set-Clipboard, clip: PowerShell's
+          `> file`)
   Sweep   Get-ChildItem | gci | ls | dir  -Recurse|-r|-s|-Depth N  [PATH..] [-Filter|-Include..]
               [| Where-Object ..]  | Select-String | sls  [-Pattern] P ..   (not -Quiet, and
               not counted with | Measure-Object)
           findstr /s .. PATTERN|/c:PATTERN FILES..
           grep -r / rg / egrep         (the programs, read by the Bash gate's own rule)
   Noisy   git log, journalctl, pytest, python -m pytest, make, ninja, idf.py build, invoke
-          build: the Bash gate's own table, asked with the program's arguments
+          build: the Bash gate's own table, asked with the program's arguments (its
+          redirections left out, as that table judges `pytest > log` like `pytest`)
 
 "Bounded" is the Bash gate's notion in PowerShell's words: a pipe into Select-Object,
 Measure-Object, Sort-Object, Get-Unique, Group-Object, ForEach-Object or ConvertFrom-Json
@@ -52,7 +55,7 @@ nothing pushed here) only absolute paths are judged from there on.
 What it deliberately leaves alone (no fact, the command runs): anything holding a variable,
 a subexpression or a splat where a name or a number is needed (`gc $f`, `"$env:X\\f.py"`);
 script blocks and control flow (`foreach`, `if`, `ForEach-Object { .. }`: the commands inside
-are not read); an assignment (`$x = gc f`) or output sent to a file (`>`, `>>`, `*>`); .NET
+are not read); an assignment (`$x = gc f`) or a view sent to a file (`>`, `>>`, `*>`); .NET
 calls (`[IO.File]::ReadAllText(..)`); several files or a wildcard path in one Get-Content;
 `-Wait`, `-Stream`, `-AsByteStream`, `-Delimiter`, `-Filter`; `Select-Object -SkipLast`,
 `-Skip` with `-Last`, `-First` with `-Last`, `-Unique` or a property; a non-recursive
@@ -936,6 +939,8 @@ def is_bounded(cmd):
 
 
 # ---- facts -------------------------------------------------------------------------------------
+_SINK_NAMES = frozenset({"out-file", "set-content", "add-content", "out-null", "export-csv",
+                         "export-clixml", "set-clipboard", "scb", "clip"})
 _OWN_NAMES = (CONTENT_NAMES | PAGER_NAMES | SELECT_NAMES | CHILDITEM_NAMES | STRING_NAMES
               | FINDSTR_NAMES | _CD_NAMES | _PUSH_NAMES | _POP_NAMES | _PASS_NAMES
               | _WHERE_NAMES | _MEASURE_NAMES)
@@ -946,10 +951,13 @@ def _source(stages):
 
 
 def _dump(stages, cwd):
-    """The Dump of a pipeline whose first command writes one whole file, else None."""
+    """The Dump of a pipeline whose first command writes one whole file to the output, else
+    None."""
     plains = [_plain(stage) for stage in stages]
     if not all(plains) or _name(stages[0]) not in CONTENT_NAMES | PAGER_NAMES:
         return None
+    if len(stages) > 1 and _name(stages[-1]) in _SINK_NAMES:
+        return None                                      # it lands in a file, not in context
     produced = _producer(stages[0], plains[0], cwd)
     whole = produced and produced[1] == [_WHOLE]
     return view_policy.Dump(produced[0], _source(stages)) if whole else None
@@ -959,7 +967,7 @@ def _programs(stages, cwd, is_bounded, native):
     """What `native` makes of every stage that runs a program this module has no form for."""
     for k, stage in enumerate(stages):
         name = _name(stage)
-        toks = _plain(stage) if name and name not in _OWN_NAMES else None
+        toks = _unredirected(stage) if name and name not in _OWN_NAMES else None
         argv = _program(name, toks) if toks else None
         if argv:
             fact = native(argv, stage.text, shlex.join(_words(toks)), cwd, is_bounded, k > 0)
