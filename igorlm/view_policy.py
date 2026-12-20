@@ -147,7 +147,7 @@ _TEMP_PREFIXES = {}                  # temp dir -> its folded `<temp>/claude` pr
 
 def _claude_temp_prefixes():
     """`<temp dir>/claude`, folded, by the temp dir's name and by what it resolves to (a
-    Windows %TEMP% may be a short `C:\\Users\\NAME~1` spelling of the path Claude Code uses).
+    Windows %TEMP% may hold a short 8.3 spelling of the folder Claude Code names in full).
     Resolved once per temp dir: scope() asks for every path it judges."""
     temp = shell.temp_dir()
     if temp not in _TEMP_PREFIXES:
