@@ -49,6 +49,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
 import bench_fixture as fx  # noqa: E402
+import file_trouble  # noqa: E402
 
 FILES = st.stage("igorlm-p4-select-")
 LOCAL_URL, TUNNEL_URL = st.closed_url(), st.closed_url()
@@ -116,14 +117,12 @@ def clean_models():
     """No models.json (nor .bak) before and after; the in-process balancer back on the
     migrated tables afterwards."""
     for p in (FILES.models, FILES.models + ".bak"):
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(p)
+        st.remove(p)
     try:
         yield
     finally:
         for p in (FILES.models, FILES.models + ".bak"):
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(p)
+            st.remove(p)
         FILES.write_toml(TWO)
         bal.reload()
 
@@ -553,6 +552,29 @@ def t21_applied_against_the_real_balancer_and_reset():
         assert st.get(BAL_BASE, "/status")["selection_source"] == "migrated"
 
 
+def t21_a_save_and_a_reset_land_while_another_process_reads_the_model_list():
+    """The daemon, the balancer and every hook read models.json while Settings or the CLI
+    writes it. A reader process holds it for a second: the save and the reset's move to .bak
+    both land (on Windows a plain rename fails for as long as the reader has the file).
+    Against the running in-process balancer and with the list validated beforehand, so each
+    write begins within milliseconds of the reader being seen alive."""
+    with clean_models(), balancer(BAL_BASE):
+        selection = _valid()
+        ms.save(selection, 0)
+        for write, version in ((lambda: ms.save(selection, 1), 2), (lambda: ms.reset(2), None)):
+            with file_trouble.reader(FILES.models, hold_s=1.0) as holder:
+                assert holder.poll() is None, "the reader had gone before the write"
+                t0 = time.monotonic()
+                out = write()
+                waited = time.monotonic() - t0
+            assert out.ok and waited < 1.0 + statefile.hostfiles.REPLACE_WAIT_S, (out, waited)
+            if version:
+                assert out.version == version and saved_doc()["version"] == version, out
+        assert not os.path.exists(FILES.models)
+        with open(FILES.models + ".bak") as f:
+            assert json.load(f)["version"] == 2, "the reset keeps the list as .bak"
+
+
 def t21_an_older_ack_a_timeout_and_an_error_are_not_applied():
     with clean_models(), balancer(BAL_BASE):
         ms.save(_valid(), 0)
@@ -934,6 +956,7 @@ TESTS = [
     t27_other_families_are_smart_only_with_a_warning, t28_privacy,
     t21_balancer_base, t21_save_writes_and_bumps_the_version_and_one_of_two_racers_wins,
     t21_applied_against_the_real_balancer_and_reset,
+    t21_a_save_and_a_reset_land_while_another_process_reads_the_model_list,
     t21_an_older_ack_a_timeout_and_an_error_are_not_applied,
     t21_degraded_ack_names_backends_toml, t21_state_lock_is_released_before_the_post,
     t21_a_stopped_balancer_is_pending_and_a_closed_port_says_when,

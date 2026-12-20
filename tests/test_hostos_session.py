@@ -9,9 +9,11 @@ assertions on Linux and on Windows:
   * igorlm/hostos/procs.py end_tree(): a start_tree() process and everything it started are
     gone when it returns, a member that ignores a polite stop included, within its bound;
     a tree that has already ended is quiet,
-  * igorlm/hostos/net.py port_closed(): True for a port nothing listens on, in a few
-    milliseconds on both systems (the refused connect alone costs Windows a quarter second),
-    False for a listening port, and never True for a port that accepts a connection,
+  * the host layer's one answer to "is this local port down" (hostos.ports.port_open's
+    "no", and hostos.net.loopback_down for the address in a URL): down for a port nothing
+    listens on, in a few milliseconds on both systems and for every loopback name (the
+    refused connect alone costs Windows a quarter second), up for a listening port, and
+    never down for a port that accepts a connection,
   * igorlm/marked_run.py (the long verbs' wrapper, started by path on both systems): the
     command's output comes first and its exit code is the last line, one line of its own
     ending in a bare newline; a command that does not exist is 127, with a line saying so;
@@ -182,23 +184,31 @@ def t07_the_wrapper_names_a_command_that_does_not_exist():
     assert bare.returncode == 2 and marked_run.MARK.encode() not in bare.stdout, bare
 
 
-def t08_port_closed_knows_a_dead_local_port_at_once_and_never_guesses():
+def t08_a_dead_local_port_is_known_down_at_once_and_never_guessed():
+    """The host layer's one answer to "is this local port down": port_open()'s "no"
+    (hostos.ports), and loopback_down() for the address in a URL. What was port_closed()
+    is that same probe now, for every loopback name."""
     import socket
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-        assert hostnet.port_closed(port) is True, "bound but not listening accepts nothing"
+        url = f"http://127.0.0.1:{port}/status"
+        assert hostnet.port_open(port) is False, "bound but not listening accepts nothing"
+        assert hostnet.loopback_down(url) is True
         s.listen()
-        assert hostnet.port_closed(port) is False and hostnet.port_open(port) is True
-        assert hostnet.port_closed(port, "localhost") is False
+        assert hostnet.port_open(port) is True and hostnet.loopback_down(url) is False
+        assert hostnet.port_open(port, "localhost") is True
+        assert hostnet.loopback_down(f"http://localhost:{port}/status") is False
     began = time.perf_counter()
     for _ in range(5):
-        assert hostnet.port_closed(port) is True, "released: nothing listens there"
-    each = (time.perf_counter() - began) / 5
+        assert hostnet.loopback_down(url) is True, "released: nothing listens there"
+        assert hostnet.loopback_down(f"http://localhost:{port}/status") is True
+    each = (time.perf_counter() - began) / 10
     print(f"  a closed loopback port is known closed in {each * 1000:.2f} ms")
     assert each < 0.1, f"{each * 1000:.0f} ms: the refused connect was waited out"
     for bad in (0, -1, 70000, None, "x"):
-        assert isinstance(hostnet.port_closed(bad), bool), bad
+        assert hostnet.port_open(bad) is False, bad
+        assert isinstance(hostnet.loopback_down(f"http://127.0.0.1:{bad}/"), bool), bad
 
 
 TESTS = [t01_desktop_answers_for_this_process_and_agrees_with_the_hosts_rule,
@@ -207,7 +217,7 @@ TESTS = [t01_desktop_answers_for_this_process_and_agrees_with_the_hosts_rule,
          t05_end_tree_of_a_child_that_ended_by_itself_is_quiet,
          t06_the_wrapper_records_the_exit_code_as_the_last_line,
          t07_the_wrapper_names_a_command_that_does_not_exist,
-         t08_port_closed_knows_a_dead_local_port_at_once_and_never_guesses]
+         t08_a_dead_local_port_is_known_down_at_once_and_never_guessed]
 
 if __name__ == "__main__":
     failed = 0

@@ -424,9 +424,13 @@ SYSTEMCTL_SITES = {("lmstudio_owner.py", "owner_start_argv"),
 # lmstudio_jobs.py's _kill_group (a long verb's own tree) now stops it through the host
 # layer's end_tree (SIGTERM to the group, then SIGKILL to whoever is left: what _kill_group
 # did itself with os.killpg; _group_left is its signal-0 "is any member left").
+# The bench's lost-lease stop (_interrupt_main) signals this process itself through
+# hostprocs.signal_self, which is where that os.kill now is (Windows raises the signal in the
+# process instead: os.kill there would end it on the spot).
 KILL_SITES = {("hostos/procs.py", "terminate"), ("hostos/procs.py", "kill"),
               ("hostos/procs.py", "kill_group"), ("hostos/procs.py", "end_group"),
               ("hostos/procs.py", "end_tree"), ("hostos/procs.py", "_group_left"),
+              ("hostos/procs.py", "signal_self"),
               ("lmstudio_power.py", "_signal"), ("server.py", "_stop_own"),
               ("server.py", "_reap_orphans"), ("server.py", "_signal_process"),
               ("server.py", "_run_to_file"), ("server.py", "_kill_engine"),
@@ -440,8 +444,10 @@ KILL_SITES = {("hostos/procs.py", "terminate"), ("hostos/procs.py", "kill"),
 
 
 SIGNAL_CALLS = {"kill", "killpg", "send_signal", "pthread_kill"}
-# igorlm.hostos.procs, imported as hostprocs: every function of it that ends a process
-HOST_STOPS = {"terminate", "kill", "kill_group", "end_group", "stop_tree", "end_tree"}
+# igorlm.hostos.procs, imported as hostprocs: every function of it that ends a process, and
+# the one that signals this process itself (signal_self)
+HOST_STOPS = {"terminate", "kill", "kill_group", "end_group", "stop_tree", "end_tree",
+              "signal_self"}
 
 
 def _is_systemctl(node):

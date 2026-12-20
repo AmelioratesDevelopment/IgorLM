@@ -48,6 +48,9 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import sparse_file  # noqa: E402
+
 os.environ["IGORLM_BALANCER"] = "http://127.0.0.1:9/v1"     # never the user's balancer
 os.environ.pop("IGORLM_CATALOG_FILE", None)
 from igorlm import bench_probe  # noqa: E402
@@ -101,8 +104,7 @@ def _identity(entries: list[dict], candidates_on: bool = True):
 def _sparse(models_dir: str, pin: dict) -> str:
     path = catalog.pinned_path(models_dir, pin)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "wb") as f:
-        f.truncate(pin["size"])
+    sparse_file.make(path, pin["size"])
     return path
 
 

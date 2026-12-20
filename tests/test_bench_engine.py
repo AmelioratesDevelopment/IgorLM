@@ -34,6 +34,7 @@ Run: python3 tests/test_bench_engine.py (needs the venv: the worker imports igor
 import http.server
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
@@ -87,7 +88,9 @@ class ScriptedCompletions:
         self.httpd.server_close()
 
     def reply(self, body):
-        text = json.dumps(body.get("messages") or [])
+        # the messages' own text: in their JSON form a Windows path has every "\" doubled
+        text = "\n".join(m["content"] for m in body.get("messages") or []
+                         if isinstance(m, dict) and isinstance(m.get("content"), str))
         if "You locate code" in text:
             m = re.search(r"=== FILE: (\S+?notes\.py)", text)
             return f"{m.group(1)}:6-8 — restock_threshold computes the reorder level" if m \
@@ -174,8 +177,8 @@ def tm3_the_real_server_answers_in_a_staged_worker_with_its_own_ledger_rows():
                          "done"], (kinds, events[-1])
         results = {e["id"]: e for e in events if e["event"] == "result"}
         loc = results["run-loc-1"]
-        assert re.search(re.escape(f"{corpus}/sources/notes.py:") + r"\d+-8\b",
-                         loc["answer"]), loc["answer"]
+        notes = os.path.join(corpus, "sources", "notes.py")
+        assert re.search(re.escape(f"{notes}:") + r"\d+-8\b", loc["answer"]), loc["answer"]
         for tid, tool in (("run-loc-1", "locate"), ("run-dig-1", "digest"),
                           ("run-rad-1", "run_and_digest")):
             row = results[tid]["row"]
@@ -228,7 +231,7 @@ def tm3_the_cli_runs_end_to_end_and_writes_only_its_run_file():
         env.update(IGORLM_BENCH_CORPUS=fx.FIXTURE_ROOT, PYTHONPATH=fx.ROOT)
         r = subprocess.run([sys.executable, "-m", "igorlm.bench_cli", "--target", "staged",
                             "--tools", "locate,digest", "--yes"], env=env, cwd=fx.ROOT,
-                           capture_output=True, text=True, timeout=600)
+                           capture_output=True, text=True, errors="replace", timeout=600)
         assert r.returncode == 0, (r.stdout[-2000:], r.stderr[-2000:])
         for want in ("bench run ", "[1/2] locate run-loc-1: pass", "[2/2] digest run-dig-1",
                      "Offset score", "quick: indicative only", "unofficial"):
@@ -240,7 +243,9 @@ def tm3_the_cli_runs_end_to_end_and_writes_only_its_run_file():
             doc = json.load(f)
         assert [t["id"] for t in doc["tasks"]] == ["run-loc-1", "run-dig-1"], doc["tasks"]
         assert doc["finished_at"] and doc["target"] == "staged" and doc["corpus"]["version"]
-        assert doc["sampler"]["samples_n"] >= 1 and doc["hardware"]["os"] == "linux"
+        assert doc["sampler"]["samples_n"] >= 1
+        assert doc["hardware"]["os"] == platform.system().lower(), doc["hardware"]
+        assert doc["hardware"]["cpu"] and doc["hardware"]["ram_mib"] > 256, doc["hardware"]
         assert home not in json.dumps(doc["tasks"]), "no absolute path in the run's tasks"
     finally:
         engine.stop()
@@ -263,7 +268,8 @@ def tm3_a_dead_stack_is_a_recorded_failure_never_healed():
                 worker.kill()
             took = time.monotonic() - t0
             probe = subprocess.run([sys.executable, "-c", NO_HEAL_PROBE], env=st.env,
-                                   cwd=fx.ROOT, capture_output=True, text=True, timeout=120)
+                                   cwd=fx.ROOT, capture_output=True, text=True,
+                                   errors="replace", timeout=120)
         assert probe.stdout.split() == ["failed", "True", "True"], (probe.stdout,
                                                                   probe.stderr[-1500:])
         (res,) = [e for e in events if e["event"] == "result"]
@@ -281,7 +287,8 @@ def tm3_vision_recovery_never_loads_or_downloads_into_lm_studio():
         for target in ("live", "staged"):
             with bench_stage.stage(target, corpus_root=fx.FIXTURE, real_env=env) as st:
                 r = subprocess.run([sys.executable, "-c", NO_LOAD_PROBE], env=st.env,
-                                   cwd=st.work, capture_output=True, text=True, timeout=120)
+                                   cwd=st.work, capture_output=True, text=True,
+                                   errors="replace", timeout=120)
             assert r.stdout.split() == ["failed", "False", "True", "126", "126", "True",
                                         "refused", "True"], (
                 target, r.stdout, r.stderr[-1500:])
@@ -305,7 +312,10 @@ def tm3_a_corpus_script_runs_inside_the_stage_never_the_checkout():
             finally:
                 worker.kill()
             (res,) = [e for e in events if e["event"] == "result"]
-            assert st.work in res["answer"], res["answer"]
+            # bash names the folder its own way (Git for Windows: /c/Users/..., and /tmp/...
+            # for the temp folder this suite's home lies in), so its tail is what is compared
+            where = os.path.basename(st.root) + "/" + os.path.basename(st.work)
+            assert where in res["answer"], res["answer"]
             assert os.path.exists(os.path.join(st.work, "relative-write"))
             again = br.SubprocessLauncher(st).launch([br._spec(t) for t in _tasks("run-dig-1")])
             try:

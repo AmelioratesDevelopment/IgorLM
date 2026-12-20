@@ -70,8 +70,14 @@ import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import desktop_stage  # noqa: E402
+
+# Nothing this suite runs may open a real browser (the one opener obeys this).
+os.environ["IGORLM_NO_OPEN"] = "1"
 from igorlm import launch  # noqa: E402
 from igorlm import service_control as sc  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
 
 REPO = "/home/u/IgorLM"
 OTHER = "/home/u/IgorLM-other"
@@ -79,7 +85,6 @@ LAUNCH_PY = os.path.join(ROOT, "igorlm", "launch.py")
 SC_PY = os.path.join(ROOT, "igorlm", "service_control.py")
 STAGED_DAEMON = "igorlm-test-no-such-unit-launch.service"
 STAGED_BALANCER = "igorlm-test-no-such-unit-launch-balancer.service"
-HEADLESS_VARS = ("DISPLAY", "WAYLAND_DISPLAY", "SSH_CONNECTION", "SSH_TTY", "XDG_SESSION_TYPE")
 OLD = 1.0                                   # 1970: older than any checkout's code
 
 
@@ -536,9 +541,13 @@ def _system_python():
 
 
 def _clean_env(home, **extra):
-    env = {k: v for k, v in os.environ.items()
-           if k not in HEADLESS_VARS and k not in ("PYTHONPATH", "VIRTUAL_ENV", "PYTHONHOME")}
-    env.update({"HOME": home, "IGORLM_DAEMON_UNIT": STAGED_DAEMON,
+    """The environment of a real launcher process a test starts. IGORLM_NO_OPEN=1
+    (desktop_stage.closed): its page, or its failure page, must never reach a real browser.
+    On Windows this test process is on the desktop, and without the switch it did."""
+    env = {k: v for k, v in desktop_stage.closed().items()
+           if k not in ("PYTHONPATH", "VIRTUAL_ENV", "PYTHONHOME")}
+    env.update({"HOME": home, "USERPROFILE": home,     # "~" on Linux and on Windows
+                "IGORLM_DAEMON_UNIT": STAGED_DAEMON,
                 "IGORLM_BALANCER_UNIT": STAGED_BALANCER,
                 "IGORLM_DAEMON_PORT": closed_base().rsplit(":", 1)[1]}, **extra)
     env.pop("XDG_STATE_HOME", None)
@@ -595,14 +604,14 @@ def h1_an_unusable_state_dir_still_decides_and_shows_the_failure():
         with open(os.path.join(home, ".local", "state"), "w") as f:
             f.write("a file where the state directory belongs\n")
         r = subprocess.run([py, "-I", LAUNCH_PY, "--deadline", "0.5"], cwd=home,
-                           env=_clean_env(home, TMPDIR=tmp), capture_output=True, text=True,
-                           timeout=60)
+                           env=_clean_env(home, TMPDIR=tmp, TEMP=tmp, TMP=tmp),
+                           capture_output=True, text=True, timeout=60)
         out = r.stdout + r.stderr
         assert r.returncode == 1, out
         assert "Traceback" not in out and "holds the launch lock" not in out, out
         assert "is not installed" in out or "service control" in out, out   # it decided
         assert "without the launch lock" in out, out
-        page = os.path.join(tmp, f"igorlm-{os.getuid()}-" + launch.ERROR_PAGE_NAME)   # L9
+        page = os.path.join(tmp, f"igorlm-{hostprocs.me()}-" + launch.ERROR_PAGE_NAME)   # L9
         assert os.path.isfile(page) and page in out, (out, os.listdir(tmp))
 
 
@@ -721,7 +730,11 @@ def t48_launch_and_service_control_import_on_every_os():
     # imports it on the system python3), and the one path-identity helper (FR-1, NFR-3).
     # igorlm.favicon (feature_rename_project FR-17) is stdlib only too (base64, functools, os):
     # the failure page's tab icon costs the launcher no platform module.
-    launch_local = {"igorlm.service_control", "igorlm.release", "igorlm.favicon"}
+    # igorlm.hostos is the host layer: it imports on every OS by contract (its platform
+    # modules sit behind hostos.WINDOWS), and gives the launcher its bounded port probe and
+    # this user's identity.
+    launch_local = {"igorlm.service_control", "igorlm.release", "igorlm.favicon",
+                    "igorlm.hostos"}
     assert "igorlm.favicon" in _top_level_imports(LAUNCH_PY), "the tab icon's one helper"
     # service_control reaches Task Scheduler through igorlm.hostos (services), the host layer
     # that imports on every OS by contract: stdlib only, its platform modules behind WINDOWS.

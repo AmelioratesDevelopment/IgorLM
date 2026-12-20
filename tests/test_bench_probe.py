@@ -46,6 +46,14 @@
     run's lmstudio block carries no path (NFR-2). read_facts() over the same temp trees (no
     nvidia-smi on their PATH) is the contract test between the producer and the snapshot.
 
+  * The default source, this machine (bp.HOST, read through igorlm.hostos): a real child
+    process started under the name llama-server is listed by engine_processes() with its
+    --model path and the memory its exit frees, counts as an engine pid of the footprint
+    reader while it lives and as gone once it has exited; the host reader samples this
+    machine's memory (and its pressure where the system has one, null where it has none);
+    read_facts() gives the snapshot this machine's RAM, system name and processor. The same
+    assertions on Linux and on Windows.
+
 Nothing is mocked except RTM-1's in-test `lms` runner and TM-1's in-test nvidia-smi runner: the
 readers are fixed data sources, the hasher and catalog are real.
 
@@ -888,8 +896,92 @@ def ec13_two_engines_on_the_sessions_file_both_count():
         assert reader.engine_pids() == [10, 12] and reader.details()["engine_scope"] == "model"
 
 
+# ---- the default source: this machine, through the host layer -------------------------------
+def _engine_child(model):
+    """A real process whose command line starts with a llama-server path and names `model`:
+    this interpreter, started under that name (argv[0] is the caller's to choose on both
+    systems), holding 64 MiB and waiting. Returns the Popen once it holds the memory."""
+    code = ("import sys, time; block = bytearray(64 * 2**20); "
+            "block[::4096] = b'x' * len(block[::4096]); print('ready', flush=True); "
+            "time.sleep(120)")
+    name = os.path.join(tempfile.gettempdir(), "backends", "llama.cpp-test", "llama-server")
+    child = subprocess.Popen([name, "-c", code, "--model", model], executable=sys.executable,
+                             stdout=subprocess.PIPE)
+    assert child.stdout.readline().strip() == b"ready"
+    return child
+
+
+def _stop(child):
+    child.kill()
+    child.wait(timeout=30)
+    child.stdout.close()
+
+
+def host_the_engines_are_this_machines_llama_server_processes():
+    model = os.path.join(os.sep, "models", "pub", "host-test-Q4.gguf")
+    child = _engine_child(model)
+    try:
+        engines = bp.engine_processes()                  # HOST: this machine
+        assert child.pid in engines, sorted(engines)
+        path, freeable = engines[child.pid]
+        assert path == model and freeable is not None and freeable >= 48, engines[child.pid]
+        assert os.getpid() not in engines, "this suite is no engine"
+        now, peak = bp._rss_sums(bp.HOST, [child.pid])
+        assert now >= 48 and peak >= now, (now, peak)
+    finally:
+        _stop(child)
+    assert child.pid not in bp.engine_processes(), "an engine that exited is still listed"
+
+
+def host_the_footprint_reader_follows_a_real_engine_until_it_exits():
+    model = os.path.join(os.sep, "models", "pub", "host-test-Q4.gguf")
+    child = _engine_child(model)
+    try:
+        apps = bp.ComputeApps((bp.GpuProcess(child.pid, HOST_ENGINE, 900),), 0)
+        ours = bp.FootprintReader(None, model_path=model)
+        other = bp.FootprintReader(None, model_path="/elsewhere/other.gguf")
+        for reader in (ours, other):
+            reader.observe(apps)
+        assert ours.engine_pids() == [child.pid] and not ours.engine_gone()
+        assert other.engine_pids() == [], "an engine of another model file is not the run's"
+    finally:
+        _stop(child)
+    assert ours.engine_pids() == [] and ours.engine_gone(), "the engine exited"
+
+
+def host_the_host_reader_samples_this_machines_memory():
+    reader = bp.HostReader(engine_pids=lambda: [os.getpid()])
+    used = reader()
+    d = reader.details()
+    assert isinstance(used, int) and used > 0, used
+    assert d["ram_total_mib"] > 256 and 0 < d["mem_available_min_mib"] <= d["ram_total_mib"], d
+    assert d["swap_free_min_mib"] is None or d["swap_free_min_mib"] >= 0, d
+    assert d["engine_rss_peak_mib"] >= 4, f"this process's own memory: {d}"
+    from igorlm.hostos import procs
+    if procs.memory_pressure() is None:                  # no such figure here: not known
+        assert d["psi_full_avg10_max"] is None, d
+    again = bp.ram_used_reader()()
+    assert abs(again - used) < d["ram_total_mib"] // 4, (again, used)
+    assert bp.ram_used_mib(bp.meminfo_text()) is not None, bp.meminfo_text()
+    assert bp.pressure_text() is None or "avg10" in bp.pressure_text()
+
+
+def host_read_facts_gives_the_snapshot_this_machine():
+    with tempfile.TemporaryDirectory() as d:
+        env = {"HOME": d, "PATH": os.path.join(d, "no-tools"),
+               "IGORLM_NVIDIA_SMI": os.path.join(d, "no-nvidia-smi")}
+        hw = bp.snapshot_from(bp.read_facts(env))["hardware"]
+    assert hw["ram_mib"] > 256 and hw["os"] and hw["kernel"], hw
+    assert hw["os_version"] and hw["cpu"], f"the system and the processor are named: {hw}"
+    assert hw["gpus"] == [] and hw["accelerator"] == "unknown", hw
+
+
 if __name__ == "__main__":
-    fx.run([t7_snapshot_gives_every_fr8_hardware_field,
+    fx.run([host_the_engines_are_this_machines_llama_server_processes,
+            host_the_footprint_reader_follows_a_real_engine_until_it_exits,
+            host_the_host_reader_samples_this_machines_memory,
+            host_read_facts_gives_the_snapshot_this_machine,
+            t7_snapshot_gives_every_fr8_hardware_field,
             t7_no_nvidia_smi_is_unknown_with_a_null_class, t7_unreadable_proc_files_give_nulls,
             rt_v1_the_desktop_version_comes_from_the_existing_reader,
             rt_v2_the_snapshot_records_the_version_and_the_kind,

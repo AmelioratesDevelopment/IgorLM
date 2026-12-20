@@ -19,10 +19,10 @@ import hashlib
 import os
 import shutil
 import stat
-import tempfile
 import unicodedata
 import zipfile
 
+from igorlm.hostos import files as hostfiles
 from igorlm.release import channel as ch
 from igorlm.release import layout as lo
 from igorlm.release import manifest as mf
@@ -228,7 +228,7 @@ def stage_version(lay: lo.Layout, cfg: ch.ChannelConfig, m: mf.Manifest, manifes
     if lo.current_version(lay) == m.version:
         raise StageError("current", f"{m.version} is the running version; it is not staged again")
     os.makedirs(lay.staging, exist_ok=True)
-    work = tempfile.mkdtemp(prefix=f"{m.version}.", dir=lay.staging)
+    work = hostfiles.create_temp_dir(lay.staging, prefix=f"{m.version}.")
     try:
         url = ch.resolve_url(manifest_url, m.archive.url)
         zip_path = download(cfg, url, m.archive, work, timeout)

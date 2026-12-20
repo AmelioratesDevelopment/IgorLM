@@ -44,7 +44,6 @@ import os
 import subprocess
 import threading
 import time
-import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 from typing import Any
@@ -53,7 +52,6 @@ from igorlm import backends
 from igorlm import capacity
 from igorlm import catalog_panel
 from igorlm import ledger_stats
-from igorlm import lmstudio
 from igorlm import model_select
 from igorlm import perf_job
 from igorlm import performance as perf_report   # the stamp; the name performance() is ours
@@ -326,7 +324,7 @@ def report_facts(path: str | None = None, now: float | None = None) -> dict:
 def balancer_status(base: str | None = None, timeout: float = STATUS_TIMEOUT_S) -> dict | None:
     """The balancer's /status (model_select.balancer_base() by default), or None when it does
     not answer with a JSON object within `timeout`. A balancer on this machine whose port
-    accepts no connection is None as soon as hostnet.port_closed() says so (_closed_here)."""
+    accepts no connection is None as soon as hostnet.loopback_down() says so (_closed_here)."""
     base = base or model_select.balancer_base()
     if _closed_here(base, timeout):
         return None
@@ -340,20 +338,13 @@ def balancer_status(base: str | None = None, timeout: float = STATUS_TIMEOUT_S) 
 
 
 def _closed_here(base: str, timeout: float) -> bool:
-    """Whether `base` names a port of this machine (lmstudio.is_loopback_url) that accepts no
-    connection, by the host layer's bounded probe (hostnet.port_closed, at most `timeout`).
-    Windows takes two seconds to refuse a closed loopback port, so without the probe every
-    Home poll would wait the whole read timeout while the balancer is down; an open port is
-    accepted at once on both systems, and the read that follows keeps its full `timeout`.
-    False for any other host and for a URL that names no usable port: the read answers those."""
-    if not lmstudio.is_loopback_url(base):
-        return False
-    try:
-        parts = urllib.parse.urlsplit(base)
-        port = parts.port or (443 if parts.scheme == "https" else 80)
-    except ValueError:
-        return False
-    return hostnet.port_closed(port, parts.hostname, min(timeout, hostnet.PROBE_TIMEOUT_S))
+    """Whether `base` names a port of this machine that accepts no connection, by the host
+    layer's one answer (hostnet.loopback_down, at most `timeout`). Windows takes two seconds
+    to refuse a closed loopback port, so without the probe every Home poll would wait the
+    whole read timeout while the balancer is down; an open port is accepted at once on both
+    systems, and the read that follows keeps its full `timeout`. False for any other host
+    and for a URL that names no usable port: the read answers those."""
+    return hostnet.loopback_down(base, min(timeout, hostnet.PROBE_TIMEOUT_S))
 
 
 def routing_facts() -> dict:

@@ -25,8 +25,10 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
 CTL = os.path.join(ROOT, "bin", "igorlmctl")
 INSTALL = os.path.join(ROOT, "install.sh")
 TEMPLATE = os.path.join(ROOT, "assets", "igorlm.desktop.in")
@@ -43,6 +45,7 @@ def closed_port():
 def staged_env(home):
     env = {k: v for k, v in os.environ.items() if k not in DESKTOP_VARS}
     env.update({"HOME": home, "IGORLM_SKIP_SERVICES": "1", "IGORLM_SKIP_SETUP_SUMMARY": "1",
+                "IGORLM_NO_OPEN": "1",          # nothing here may open a real browser
                 "IGORLM_DAEMON_PORT": closed_port()})
     return env
 
@@ -147,11 +150,59 @@ def t46_dashboard_and_settings_print_their_url_headless():
         assert r.returncode != 0, r.stdout
 
 
+# bash's own stand-in for `xdg-open` (igorlmctl is a bash script and calls it by that name):
+# it appends its argument to opened.log beside itself. First on PATH, so the real opener of
+# a desktop the suite may be running on is never reached.
+RECORDING_XDG_OPEN = '#!/bin/sh\necho "$1" >> "$(dirname "$0")/opened.log"\n'
+
+
+def _recorded(log, wait_s):
+    deadline = time.monotonic() + wait_s
+    while True:
+        if os.path.exists(log) and os.path.getsize(log):
+            with open(log, encoding="utf-8") as f:
+                return f.read().split()
+        if time.monotonic() >= deadline:
+            return []
+        time.sleep(0.05)
+
+
+def the_opener_switch_stops_igorlmctl_from_opening_on_a_desktop():
+    """IGORLM_NO_OPEN=1 (igorlm/hostos/desktop.py's switch, which every test run sets) is
+    honoured by `igorlmctl dashboard` and `settings` too: on a desktop the URL is printed,
+    the opener is not started, and the line says why. Without the switch the same command
+    hands that URL to `xdg-open`: here a recording stand-in, first on PATH."""
+    from igorlm.hostos import tools as hosttools
+    with tempfile.TemporaryDirectory(prefix="igorlm-entry-") as home:
+        bindir = os.path.join(home, "bin")
+        os.makedirs(bindir)
+        with open(os.path.join(bindir, "xdg-open"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(RECORDING_XDG_OPEN)
+        os.chmod(os.path.join(bindir, "xdg-open"), 0o755)
+        log = os.path.join(bindir, "opened.log")
+        env = staged_env(home)
+        env.update({"DISPLAY": ":0", "USERPROFILE": home,
+                    "PATH": bindir + os.pathsep + env["PATH"]})
+        for verb in ("dashboard", "settings"):
+            r = subprocess.run([hosttools.bash(), CTL, verb], capture_output=True, text=True,
+                               encoding="utf-8", timeout=60, env=env, cwd=home)
+            assert r.returncode == 0, (verb, r.stdout, r.stderr)
+            assert r.stdout.splitlines()[0].startswith("http://127.0.0.1:"), r.stdout
+            assert "not opened: IGORLM_NO_OPEN is set" in r.stdout, r.stdout
+        assert _recorded(log, 0.7) == [], "the switch did not stop igorlmctl's opener"
+        del env["IGORLM_NO_OPEN"]
+        r = subprocess.run([hosttools.bash(), CTL, "dashboard"], capture_output=True, text=True,
+                           encoding="utf-8", timeout=60, env=env, cwd=home)
+        assert r.returncode == 0, (r.stdout, r.stderr)
+        assert _recorded(log, 10.0) == [r.stdout.splitlines()[0]], (_recorded(log, 0), r.stdout)
+
+
 TESTS = [the_template_is_the_dashboard_launcher,
          launcher_writes_the_template_and_install_check_calls_it_current,
          a_missing_template_leaves_the_launcher_alone,
          t46_usage_names_open_dashboard_and_settings, t46_open_help_is_the_launchers_help,
-         t46_dashboard_and_settings_print_their_url_headless]
+         t46_dashboard_and_settings_print_their_url_headless,
+         the_opener_switch_stops_igorlmctl_from_opening_on_a_desktop]
 
 if __name__ == "__main__":
     failed = 0
