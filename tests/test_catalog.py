@@ -577,13 +577,20 @@ def t_09_installer_pins_on_system_python():
     assert vision_keys == {"VISION_MODEL", "VISION_GET", "VISION_CTX", "VISION_PARALLEL"} | {
         f"VISION_{kind}_{i}" for kind in ("FILE", "SIZE", "SHA256")
         for i in range(1, len(VISION_FILES) + 1)}, vision_keys
-    # The same values install.sh keeps as its no-card defaults (feature_vram_tiers FR-15: the
-    # pick for a read card comes from installer-pins --card).
-    with open(os.path.join(ROOT, "install.sh")) as f:
-        text = f.read()
-    assert "IGORLM_CHAT_GET:-" + pins["CHAT_GET"] + "}" in text
-    assert "IGORLM_VISION_GET:-" + pins["VISION_GET"] + "}" in text
-    assert "IGORLM_VISION_MODEL:-" + pins["VISION_MODEL"] + "}" in text
+    # The same values the installer keeps as its no-card defaults (feature_vram_tiers FR-15:
+    # the pick for a read card comes from installer-pins --card): what it holds before it
+    # reads any card, with none of the variables that override them set.
+    from igorlm import installer
+    names = ("IGORLM_CHAT_MODEL", "IGORLM_CHAT_GET", "IGORLM_VISION_GET", "IGORLM_VISION_MODEL")
+    saved = {name: os.environ.pop(name, None) for name in names}
+    try:
+        defaults = installer.Installer(ROOT)
+    finally:
+        os.environ.update({name: value for name, value in saved.items() if value is not None})
+    assert defaults.chat_get == pins["CHAT_GET"], defaults.chat_get
+    assert defaults.chat_model == pins["CHAT_MODEL"], defaults.chat_model
+    assert defaults.vision_get == pins["VISION_GET"], defaults.vision_get
+    assert defaults.vision_model == pins["VISION_MODEL"], defaults.vision_model
 
 
 def t_09b_cli_check_list_and_a_bad_catalog():

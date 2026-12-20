@@ -113,7 +113,7 @@ def t10_the_remote_bind_warning_names_the_host_and_the_risk():
 
 # ---- T-12 (Task 3.3, FR-8): the shipped unit ------------------------------------------------
 UNIT = os.path.join(ROOT, "systemd", "igorlm.service")
-INSTALL = os.path.join(ROOT, "install.sh")
+HOST_INSTALL = os.path.join(ROOT, "igorlm", "hostos", "install.py")
 
 
 def t12_the_unit_binds_loopback_and_does_not_restart_on_a_refusal():
@@ -127,10 +127,14 @@ def t12_the_unit_binds_loopback_and_does_not_restart_on_a_refusal():
     assert len(exec_start) == 1, exec_start
     assert " --transport http --host 127.0.0.1 " in exec_start[0], exec_start
     assert "--allow-remote-bind" not in exec_start[0], exec_start
-    with open(INSTALL) as f:
+    with open(HOST_INSTALL, encoding="utf-8") as f:
         install = f.read()
-    assert 'WANT=$(sed "s#__REPO__#$REPO#g" "$REPO/systemd/igorlm.service")' in install, \
-        "install.sh renders the user unit from this template"
+    # The installer's daemon unit is this template on both systems: the unit file with the
+    # tree filled in (Linux), and the scheduled task read from the same file (Windows).
+    assert '_units(repo, sc.daemon_unit(), ("igorlm.service",))' in install \
+        and "template(repo, name).replace(TEMPLATE_ROOT, repo)" in install \
+        and "hostservices.daemon_spec(repo, python)" in install, \
+        "the installer renders the user unit from this template"
 
 
 TESTS = [t01_loopback_peers_are_accepted, t02_other_addresses_are_refused,

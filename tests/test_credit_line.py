@@ -45,7 +45,7 @@ CREDIT_MARKER = "{{CREDIT}}"
 # templates), the CLI, the shell libraries and the installer. Documentation (README, docs/)
 # carries the credit on purpose and is not a definition site.
 SOURCE_DIRS = ("igorlm", "bin", "lib")
-SOURCE_FILES = ("install.sh",)
+SOURCE_FILES = ("install.sh", "install.cmd")
 # What igorlmctl's preamble and do_status need to run at all; nothing here can reach a
 # service. Every probe do_status makes (systemctl, claude, ss, curl, python3, git) is absent.
 HARMLESS_TOOLS = ("dirname", "readlink", "mktemp", "rm", "cat", "tr", "head", "grep")
