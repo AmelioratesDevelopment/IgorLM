@@ -64,7 +64,7 @@ sys.path.insert(1, TESTS_DIR)
 import bench_fixture as fx            # noqa: E402  run() and Skip
 import test_claude_config as tcc      # noqa: E402  unreplaceable()
 import test_hooks_lib as thl          # noqa: E402  install.sh's helpers and step extraction
-from igorlm import claude_config      # noqa: E402
+from igorlm import claude_config, integration      # noqa: E402
 from igorlm.gates import launch       # noqa: E402
 from igorlm.hostos import WINDOWS     # noqa: E402
 
@@ -83,7 +83,10 @@ FOREIGN_PRE = {"matcher": "Edit", "hooks": [{"type": "command", "command": "/x/l
 # What this system registers for this checkout's four hooks, as argument vectors: the gate
 # scripts' paths on Linux, `python` and the script on Windows (igorlm/gates/launch.py;
 # tests/test_claude_config.py H-2 spells both out).
-OUR_COMMANDS = sorted(h.argv for h in claude_config.hook_table(ROOT))
+# Asked of integration itself: its REPO is the checkout's RESOLVED path, which is not ROOT's
+# spelling where the checkout is reached through a link, a junction or a short (8.3) name.
+OUR_HOOKS = integration.hook_table()
+OUR_COMMANDS = sorted(h.argv for h in OUR_HOOKS)
 LINUX_INSTALLER = ("install.sh is the Linux installer (systemd units, python3, a claude shell "
                    "stub) and does not run on Windows")
 
@@ -164,7 +167,7 @@ def ensure_our_hooks(settings, bdir):
     """Register this checkout's hooks the way install.sh step 10 does: ensure_hook over the
     hook table (lib/hooks.sh's hooks_ensure and hooks_table run this same code:
     tests/test_claude_config.py S-1)."""
-    for hook in claude_config.hook_table(ROOT):
+    for hook in OUR_HOOKS:
         claude_config.ensure_hook(settings, bdir, hook.event, hook.matcher, hook.argv,
                                   hook.timeout, hook.label)
     assert our_commands_in(settings) == OUR_COMMANDS, our_commands_in(settings)

@@ -324,25 +324,75 @@ def _without_our_briefing(settings, repo):
     return out
 
 
+def _short(value, width=52):
+    """`value` in at most `width` characters: its start and its end, where paths differ."""
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    return text if len(text) <= width else text[:width // 2 - 1] + "…" + text[-(width // 2):]
+
+
+def _first_difference(got, want, at="$"):
+    """(where, got there, want there) for the first place the two JSON values differ, or
+    None when they are equal."""
+    if type(got) is type(want) and isinstance(got, dict):
+        for key in list(got) + [k for k in want if k not in got]:
+            if key not in got or key not in want:
+                return f"{at}.{key}", got.get(key, "<absent>"), want.get(key, "<absent>")
+            found = _first_difference(got[key], want[key], f"{at}.{key}")
+            if found:
+                return found
+        return None if list(got) == list(want) else (at + " key order", list(got), list(want))
+    if type(got) is type(want) and isinstance(got, list):
+        for i, (a, b) in enumerate(zip(got, want)):
+            found = _first_difference(a, b, f"{at}[{i}]")
+            if found:
+                return found
+        return None if len(got) == len(want) else (f"{at} length", len(got), len(want))
+    return None if got == want else (at, got, want)
+
+
+def _same(got, want, what):
+    """Assert that the JSON values `got` and `want` are equal, keys in the same order. The
+    failure says `what`, shows both in full, and ENDS with one short line naming the first
+    place they differ and the two values there: a hosted test run shows only about 160
+    characters of the last line of a failure, and that line has to explain it."""
+    found = _first_difference(got, want)
+    if found:
+        where, a, b = found
+        raise AssertionError(f"{what}\ngot  {got}\nwant {want}\n"
+                             f"{_short(where, 44)}: got {_short(a)} want {_short(b)}")
+
+
 def rt1_the_step10_refactor_leaves_the_gates_exactly_as_shipped():
     """RT-1: (a) on a settings.json with foreign hooks only, the current step 10 and the
     frozen shipped one write identical gate entries, and the current one adds at most our
     SubagentStart group; (b) on a host with both gates already registered, the gates are
-    not duplicated and nothing but our SubagentStart group is added. The frozen step is jq:
-    where jq is not installed it is not run (a line says so), and the current step is held
-    to the same spelled-out entries the frozen one is held to."""
+    not duplicated and nothing but our SubagentStart group is added.
+
+    The frozen step is the installer as shipped for Linux: it needs jq, and it registers each
+    gate as the bare path of its script. It is the reference only where both hold: where jq
+    is not installed, or where this system registers a gate another way (Windows: `python`
+    and the script, since no file starts by its path there; the shipped step under Git Bash
+    would write Linux's entries, which is how this case failed on a hosted Windows machine
+    that has jq), it is not run and a line says so. The current step is held to the same
+    spelled-out entries either way."""
     with open(FROZEN_STEP10, encoding="utf-8") as f:
         frozen = f.read()
     start = {"model": "opus", "hooks": {"PreToolUse": [FOREIGN_PRE],
                                         "SubagentStart": [FOREIGN_START]}}
     with tempfile.TemporaryDirectory() as tmp:
         repo = _fake_repo(tmp)
+        gates = os.path.join(repo, "igorlm", "gates")
+        shipped = [(os.path.join(gates, "read_gate.sh"),), (os.path.join(gates, "bash_gate.py"),)]
         blocks = {"current": _step10(_install_text())}
-        if shutil.which("jq"):
-            blocks["frozen"] = frozen
-        else:
+        if [_argv(repo, "Read gate"), _argv(repo, "Bash gate")] != shipped:
+            print("  (this system does not register a gate as the bare path of its script: RT-1 "
+                  "does not run the shipped Linux step 10; the current step is checked against "
+                  "the same expected entries)")
+        elif not shutil.which("jq"):
             print("  (jq not installed: RT-1 does not run the shipped jq step 10; the current "
                   "step is checked against the same expected entries)")
+        else:
+            blocks["frozen"] = frozen
         homes = {}
         for name, block in blocks.items():
             homes[name] = os.path.join(tmp, name)
@@ -350,14 +400,16 @@ def rt1_the_step10_refactor_leaves_the_gates_exactly_as_shipped():
             rc, out = _run_step10(block, homes[name], repo)
             assert rc == 0 and "MISSING=0" in out, f"{name}:\n{out}"
         new = _read(os.path.join(homes["current"], ".claude", "settings.json"))
-        assert new["hooks"]["PreToolUse"] == [FOREIGN_PRE] + _gates(repo) + [_clew_gate(repo)]
+        _same(new["hooks"]["PreToolUse"], [FOREIGN_PRE] + _gates(repo) + [_clew_gate(repo)],
+              "(a) the PreToolUse hooks the current step 10 wrote")
         want_old = dict(start, hooks=dict(start["hooks"], PreToolUse=[FOREIGN_PRE] + _gates(repo)))
-        assert json.dumps(_without_our_briefing(new, repo)) == json.dumps(want_old), new
+        _same(_without_our_briefing(new, repo), want_old,
+              "(a) the current step 10's file, our briefing and clew gate taken out")
         if "frozen" in homes:
             old = _read(os.path.join(homes["frozen"], ".claude", "settings.json"))
-            assert old["hooks"]["PreToolUse"] == [FOREIGN_PRE] + _gates(repo), old
-            assert json.dumps(_without_our_briefing(new, repo)) == json.dumps(old), \
-                f"the refactor changed the gates:\nold {old}\nnew {new}"
+            _same(old["hooks"]["PreToolUse"], [FOREIGN_PRE] + _gates(repo),
+                  "(a) the PreToolUse hooks the shipped step 10 wrote")
+            _same(_without_our_briefing(new, repo), old, "(a) the refactor changed the gates")
             again = os.path.join(tmp, "again.json")     # the same two gates, by the module:
             _write(again, start)                         # jq's very bytes
             for row in claude_config.hook_table(repo)[:2]:
@@ -374,8 +426,10 @@ def rt1_the_step10_refactor_leaves_the_gates_exactly_as_shipped():
         after = _read(settings)
         cmds = [tuple(launch.entry_argv(h)) for g in after["hooks"]["PreToolUse"]
                 for h in g["hooks"]]
-        assert len(cmds) == len(set(cmds)) == 4, f"a gate was duplicated: {cmds}"
-        assert _without_our_briefing(after, repo) == registered, after
+        assert len(cmds) == len(set(cmds)) == 4, \
+            f"(b) a gate was duplicated:\n{after}\n{len(cmds)} hooks: {_short(cmds, 130)}"
+        _same(_without_our_briefing(after, repo), registered,
+              "(b) the registered host's file, our briefing and clew gate taken out")
 
 
 def ec6_step10_reports_a_malformed_settings_file_and_leaves_it():
