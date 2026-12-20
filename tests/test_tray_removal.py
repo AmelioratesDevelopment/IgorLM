@@ -373,6 +373,7 @@ ALLOWED = [
     ("tests/test_igorlmctl_update.py", r"tray_\\w\+|do_tray|tray code|a legacy tray"),
     ("igorlm/installer.py", r"legacy tray|LEGACY_TRAY"),
     ("igorlm/hostos/install.py", r"legacy tray|LEGACY_TRAY"),
+    ("tests/test_hostos_install.py", r"LEGACY_TRAY"),
     ("bin/igorlmctl", r"legacy tray"),
     ("README.md", r"legacy tray"),
     # LM Studio's own tray icon (how to quit LM Studio), not IgorLM's
