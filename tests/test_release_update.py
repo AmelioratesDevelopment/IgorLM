@@ -12,8 +12,11 @@ nothing of the operator's HOME is touched), and the real port health probe again
 listeners on ephemeral ports (never 1234-1237).
 
 The installer's venv step needs mcp and uvicorn importable from the version's venv; an offline
-venv has neither, so the installer's environment carries PYTHONPATH = this suite's own
-site-packages (the venv's interpreter is the same Python). That is environment, not a double:
+venv has neither, so the installer's environment makes this suite's own site-packages a site
+directory of every Python it starts (the venv's interpreter is the same Python): PYTHONPATH
+names a directory whose sitecustomize.py calls site.addsitedir() on them. A site directory,
+not a bare PYTHONPATH entry, because only a site directory's .pth files are read, and on
+Windows mcp imports pywin32, which is found through one. That is environment, not a double:
 the installer, the venv and the update client all run unchanged.
 
   * T-12  `check` answers "available 0.9.4", exit 0, and caches the answer with its time;
@@ -60,6 +63,10 @@ from release_client_fixture import HealthyStack, StaticServer, publish, write_st
 from release_fixture import ROOT, MinisignKey  # noqa: E402
 
 sys.path.insert(0, ROOT)
+from igorlm import ctl_link  # noqa: E402
+from igorlm import service_control as sc  # noqa: E402
+from igorlm.hostos import files as hostfiles  # noqa: E402
+from igorlm.hostos import launchers  # noqa: E402
 from igorlm.release import __main__ as cli  # noqa: E402
 from igorlm.release import (  # noqa: E402
     channel,
@@ -77,10 +84,23 @@ from igorlm.release import (  # noqa: E402
 KEY = MinisignKey()
 RING = verify.keyring([KEY.public_text()])
 BASE = [os.path.realpath(sys.executable)]
+# Whether a unit is a file under the home (systemd) that fr7 can read back; where a unit is a
+# scheduled task, IGORLM_SKIP_SERVICES=1 registers none.
+UNIT_FILES = sc.unit_path("igorlm.service") is not None
 TOKEN = "tok-never-printed-123"
 BUILT_IN = "built-in-never-printed-456"
-SUITE_SITE = os.pathsep.join(dict.fromkeys((sysconfig.get_path("purelib"),
-                                            sysconfig.get_path("platlib"))))
+SUITE_SITES = tuple(dict.fromkeys((sysconfig.get_path("purelib"),
+                                   sysconfig.get_path("platlib"))))
+
+
+def suite_site(tmp: str) -> str:
+    """A directory for PYTHONPATH that makes this suite's site-packages site directories of
+    the Python started with it (module docstring)."""
+    d = os.path.join(tmp, "suite-site")
+    os.makedirs(d, exist_ok=True)
+    with open(os.path.join(d, "sitecustomize.py"), "w", encoding="utf-8") as f:
+        f.write("import site\n" + "".join(f"site.addsitedir({p!r})\n" for p in SUITE_SITES))
+    return d
 
 
 class World:
@@ -104,7 +124,7 @@ class World:
         self.stack = HealthyStack()
         self.built_in = built_in
         self.installer_env = rif.installer_env(self.home, IGORLM_APP_DIR=self.lay.root,
-                                               PYTHONPATH=SUITE_SITE)
+                                               PYTHONPATH=suite_site(tmp))
         self.install_first(first, first_schema)
         channel.write_settings(self.config, url=self.srv.url + "/", source="static")
 
@@ -194,11 +214,15 @@ def fr7_update_installs_switches_and_records():
         st = state.load(w.lay.state_file)
         assert (st.current, st.previous) == ("0.9.4", "0.9.3"), st
         assert w.registered_root() == w.lay.current, (w.registered_root(), out)
-        link = os.path.join(w.home, ".local", "bin", "igorlmctl")
-        assert os.readlink(link) == os.path.join(w.lay.current, "bin", "igorlmctl"), link
-        unit = os.path.join(w.home, ".config", "systemd", "user", "igorlm.service")
-        with open(unit) as f:
-            assert w.lay.current + "/" in f.read(), "the unit does not name <app>/current"
+        link = ctl_link.link_path(w.home)        # a symlink; on Windows a launcher script
+        assert launchers.link_text(link) == ctl_link.target(w.lay.current), link
+        if UNIT_FILES:
+            unit = os.path.join(w.home, ".config", "systemd", "user", "igorlm.service")
+            with open(unit, encoding="utf-8") as f:
+                assert w.lay.current + "/" in f.read(), "the unit does not name <app>/current"
+        else:
+            print("  (the units are scheduled tasks here and are not registered under "
+                  "IGORLM_SKIP_SERVICES=1: tests/test_hostos_install.py checks them)")
         assert os.path.isfile(venv.venv_python(w.lay.version_dir("0.9.4")))
         code, out = w.run("update")
         assert code == 0 and "already current at 0.9.4" in out, (code, out)
@@ -281,7 +305,7 @@ def fr5_the_token_is_stored_privately_and_never_shown():
         code, out = w.run("config", "--token-stdin", stdin=TOKEN + "\n")
         assert code == 0, out
         path = os.path.join(w.config, channel.TOKEN_FILE)
-        assert os.stat(path).st_mode & 0o777 == 0o600
+        assert os.stat(path).st_mode & 0o777 == 0o600 or not hostfiles.MODES_ENFORCED
         code, out = w.run("status")
         assert code == 0 and "token: set" in out and "current: 0.9.3" in out, out
         code, out = w.run("config", "--channel", "stable")
@@ -300,7 +324,10 @@ def fr5_a_built_in_token_is_used_and_never_shown():
         sent = {auth for _path, auth in w.srv.seen}
         assert f"token {BUILT_IN}" in sent, sent
         new = tree.embedded_token_path(w.lay.version_dir("0.9.4"))
-        assert os.stat(new).st_mode & 0o777 == 0o600, oct(os.stat(new).st_mode)
+        assert os.stat(new).st_mode & 0o777 == 0o600 or not hostfiles.MODES_ENFORCED, \
+            oct(os.stat(new).st_mode)
+        with open(new, encoding="utf-8") as f:
+            assert f.read().strip() == BUILT_IN
         code, out = w.run("config", "--token-stdin", stdin=TOKEN + "\n")
         assert code == 0 and "token set" in out, out
         code, out = w.run("config", "--clear-token")

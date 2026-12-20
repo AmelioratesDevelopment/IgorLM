@@ -50,6 +50,7 @@ from collections.abc import Mapping
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
+from igorlm.gates import launch as gate_launch  # noqa: E402
 from igorlm.hostos import WINDOWS  # noqa: E402
 from igorlm.hostos import launchers  # noqa: E402
 from igorlm.hostos import links as hostlinks  # noqa: E402
@@ -328,17 +329,21 @@ def settings_hooks(home: str) -> list[str]:
 
 def register_hooks(home: str, root: str, other: dict | None = None) -> dict:
     """A settings.json holding the four IgorLM hooks an install made before the PowerShell
-    gate registered for `root` (as lib/hooks.sh writes them) plus `other` keys and a foreign
-    hook; returns the document written."""
-    gates = os.path.join(root, "igorlm", "gates")
-    pre = [{"matcher": m, "hooks": [{"type": "command", "command": os.path.join(gates, g),
-                                     "timeout": 10, "statusMessage": "igorlm"}]}
-           for m, g in (("Read", "read_gate.sh"), ("Bash", "bash_gate.py"),
-                        ("mcp__(plugin_clew_)?clew__dossier", "clew_gate.py"))]
+    gate registered for `root`, plus `other` keys and a foreign hook; returns the document
+    written. Each hook is spelled as an install registers it on this system
+    (igorlm/gates/launch.py: on Linux the script's own path, as lib/hooks.sh wrote it; on
+    Windows `python` and the script as its argument), so `root`'s hooks are ones the product
+    recognises as `root`'s here."""
+    def entry(gate: str, timeout: int) -> dict:
+        return {"type": "command", **gate_launch.settings_fields(gate, root),
+                "timeout": timeout, "statusMessage": "igorlm"}
+
+    pre = [{"matcher": m, "hooks": [entry(g, 10)]}
+           for m, g in (("Read", "read"), ("Bash", "bash"),
+                        ("mcp__(plugin_clew_)?clew__dossier", "clew"))]
     pre.append({"matcher": "Bash", "hooks": [{"type": "command", "command": "/opt/other/hook.sh",
                                               "timeout": 5}]})
-    sub = [{"hooks": [{"type": "command", "command": os.path.join(gates, "subagent_brief.py"),
-                       "timeout": 5, "statusMessage": "igorlm"}]}]
+    sub = [{"hooks": [entry("subagent", 5)]}]
     doc = {"model": "opus", **(other or {}), "hooks": {"PreToolUse": pre, "SubagentStart": sub}}
     os.makedirs(os.path.join(home, ".claude"), exist_ok=True)
     with open(os.path.join(home, ".claude", "settings.json"), "w", encoding="utf-8") as f:

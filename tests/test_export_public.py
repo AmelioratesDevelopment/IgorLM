@@ -17,7 +17,8 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
-from tests.release_fixture import git, git_repo, write_files  # noqa: E402
+from igorlm.hostos import files as hostfiles  # noqa: E402
+from tests.release_fixture import git, git_repo, git_symlink, write_files  # noqa: E402
 from tools.release import archive  # noqa: E402
 from tools.release import export_public as ep  # noqa: E402
 
@@ -280,14 +281,19 @@ def t27_a_second_export_is_one_commit_on_the_first():
 
 
 def t28_executable_bits_are_kept():
-    """T-28, EC-21: install.sh and bin/* stay 100755 in the tree and in the work tree."""
+    """T-28, EC-21: install.sh and bin/* stay 100755 in the exported tree (git's own record of
+    the mode: what everyone who clones the public repository receives, whichever system the
+    maintainer exported on), and in the work tree where files have an execute bit."""
     with tempfile.TemporaryDirectory() as tmp:
         private, public = private_repo(tmp), public_repo(tmp)
         ok(export(tmp, private, "v0.1.0", public))
         for path in ("install.sh", "bin/tool"):
+            assert mode_of(private, path, "v0.1.0") == "100755", "the fixture's own tree"
             assert mode_of(public, path) == "100755", (path, mode_of(public, path))
-            assert os.access(os.path.join(public, path), os.X_OK), path
+            if hostfiles.MODES_ENFORCED:       # Windows files have no execute bit to keep
+                assert os.access(os.path.join(public, path), os.X_OK), path
         assert mode_of(public, "README.md") == "100644"
+        assert git(public, "status", "--porcelain") == "", "the checked-out tree is not clean"
 
 
 def t29_the_same_tag_gives_the_same_tree():
@@ -425,7 +431,7 @@ def t35_a_symlink_is_refused():
     """T-35, EC-19: a symlink the export would take -> refused naming it."""
     with tempfile.TemporaryDirectory() as tmp:
         private = private_repo(tmp)
-        os.symlink("guide.md", os.path.join(private, "docs", "link.md"))
+        git_symlink(private, "docs/link.md", "guide.md")
         next_release(private, "v0.1.0", {}, force=True)
         public = public_repo(tmp)
         before = state(public)

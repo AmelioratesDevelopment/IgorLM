@@ -90,13 +90,37 @@ def write_files(repo: str, files: Mapping[str, str | bytes],
         os.chmod(path, 0o755 if rel in executable else 0o644)
 
 
+def git_symlink(repo: str, rel: str, target: str) -> None:
+    """Add the symbolic link `rel` -> `target` to `repo`'s index (mode 120000) and check it out,
+    leaving the work tree clean. Written into the index, not made in the file system, so a
+    tree holding a symlink exists for the release tools to refuse on every system: Windows
+    lets an ordinary account create no symbolic link, and git checks one out there as a small
+    file that it still records as a link."""
+    oid = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=repo, env=GIT_ENV,
+                         input=target.encode(), capture_output=True,
+                         check=True).stdout.decode().strip()
+    git(repo, "update-index", "--add", "--cacheinfo", f"120000,{oid},{rel}")
+    git(repo, "checkout", "--", rel)
+
+
+def mark_executable(repo: str, paths: tuple[str, ...]) -> None:
+    """Record mode 100755 in git's index for `paths` (already added). The index mode is what a
+    release archive and a public export carry and what every user receives; git takes it from
+    the file's execute bit only where files have one (Linux: write_files' chmod already did
+    it; on Windows git sees no such bit, and a maintainer there sets it this way too)."""
+    if paths:
+        git(repo, "update-index", "--chmod=+x", "--", *paths)
+
+
 def git_repo(repo: str, files: Mapping[str, str | bytes], executable: tuple[str, ...] = (),
              tag: str | None = None) -> str:
-    """A real git repository at `repo` with one commit of `files`, optionally tagged; its sha."""
+    """A real git repository at `repo` with one commit of `files`, optionally tagged; its sha.
+    The `executable` ones are committed with mode 100755."""
     os.makedirs(repo, exist_ok=True)
     git(repo, "init", "-q", "-b", "main")
     write_files(repo, files, executable)
     git(repo, "add", "-A")
+    mark_executable(repo, executable)
     git(repo, "commit", "-qm", "release fixture")
     if tag:
         git(repo, "tag", tag)

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""./run-tests.sh never reports success for a suite it did not run (bug_run_tests_venv_skip).
+"""./run-tests.sh (run-tests.cmd on Windows) never reports success for a suite it did not run
+(bug_run_tests_venv_skip).
 
 Before the fix the runner looked only at $ROOT/.venv/bin/python, skipped every venv suite
 when that was absent, and still printed ALL SUITES PASSED with exit 0. Pinned here:
@@ -12,13 +13,16 @@ when that was absent, and still printed ALL SUITES PASSED with exit 0. Pinned he
   RT-05  in a linked worktree the main checkout's .venv is found; a requirements.txt that
          differs from the main checkout's is refused with exit 2.
   RT-06  venv_python() gives the POSIX and Windows layouts (pure function, values only).
-  RT-07  the real .gitignore ignores a .venv symlink, not only a .venv directory.
+  RT-07  the real .gitignore ignores a .venv link (a symlink; a junction on Windows), not
+         only a .venv directory.
   RT-08  a failing suite still fails the run (characterisation guard).
   RT-09  every suite sees IGORLM_MODELS_FILE at a throwaway path that does not exist, even
          when the caller's env names another one (characterisation guard for T-39, FR-2).
 
-No mocking. The real runner files (run-tests.sh, tests/run_all.py) are copied unchanged into
-a temp tree and run as a real subprocess over fixture suite files written into <tmp>/tests/.
+No mocking. The real runner files (run-tests.sh, run-tests.cmd, tests/run_all.py) are copied
+unchanged into a temp tree and run as a real subprocess, started the way this system starts
+them (`bash run-tests.sh`; on Windows run-tests.cmd, which is what a user runs there), over
+fixture suite files written into <tmp>/tests/.
 The fixture suites are inputs to the runner and stand in for no production object; the real
 tests/ directory is never collected, so the run cannot recurse into itself. The fixture venvs
 are real `python -m venv --without-pip` venvs holding empty `mcp` and `uvicorn` packages so
@@ -29,15 +33,38 @@ Run: python3 tests/test_run_tests_runner.py
 """
 import importlib.util
 import os
+import platform
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
-from pathlib import PurePosixPath, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RUNNER_FILES = ("run-tests.sh", os.path.join("tests", "run_all.py"))
+sys.path.insert(0, ROOT)
+from igorlm.hostos import launchers  # noqa: E402
+from igorlm.hostos import links as hostlinks  # noqa: E402
+
+RUNNER_FILES = ("run-tests.sh", "run-tests.cmd", os.path.join("tests", "run_all.py"))
 RUN_TIMEOUT = 120
+SYSTEM = platform.system().lower()               # as tests/run_all.py names this system
+
+
+def load_run_all():
+    """The real tests/run_all.py as a module (for its pure functions)."""
+    spec = importlib.util.spec_from_file_location(
+        "run_all", os.path.join(ROOT, "tests", "run_all.py"))
+    if spec is None:
+        raise ImportError("tests/run_all.py does not exist")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def venv_python(venv):
+    """The interpreter inside the venv directory `venv` on this system (run_all's own rule)."""
+    return str(load_run_all().venv_python(Path(venv), SYSTEM))
 
 PASSING_SUITE = 'print("stdlib fixture ok")\n'
 FAILING_SUITE = 'raise SystemExit("stdlib fixture FAILED")\n'
@@ -50,12 +77,15 @@ MODELS_SUITE = ('import os\np = os.environ.get("IGORLM_MODELS_FILE", "")\n'
 
 
 def scrubbed_env(**extra):
-    """The test's own env without any venv hint: PATH is sys.executable's dir + /usr/bin:/bin,
-    git sees no global or system config, and git never walks above the temp tree."""
+    """The test's own env without any venv hint: PATH is sys.executable's dir, git's own
+    directory and /usr/bin:/bin (git is in the last two on Linux), git sees no global or
+    system config, and git never walks above the temp tree."""
     env = {k: v for k, v in os.environ.items()
            if k not in ("IGORLM_VENV", "VIRTUAL_ENV", "IGORLM_ALLOW_SKIP")
            and not k.startswith("GIT_")}
-    env["PATH"] = os.pathsep.join([os.path.dirname(sys.executable), "/usr/bin", "/bin"])
+    git_dir = os.path.dirname(shutil.which("git") or "")
+    env["PATH"] = os.pathsep.join(dict.fromkeys(
+        p for p in (os.path.dirname(sys.executable), git_dir, "/usr/bin", "/bin") if p))
     env["GIT_CONFIG_GLOBAL"] = os.devnull
     env["GIT_CONFIG_NOSYSTEM"] = "1"
     env["GIT_CEILING_DIRECTORIES"] = tempfile.gettempdir()
@@ -83,19 +113,26 @@ def make_venv(path, with_packages=True):
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", path],
                    check=True, capture_output=True, timeout=RUN_TIMEOUT)
     if with_packages:
-        ver = f"python{sys.version_info.major}.{sys.version_info.minor}"
+        # where a venv at `path` keeps its packages on this system (lib/pythonX.Y/site-packages,
+        # Lib\site-packages on Windows)
+        site = sysconfig.get_path("purelib", "venv", vars={"base": path, "platbase": path})
         for pkg in ("mcp", "uvicorn"):
-            d = os.path.join(path, "lib", ver, "site-packages", pkg)
+            d = os.path.join(site, pkg)
             os.makedirs(d)
             open(os.path.join(d, "__init__.py"), "w").close()
     return path
 
 
 def run_runner(tree, env=None, args=()):
-    """Run the copied run-tests.sh in `tree`; (exit code, combined output)."""
-    p = subprocess.run(["bash", os.path.join(tree, "run-tests.sh"), *args], cwd=tree,
-                       env=env or scrubbed_env(), capture_output=True, text=True,
-                       timeout=RUN_TIMEOUT)
+    """Run the copied runner in `tree` as this system starts it: `bash run-tests.sh`, or the
+    run-tests.cmd beside it where a script starts by its extension (igorlm.hostos.launchers).
+    (exit code, combined output)."""
+    script = os.path.join(tree, "run-tests.sh")
+    started = launchers.script(script)
+    argv = ["bash", script] if started == script else [started]
+    p = subprocess.run([*argv, *args], cwd=tree, env=env or scrubbed_env(),
+                       capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=RUN_TIMEOUT, stdin=subprocess.DEVNULL)
     return p.returncode, p.stdout + p.stderr
 
 
@@ -155,7 +192,7 @@ def rt_03_explicit_venv_is_used():
     prefix = ran_prefix(out)
     assert code == 0, out
     assert prefix and same_path(prefix, venv), out
-    assert os.path.join(venv, "bin", "python") in out, out
+    assert venv_python(venv) in out, out
     assert "ALL SUITES PASSED" in out, out
 
 
@@ -207,27 +244,22 @@ def rt_05_worktree_finds_the_main_checkouts_venv():
 
 def rt_06_venv_python_layouts():
     """RT-06: the interpreter path inside a venv, per OS (values, not mocks)."""
-    spec = importlib.util.spec_from_file_location(
-        "run_all", os.path.join(ROOT, "tests", "run_all.py"))
-    if spec is None:
-        raise ImportError("tests/run_all.py does not exist")
-    run_all = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(run_all)
-    vp = run_all.venv_python
+    vp = load_run_all().venv_python
     assert vp(PurePosixPath("/v"), "linux") == PurePosixPath("/v/bin/python")
     assert vp(PurePosixPath("/v"), "darwin") == PurePosixPath("/v/bin/python")
     assert vp(PureWindowsPath(r"C:\v"), "windows") == PureWindowsPath(r"C:\v\Scripts\python.exe")
 
 
 def rt_07_gitignore_ignores_a_venv_link():
-    """RT-07: a .venv symlink is ignored by the real .gitignore, so it can never be committed."""
+    """RT-07: a .venv link (the kind this system has: igorlm/hostos/links.py) is ignored by
+    the real .gitignore, so it can never be committed."""
     with tempfile.TemporaryDirectory() as d:
         repo, target = os.path.join(d, "repo"), os.path.join(d, "elsewhere")
         os.makedirs(repo)
         os.makedirs(target)
         shutil.copy2(os.path.join(ROOT, ".gitignore"), os.path.join(repo, ".gitignore"))
         git(repo, "init", "-q")
-        os.symlink(target, os.path.join(repo, ".venv"))
+        hostlinks.directory(target, os.path.join(repo, ".venv"))
         p = subprocess.run(["git", "check-ignore", "-q", ".venv"], cwd=repo, env=scrubbed_env(),
                            capture_output=True, timeout=RUN_TIMEOUT)
     assert p.returncode == 0, ("a .venv link is not ignored", p.returncode, p.stderr)

@@ -54,8 +54,9 @@ def crafted(entries: list[tuple[str, bytes, int]]) -> bytes:
     with warnings.catch_warnings(), zipfile.ZipFile(buf, "w") as z:
         warnings.simplefilter("ignore", UserWarning)          # duplicate names are the point
         for name, data, mode in entries:
-            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-            info.create_system = 3
+            info = zipfile.ZipInfo("placeholder", date_time=(1980, 1, 1, 0, 0, 0))
+            info.filename = name      # as given: ZipInfo(name) would cut it at a NUL, and on
+            info.create_system = 3    # Windows turn each backslash into "/"
             info.external_attr = mode << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             z.writestr(info, data)
@@ -103,6 +104,8 @@ def t16_each_unsafe_entry_is_refused_and_nothing_escapes():
         ([good, ("C:\\x", b"x", REG)], "unsafe", "C:"),
         ([good, (f"{PREFIX}/C:/x", b"x", REG)], "unsafe", "C:"),
         ([good, (f"{PREFIX}\\evil", b"x", REG)], "unsafe", "\\"),
+        ([good, (f"{PREFIX}/sub\\..\\..\\evil", b"x", REG)], "unsafe", "backslash"),
+        ([good, (f"{PREFIX}/ok.txt\0.exe", b"x", REG)], "unsafe", "NUL"),
         ([good, (f"{PREFIX}/link", b"/etc/passwd", stat.S_IFLNK | 0o777)], "unsafe", "symlink"),
         ([good, (f"{PREFIX}/dev", b"", stat.S_IFCHR | 0o644)], "unsafe", "not a regular file"),
         ([good, good], "unsafe", "duplicate"),
