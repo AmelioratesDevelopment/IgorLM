@@ -183,6 +183,21 @@ def u4_register_retires_the_old_entries_and_adds_the_http_one():
             ["mcp", "add", "--transport", "http", "-s", "user", "igorlm", URL]], w.calls("claude")
 
 
+def u4b_register_says_so_and_exits_1_when_claude_refuses():
+    """`igorlmctl register` exits 1 when `claude mcp add` fails (the owner's decision,
+    2026-12-20: it exited 0 either way, so a script could not tell). The stand-in is the
+    recorder with an `add` that fails."""
+    refusing = RECORDER + 'if name == "claude" and args[:2] == ["mcp", "add"]:\n    sys.exit(1)\n'
+    with tempfile.TemporaryDirectory(prefix="igorlm-units-") as tmp:
+        w = World(tmp)
+        standin.program(w.bin, "claude", refusing)
+        r = w.run("register")
+        assert r.returncode == 1, r.stdout + r.stderr
+        assert "ERROR: claude mcp add failed" in r.stdout + r.stderr, r.stdout + r.stderr
+        assert "registered with Claude Code" not in r.stdout, r.stdout
+        assert w.calls("claude")[-1][:2] == ["mcp", "add"], w.calls("claude")
+
+
 def u5_uninstall_outside_skip_mode_retires_the_units_in_order():
     needs_systemd()
     with tempfile.TemporaryDirectory(prefix="igorlm-units-") as tmp:
@@ -314,6 +329,7 @@ TESTS = [u1_status_prints_the_managers_words_and_the_registration,
          u2_start_stop_restart_act_on_the_daemon_unit_and_show_the_status,
          u3_logs_follows_the_units_journal,
          u4_register_retires_the_old_entries_and_adds_the_http_one,
+         u4b_register_says_so_and_exits_1_when_claude_refuses,
          u5_uninstall_outside_skip_mode_retires_the_units_in_order,
          u_tasks_the_whole_life_of_a_unit_through_igorlmctl,
          u6_a_state_file_being_replaced_still_reads_as_a_record]

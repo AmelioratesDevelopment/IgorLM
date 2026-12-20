@@ -1302,18 +1302,21 @@ def do_install(tree, words):
 
 
 def do_register(tree):
+    """Register the daemon with Claude Code at user scope. 0 when `claude mcp add` succeeded,
+    1 when it failed or there is no `claude` to run (the owner's decision, 2026-12-20: it
+    used to exit 0 either way, so a script could not tell)."""
     claude = claude_cli()
     if not claude:
         warn("igorlmctl: claude: command not found")
         log("ERROR: claude mcp add failed")
-        return 0
+        return 1
     run([claude, "mcp", "remove", "igorlm", "-s", "project"], quiet=True)   # the old stdio entry
     run([claude, "mcp", "remove", "igorlm", "-s", "user"], quiet=True)
     if run([claude, "mcp", "add", "--transport", "http", "-s", "user", "igorlm", URL]) == 0:
         log("registered with Claude Code (user scope — every project)")
-    else:
-        log("ERROR: claude mcp add failed")
-    return 0
+        return 0
+    log("ERROR: claude mcp add failed")
+    return 1
 
 
 # ---- uninstall -------------------------------------------------------------------------------
