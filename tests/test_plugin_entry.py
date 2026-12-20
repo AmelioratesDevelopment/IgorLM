@@ -54,9 +54,9 @@ ENTRY = os.path.join(ROOT, "igorlm", "gates", "plugin_entry.py")
 GATES = os.path.join(ROOT, "igorlm", "gates")
 DOCTRINE = os.path.join(ROOT, "docs", "claude-instructions.md")
 DEAD = gate_stubs.free_port()
-GATE_HOOKS = ("read", "bash", "clew", "subagent")
-GATE_FILES = {"read": "read_gate.py", "bash": "bash_gate.py", "clew": "clew_gate.py",
-              "subagent": "subagent_brief.py"}
+GATE_HOOKS = ("read", "bash", "powershell", "clew", "subagent")
+GATE_FILES = {"read": "read_gate.py", "bash": "bash_gate.py", "powershell": "powershell_gate.py",
+              "clew": "clew_gate.py", "subagent": "subagent_brief.py"}
 SCRATCH = tempfile.mkdtemp(prefix="plugin-entry-")   # every temp dir below; removed at the end
 
 

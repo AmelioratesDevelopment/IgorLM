@@ -78,7 +78,23 @@ SOURCE_EXTS = frozenset(
 Span = collections.namedtuple("Span", "lines nbytes first last")
 Span.__doc__ = "What a view shows: its line count, its bytes, and the first and last file lines."
 View = collections.namedtuple("View", "path steps text")
-View.__doc__ = "One Bash view: the file, its selection steps (select_ranges), the command text."
+View.__doc__ = ("One view in a shell command: the file, its selection steps (select_ranges), "
+                "the command text.")
+# What else a shell command line can hold that the shell gate judges. A parser per shell
+# (this module's bash_views and the Bash gate's segments; igorlm/gates/pwsh_grammar.py for
+# PowerShell) turns a command line into these facts, and ONE set of rules judges them
+# (igorlm/gates/bash_gate.py), so the two shells cannot have two policies. A parser states
+# only what the text says: whether a path is a file, how big it is and whether IgorLM is up
+# are the rules' questions. Paths are absolute, as this system spells them.
+Dump = collections.namedtuple("Dump", "path text")
+Dump.__doc__ = "A whole file written to the output with nothing bounding it: the file, the command."
+Sweep = collections.namedtuple("Sweep", "pattern targets text")
+Sweep.__doc__ = ("A recursive search that prints its hits: the pattern, the paths it was "
+                 "given (its working directory when none), the command.")
+Noisy = collections.namedtuple("Noisy", "kind text script")
+Noisy.__doc__ = ("A command whose output is large by nature, with nothing bounding it: its "
+                 "gate_kinds kind (bash:journalctl, bash:gitlog, bash:build), the command as "
+                 "typed, and the bash script that runs it (run_and_digest runs bash).")
 Verdict = collections.namedtuple("Verdict", "deny why span", defaults=(None,))
 Verdict.__doc__ = ("deny: a candidate the gate redirects once IgorLM is up; why: the exemption "
                    "that allowed it, or \"deny\"; span: the view's Span once measured.")
@@ -433,18 +449,22 @@ def resolve(cwd, name):
     return os.path.join(cwd, shell.native_path(os.path.expanduser(name)))
 
 
-def _producer(argv, cwd):
-    """(absolute path, selections) when `argv` views exactly one resolvable file."""
+def producer(argv, cwd, resolver=resolve):
+    """(absolute path, selections) when the program `argv` (sed -n, head, tail, cat, nl, awk
+    NR) views exactly one resolvable file, else None. `resolver` is the shell's rule for the
+    file a name means (resolve for bash; PowerShell has its own)."""
     if argv[0] in _PREFIXES and len(argv) > 1:
         argv = argv[1:]
     parse = _PRODUCERS.get(argv[0])
     got = parse(argv[1:]) if parse else None
     name = _one_file(got)
-    return (os.path.normpath(resolve(cwd, name)), got[1]) if name else None
+    path = resolver(cwd, name) if name else None
+    return (os.path.normpath(path), got[1]) if path else None
 
 
-def _consumer(argv):
-    """The selections of a pipe stage that only narrows its input, else None."""
+def consumer(argv):
+    """The selections of a pipe stage (head, tail, sed -n) that only narrows its input, else
+    None."""
     parse = _CONSUMERS.get(argv[0])
     got = parse(argv[1:]) if parse else None
     return got[1] if got is not None and not got[0] else None
@@ -453,7 +473,7 @@ def _consumer(argv):
 def _narrow(steps, argvs):
     """`steps` plus one step per pipe stage; None when a stage does more than narrow."""
     for argv in argvs:
-        sels = _consumer(argv)
+        sels = consumer(argv)
         if not sels:
             return None
         steps = steps + [sels]
@@ -463,7 +483,7 @@ def _narrow(steps, argvs):
 def _view(stages, cwd):
     """The View of one pipeline, or None when it is not a single-file view."""
     argvs = [_argv(s) for s in stages]
-    produced = _producer(argvs[0], cwd) if all(argvs) else None
+    produced = producer(argvs[0], cwd) if all(argvs) else None
     steps = _narrow([produced[1]], argvs[1:]) if produced else None
     return View(produced[0], steps, " | ".join(shlex.join(a) for a in argvs)) if steps \
         else None

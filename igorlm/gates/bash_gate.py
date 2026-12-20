@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""igorlm-bash-gate.py — PreToolUse hook on Bash (user-scope settings.json).
+"""igorlm-bash-gate.py — PreToolUse hook on the shell tools, Bash and PowerShell
+(user-scope settings.json).
 
-Redirects Bash calls whose OUTPUT would be large and whose job is understanding —
+Redirects shell commands whose OUTPUT would be large and whose job is understanding —
 not exact text — to the matching IgorLM tool. Measured 2026-08-26 over 14 days:
 Bash was 12.3 MB of tool results vs 2.5 MB for Read, dominated by grep sweeps
 (3.6 MB) and cat/sed file reads (2.6 MB) that the Read gate never sees.
@@ -11,23 +12,35 @@ happens ONLY when the work is known or expected to fit; anything else falls
 through to Claude untouched. Every deny names the exact call and the escape
 hatch: append `# direct: <reason>` and Claude handles it itself.
 
+TWO SHELLS, ONE POLICY. Claude Code's PowerShell tool (tool_name `PowerShell`, on Windows
+the shell most commands go through) runs the same expensive commands in another syntax. A
+parser per shell turns a command line into the same facts (view_policy: View, Dump, Sweep,
+Noisy): this file's for Bash, igorlm/gates/pwsh_grammar.py for PowerShell, picked by the hook
+input's tool_name. The rules below judge facts and never see which shell they came from, so
+there is one policy; and a parser states a fact only when the text makes it certain, so a
+command it cannot read runs (a false denial is worse than a miss). This script is the Bash
+hook; powershell_gate.py, beside it, is the same gate registered for the PowerShell tool.
+
 The rules, one function each, tried in order (feature_igorlm_share_boost A.7):
   G  a view of over 120 lines AND 6 KB (the defaults; view_policy's knob changes them) of
      one SOURCE file (sed -n / head / tail / cat /
-     nl / awk NR, narrowed by any head/tail/sed -n pipes) -> locate (excerpt=True returns
+     nl / awk NR, narrowed by any head/tail/sed -n pipes; in PowerShell Get-Content, more and
+     Select-Object) -> locate (excerpt=True returns
      the lines in the same call), with
      igorlm/view_policy's exemptions (being edited, cited, granted, over locate's cap),
-  A  cat of a non-source file over 32 KB that fits the window -> digest,
-  B  a recursive grep over a directory -> search (B1: a bare symbol in a clew-indexed
-     repo -> clew_digest),
+  A  cat (Get-Content) of a non-source file over 32 KB that fits the window -> digest,
+  B  a recursive grep (Get-ChildItem -Recurse | Select-String, findstr /s) over a directory
+     -> search (B1: a bare symbol in a clew-indexed repo -> clew_digest),
   C/D/F  journalctl / git log without a cap, a build or test run -> run_and_digest.
 
-Always allowed: output-limiting pipes for A/C/D/F (head/tail/wc/sort/uniq/cut/awk/jq),
-`# direct: <reason>` (gate_kinds.direct_marker, the grammar the analyzer counts with), the
+Always allowed: output-limiting pipes for A/C/D/F (head/tail/wc/sort/uniq/cut/awk/jq; in
+PowerShell Select-Object, Measure-Object, Sort-Object and their kind),
+`# direct: <reason>` (gate_kinds.direct_marker, the grammar the analyzer counts with; `#`
+starts a comment in both shells), the
 kill switch (<state>/gates.off), daemon or balancer down (probed only when a rule is about
 to deny). A bare `# direct` (no reason) is refused with a one-line fix-it while IgorLM is
 up (feature_igorlm_share_boost C.5, D-9) and passes while it is down. Exit 0 always — a
-gate that errors would block Bash outright.
+gate that errors would block the tool outright.
 
 Created: 2026-08-26
 """
@@ -65,7 +78,7 @@ class _Inert(Exception):
     """IgorLM is not there to take the work (daemon or balancer down): allow everything."""
 
 
-# One simple command of the line, as rules A-F judge it: its text, the producer's argv (cut
+# One simple command of a line, as its fact is read from it: its text, the producer's argv (cut
 # at a bare `|`), its tool, options and other args, the cwd after any `cd`, and whether the
 # whole line pipes into an output-limiting tool. (collections, not typing: see view_policy.)
 Seg = collections.namedtuple("Seg", "text argv tool opts args cwd bounded")
@@ -91,12 +104,6 @@ class Gate:
 def q(s):
     """`s` as a JSON string literal, as the redirect calls quote their arguments."""
     return json.dumps(s)
-
-
-def _resolve(seg, arg):
-    """The file or directory `arg` names in `seg` (view_policy.resolve: the one rule, which
-    also reads Git Bash's `/c/dir` spelling on Windows)."""
-    return view_policy.resolve(seg.cwd, arg)
 
 
 def clew_repo_for(path):
@@ -125,6 +132,8 @@ def clew_repo_for(path):
         p = nxt
 
 
+
+# ---- the Bash grammar: the facts a command line holds -----------------------------------------
 def _producer_argv(text):
     """A simple command's words, cut at a BARE `|` token (judge the producer, not the
     bounding tail: a string split would cut inside a quoted pattern like "sntp|ntp_");
@@ -137,7 +146,7 @@ def _producer_argv(text):
 
 
 def _seg(text, argv, cwd, bounded):
-    """The Seg rules A-F judge, a leading sudo/env/command/time stripped."""
+    """The Seg the facts are read from, a leading sudo/env/command/time stripped."""
     if argv[0] in _PREFIXES and len(argv) > 1:
         argv = argv[1:]
     opts = [a for a in argv[1:] if a.startswith("-")]
@@ -155,40 +164,11 @@ def segments(cmd, cwd, bounded):
             yield _seg(text.strip(), argv, cwd, bounded)
 
 
-# ---- the rules: (seg, gate) -> denial text or None ------------------------------------------
-def rule_g_view(cmd, cwd, gate):
-    """G: a large view of one source file -> locate (view_policy decides; D-4)."""
-    for view in view_policy.bash_views(cmd, cwd):
-        verdict = view_policy.decide(view.path, view.steps, view_policy.BASH)
-        if verdict.deny:
-            gate.budget()                         # IgorLM down: _Inert, allow
-            s = verdict.span
-            return gate_kinds.bash_view(view.text, view.path, s.first, s.last, s.lines,
-                                        s.nbytes // 1024, view_policy.lines_max())
-    return None
-
-
-def _plain_cat_target(seg):
-    """The existing file an unbounded `cat [-n|-A|-v|-s] FILE` dumps, else None."""
+def _dump(seg, resolver):
+    """The Dump of an unbounded `cat [-n|-A|-v|-s] FILE`, else None."""
     plain = seg.tool == "cat" and len(seg.args) == 1 and set(seg.opts) <= _CAT_OPTS
-    fp = _resolve(seg, seg.args[0]) if plain and not seg.bounded else None
-    return fp if fp and os.path.isfile(fp) else None
-
-
-def _rule_g_judges(fp):
-    """True when rule G covers this file: source that locate can take whole (FR-10). A
-    source file over locate's cap stays rule A's, as before rule G existed."""
-    return view_policy.is_source(fp) and os.path.getsize(fp) <= view_policy.locate_max_input()
-
-
-def rule_a_cat(seg, gate):
-    """A: whole-file cat of a big file rule G does not judge, that fits the window -> digest."""
-    fp = _plain_cat_target(seg)
-    size = os.path.getsize(fp) if fp and not _rule_g_judges(fp) else 0
-    if size <= CAT_FLOOR or size > gate.budget():
-        return None
-    return gate.redirect("digest", f"paths: [{q(os.path.abspath(fp))}], question: \"...\"",
-                         gate_kinds.why(gate_kinds.BASH_CAT, seg=seg.text, kb=size // 1024))
+    return view_policy.Dump(resolver(seg.cwd, seg.args[0]), seg.text) \
+        if plain and not seg.bounded else None
 
 
 def _short_flag(opts, letter):
@@ -212,42 +192,23 @@ def _e_pattern(argv, args):
     return pattern, [a for a in args if a != pattern]
 
 
-def _grep_dirs(seg, args):
-    """The directories a grep searches (rg with no path searches its cwd)."""
-    targets = [_resolve(seg, a) for a in args] or ([seg.cwd] if seg.tool == "rg" else [])
-    return [t for t in targets if os.path.isdir(t)]
-
-
-def _grep_target(seg):
-    """(pattern, directory targets) of a grep/rg segment."""
+def _grep_target(seg, resolver):
+    """(pattern, the paths searched) of a grep/rg segment (rg with no path searches its cwd)."""
     if "-e" in seg.argv[1:]:
         pattern, args = _e_pattern(seg.argv, seg.args)
     else:
         pattern, args = (seg.args[0], seg.args[1:]) if seg.args else (None, [])
-    return pattern, _grep_dirs(seg, args)
+    return pattern, [resolver(seg.cwd, a) for a in args] or (
+        [seg.cwd] if seg.tool == "rg" else [])
 
 
-def _clew_redirect(seg, gate, pattern, directory):
-    """B1: a bare symbol grepped in a clew-INDEXED repo is a structural question."""
-    repo = clew_repo_for(directory)
-    if not (repo and _IDENT_RE.fullmatch(pattern)):
-        return None
-    return gate.redirect("clew_digest", f"question: \"...\", target: {q(repo)}, "
-                         f"subject: {q(pattern)}",
-                         gate_kinds.why(gate_kinds.BASH_CLEW, seg=seg.text, pattern=pattern))
-
-
-def rule_b_grep(seg, gate):
-    """B: a recursive grep over a directory -> search (B1: clew_digest). `| head` does not
-    bound a sweep, so rule B ignores `bounded`."""
+def _sweep(seg, resolver):
+    """The Sweep of a recursive grep that prints its hits, else None. `| head` does not bound
+    a sweep, so `bounded` is not asked."""
     if seg.tool not in ("grep", "rg", "egrep") or not _recursive(seg) or _counting(seg):
         return None
-    pattern, dirs = _grep_target(seg)
-    if not (pattern and dirs):
-        return None
-    return _clew_redirect(seg, gate, pattern, dirs[0]) or gate.redirect(
-        "search", f"pattern: {q(pattern)}, paths: {q([os.path.abspath(d) for d in dirs])}, "
-        f"question: \"...\"", gate_kinds.why(gate_kinds.BASH_GREP, seg=seg.text))
+    pattern, targets = _grep_target(seg, resolver)
+    return view_policy.Sweep(pattern, targets, seg.text) if pattern and targets else None
 
 
 def _uncapped_journalctl(seg):
@@ -271,29 +232,123 @@ def _build_run(seg):
             or (seg.tool == "invoke" and seg.args[:1] == ["build"]))
 
 
-def _big_output_why(seg):
-    """(why, question) for an uncapped journalctl / git log or a build run, else None."""
+def _noisy_kind(seg):
+    """The noisy-command table, for both shells: the kind of an uncapped journalctl or git
+    log, or of a build or test run, else None."""
     if _uncapped_journalctl(seg):
-        return gate_kinds.why(gate_kinds.BASH_JOURNALCTL), "..."
+        return gate_kinds.BASH_JOURNALCTL
     if _uncapped_git_log(seg):
-        return gate_kinds.why(gate_kinds.BASH_GITLOG), "..."
-    if _build_run(seg):
-        return (gate_kinds.why(gate_kinds.BASH_BUILD, seg=seg.text),
-                "did it pass; what failed and why?")
-    return None
+        return gate_kinds.BASH_GITLOG
+    return gate_kinds.BASH_BUILD if _build_run(seg) else None
 
 
-def rule_cdf_big_output(seg, gate):
-    """C/D/F: journalctl or git log without a cap, a build or test run -> run_and_digest."""
-    found = None if seg.bounded else _big_output_why(seg)
-    if found is None:
+def _noisy(seg):
+    """The Noisy of a segment the table names, when nothing bounds the line's output."""
+    kind = None if seg.bounded else _noisy_kind(seg)
+    return view_policy.Noisy(kind, seg.text, seg.text) if kind else None
+
+
+def seg_fact(seg, resolver=None):
+    """The one fact a simple command holds besides a view: a Dump, a Sweep or a Noisy, else
+    None. `resolver` is the shell's rule for the file a name means (default: Bash's)."""
+    resolver = resolver or view_policy.resolve
+    return _dump(seg, resolver) or _sweep(seg, resolver) or _noisy(seg)
+
+
+def bash_facts(cmd, cwd):
+    """The facts of a Bash command line, in the order they are judged: every single-file
+    view of the line (view_policy.bash_views), then each simple command's own fact."""
+    yield from view_policy.bash_views(cmd, cwd)
+    for seg in segments(cmd, cwd, bool(BOUNDED_RE.search(cmd))):
+        fact = seg_fact(seg)
+        if fact:
+            yield fact
+
+
+def _powershell_program(argv, text, script, cwd, bounded, piped):
+    """What a program run from PowerShell holds (grep -r, rg, git log, pytest, ...): the
+    Bash grammar's own reading of its arguments, so the noisy-command table and the sweep
+    rule exist once. `script` is the command in bash's quoting: run_and_digest runs bash."""
+    if piped:                                    # judge the producer, as _producer_argv does
         return None
-    why_text, question = found
-    return gate.redirect("run_and_digest", f"script: {q(seg.text)}, question: \"{question}\"",
-                         why_text)
+    from igorlm.gates import pwsh_grammar
+    fact = seg_fact(_seg(text, argv, cwd, bounded), pwsh_grammar.resolve)
+    return fact._replace(script=script) if isinstance(fact, view_policy.Noisy) else fact
 
 
-SEGMENT_RULES = (rule_a_cat, rule_b_grep, rule_cdf_big_output)
+def powershell_facts(cmd, cwd):
+    """The facts of a PowerShell command line (igorlm/gates/pwsh_grammar.py), the same kinds
+    in the same order. The parser is imported here: a Bash call never pays for it."""
+    from igorlm.gates import pwsh_grammar
+    return pwsh_grammar.facts(cmd, cwd, _powershell_program)
+
+
+# The shell tools the gate reads, by the tool_name Claude Code sends: tool -> its parser.
+BASH, POWERSHELL = "Bash", "PowerShell"
+GRAMMARS = {BASH: bash_facts, POWERSHELL: powershell_facts}
+
+
+# ---- the rules: (fact, gate) -> denial text or None, whatever shell the fact came from --------
+def rule_g_view(view, gate):
+    """G: a large view of one source file -> locate (view_policy decides; D-4)."""
+    verdict = view_policy.decide(view.path, view.steps, view_policy.BASH)
+    if not verdict.deny:
+        return None
+    gate.budget()                                 # IgorLM down: _Inert, allow
+    s = verdict.span
+    return gate_kinds.bash_view(view.text, view.path, s.first, s.last, s.lines,
+                                s.nbytes // 1024, view_policy.lines_max())
+
+
+def _rule_g_judges(fp):
+    """True when rule G covers this file: source that locate can take whole (FR-10). A
+    source file over locate's cap stays rule A's, as before rule G existed."""
+    return view_policy.is_source(fp) and os.path.getsize(fp) <= view_policy.locate_max_input()
+
+
+def rule_a_cat(dump, gate):
+    """A: a whole-file dump of a big file rule G does not judge, that fits the window ->
+    digest."""
+    fp = dump.path if dump.path and os.path.isfile(dump.path) else None
+    size = os.path.getsize(fp) if fp and not _rule_g_judges(fp) else 0
+    if size <= CAT_FLOOR or size > gate.budget():
+        return None
+    return gate.redirect("digest", f"paths: [{q(os.path.abspath(fp))}], question: \"...\"",
+                         gate_kinds.why(gate_kinds.BASH_CAT, seg=dump.text, kb=size // 1024))
+
+
+def _clew_redirect(sweep, gate, directory):
+    """B1: a bare symbol searched for in a clew-INDEXED repo is a structural question."""
+    repo = clew_repo_for(directory)
+    if not (repo and _IDENT_RE.fullmatch(sweep.pattern)):
+        return None
+    return gate.redirect("clew_digest", f"question: \"...\", target: {q(repo)}, "
+                         f"subject: {q(sweep.pattern)}",
+                         gate_kinds.why(gate_kinds.BASH_CLEW, seg=sweep.text,
+                                        pattern=sweep.pattern))
+
+
+def rule_b_grep(sweep, gate):
+    """B: a recursive search over a directory -> search (B1: clew_digest)."""
+    dirs = [t for t in sweep.targets if t and os.path.isdir(t)]
+    if not dirs:
+        return None
+    return _clew_redirect(sweep, gate, dirs[0]) or gate.redirect(
+        "search", f"pattern: {q(sweep.pattern)}, paths: {q([os.path.abspath(d) for d in dirs])}, "
+        f"question: \"...\"", gate_kinds.why(gate_kinds.BASH_GREP, seg=sweep.text))
+
+
+def rule_cdf_big_output(noisy, gate):
+    """C/D/F: journalctl or git log without a cap, a build or test run -> run_and_digest."""
+    question = "did it pass; what failed and why?" if noisy.kind == gate_kinds.BASH_BUILD \
+        else "..."
+    return gate.redirect("run_and_digest",
+                         f"script: {q(noisy.script)}, question: \"{question}\"",
+                         gate_kinds.why(noisy.kind, seg=noisy.text))
+
+
+RULES = {"View": rule_g_view, "Dump": rule_a_cat, "Sweep": rule_b_grep,
+         "Noisy": rule_cdf_big_output}
 
 
 def _command(inp):
@@ -302,6 +357,14 @@ def _command(inp):
         return "", ""
     cmd = ((inp.get("tool_input") or {}).get("command") or "").strip()
     return cmd, inp.get("cwd") or os.getcwd()
+
+
+def _grammar(inp, tool):
+    """The parser for the shell tool a hook input is about: its `tool_name` (Claude Code
+    sends it with every PreToolUse input), else `tool` (what the hook that started this run
+    is registered for), else Bash's."""
+    named = inp.get("tool_name") if isinstance(inp, dict) else None
+    return GRAMMARS.get(named) or GRAMMARS.get(tool) or bash_facts
 
 
 def _bypassed(cmd, reason_given):
@@ -316,38 +379,36 @@ def rule_bare_direct(gate):
     return gate_kinds.bare_direct_fixit()
 
 
-def _segment_denial(seg, gate):
-    """The first of rules A-F that fires on one segment, in order, else None."""
-    for rule in SEGMENT_RULES:
-        text = rule(seg, gate)
+def _first_denial(facts, gate):
+    """The first fact a rule denies, in the parser's order (rule G's views over the whole
+    line, then rules A-F command by command); None when every one passes. The facts are read
+    one at a time: a line is parsed no further than its first denial."""
+    for fact in facts:
+        text = RULES[type(fact).__name__](fact, gate)
         if text:
             return text
     return None
 
 
-def _first_denial(cmd, cwd, gate):
-    """Rule G over the whole line, then rules A-F segment by segment: the first that fires."""
-    found = rule_g_view(cmd, cwd, gate)
-    segs = [] if found else segments(cmd, cwd, bool(BOUNDED_RE.search(cmd)))
-    return found or next(filter(None, (_segment_denial(seg, gate) for seg in segs)), None)
-
-
-def reason(inp):
-    """The denial text for one hook input, or None to let the command run."""
+def reason(inp, tool=None):
+    """The denial text for one hook input, or None to let the command run. `tool` names the
+    shell tool when the input does not (see _grammar)."""
     if view_policy is None:
         return None
     cmd, cwd = _command(inp)
-    marked, reason_given = gate_kinds.direct_marker(cmd)
+    marked, reason_given = gate_kinds.direct_marker(cmd)     # `#` is a comment in both shells
     if _bypassed(cmd, bool(reason_given)):
         return None
-    return rule_bare_direct(Gate()) if marked else _first_denial(cmd, cwd, Gate())
+    if marked:
+        return rule_bare_direct(Gate())
+    return _first_denial(_grammar(inp, tool)(cmd, cwd), Gate())
 
 
-def main():
+def main(tool=None):
     """Read the hook input, print a deny when a rule fires; never raise, never block."""
     try:
-        text = reason(json.load(sys.stdin.buffer))  # bytes: UTF-8 on every system
-    except Exception:                             # _Inert included: never block Bash
+        text = reason(json.load(sys.stdin.buffer), tool)  # bytes: UTF-8 on every system
+    except Exception:                             # _Inert included: never block the tool
         return
     if text:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",

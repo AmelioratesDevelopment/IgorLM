@@ -81,8 +81,8 @@ DEAD = gate_stubs.free_port()
 SCRATCH = tempfile.mkdtemp(prefix="plugin-package-")   # every temp dir below; removed at exit
 atexit.register(shutil.rmtree, SCRATCH, True)
 atexit.register(shutil.rmtree, tpe.SCRATCH, True)
-HOOK_OF_GATE = {"read_gate": "read", "bash_gate": "bash", "clew_gate": "clew",
-                "subagent_brief": "subagent"}
+HOOK_OF_GATE = {"read_gate": "read", "bash_gate": "bash", "powershell_gate": "powershell",
+                "clew_gate": "clew", "subagent_brief": "subagent"}
 
 
 def load(path):
@@ -261,7 +261,9 @@ def t15_hooks_json_matches_the_settings_hook_table():
     assert session == {("SessionStart", "startup|clear|compact", "session-start", 5,
                         "igorlm doctrine")}, session
     assert got - session == want, f"hooks.json {sorted(got - session)}\ntable {sorted(want)}"
-    assert len(plugin_hooks()) == len(got) == 5, "a hook is listed twice"
+    assert len(plugin_hooks()) == len(got) == 6, "a hook is listed twice"
+    shells = sorted(row[1] for row in got if row[2] in ("bash", "powershell"))
+    assert shells == ["Bash", "PowerShell"], f"the shell gate covers both shell tools: {shells}"
 
 
 def _string_values(obj):

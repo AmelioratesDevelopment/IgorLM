@@ -37,6 +37,15 @@ runs before any Python does. `"onFailure": "continue"` goes with it (PLUGIN_ON_F
 where Claude Code finds no Git Bash it runs shell form in PowerShell, which cannot read the
 line, and without that field a failed PreToolUse hook there BLOCKS the tool.
 
+The shell gate is registered twice, once per shell tool of Claude Code: "bash"
+(bash_gate.py, matcher `Bash`) and "powershell" (powershell_gate.py, matcher `PowerShell`,
+the tool Windows sessions run most commands through). It is one gate: powershell_gate.py
+starts bash_gate's rules, and the hook input's tool_name picks the parser. Two scripts,
+because a hook is identified by what it starts: the second row reaches a machine that
+installed before it existed through the installer's ordinary "ensure" step, and nothing
+registered earlier has to be rewritten. The PowerShell row is registered on Linux too, where
+it costs nothing until that tool is switched on (CLAUDE_CODE_USE_POWERSHELL_TOOL=1).
+
 Stdlib only; importing it loads `os` and the host layer's shell facts.
 """
 import os
@@ -45,8 +54,8 @@ from igorlm.hostos import shell
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # Hook name (the plugin contract's argv[1]) -> its script in this directory.
-GATES = {"read": "read_gate.py", "bash": "bash_gate.py", "clew": "clew_gate.py",
-         "subagent": "subagent_brief.py"}
+GATES = {"read": "read_gate.py", "bash": "bash_gate.py", "powershell": "powershell_gate.py",
+         "clew": "clew_gate.py", "subagent": "subagent_brief.py"}
 # The shell shims registered where a script starts by its path (see the module docstring).
 SHIMS = {"read": "read_gate.sh"}
 PLUGIN_LAUNCHER = "${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py"
@@ -62,7 +71,7 @@ def gates_dir(root=REPO):
 
 
 def script(gate, root=REPO):
-    """The Python script of hook `gate` ("read", "bash", "clew", "subagent")."""
+    """The Python script of hook `gate` ("read", "bash", "powershell", "clew", "subagent")."""
     return os.path.join(gates_dir(root), GATES[gate])
 
 

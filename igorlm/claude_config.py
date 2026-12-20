@@ -3,7 +3,8 @@
 Two files in ~/.claude belong to Claude Code and to everything else the operator runs, and
 IgorLM puts something of its own into each:
 
-    settings.json   four hooks: the Read, Bash and clew gates and the SubagentStart briefing
+    settings.json   five hooks: the Read gate, the shell gate once for the Bash tool and
+                    once for the PowerShell tool, the clew gate and the SubagentStart briefing
     CLAUDE.md       the doctrine, as one managed block between two marker lines
 
 A real settings.json measured 132 KB, and a CLAUDE.md holds the operator's own instructions,
@@ -157,10 +158,16 @@ class _Spec(NamedTuple):
 # it, retire (igorlm/integration.py) and `igorlmctl uninstall` remove it, and
 # tests/test_plugin_package.py T-15 pins the plugin's claude-plugin/hooks/hooks.json to it. The
 # clew gate (feature_offset_gaps_round2 FR-3.3) sends a direct clew dossier in an indexed repo
-# to clew_digest; <state>/gates.off brakes every gate.
+# to clew_digest; <state>/gates.off brakes every gate. The PowerShell row is the Bash gate for
+# Claude Code's other shell tool (igorlm/gates/launch.py says why it is a row of its own): a
+# machine that installed before the row existed gets it from the same idempotent "ensure" as
+# any hook, since no entry starts its command yet, and its Bash entry is left exactly as it
+# is. A matcher never holds a "|": table_lines() separates its fields with one.
 HOOKS = (
     _Spec("PreToolUse", "Read", "read", "Read gate", "igorlm read gate", 10),
     _Spec("PreToolUse", "Bash", "bash", "Bash gate", "igorlm bash gate", 10),
+    _Spec("PreToolUse", "PowerShell", "powershell", "PowerShell gate", "igorlm powershell gate",
+          10),
     _Spec("PreToolUse", "mcp__(plugin_clew_)?clew__dossier", "clew", "Clew gate",
           "igorlm clew gate", 10),
     _Spec("SubagentStart", "", "subagent", "SubagentStart briefing",
