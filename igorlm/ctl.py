@@ -820,7 +820,8 @@ def do_migrate(tree, words):
         log("migrate --to-git needs the checkout: igorlmctl migrate --to-git ~/IgorLM")
         return USAGE
     if not yes:
-        if not sys.stdin.isatty():
+        from igorlm.hostos import terminal
+        if not terminal.interactive(sys.stdin):
             log("migrate changes where this host runs IgorLM from: confirm with --yes (there "
                 "is no terminal to ask)")
             return USAGE

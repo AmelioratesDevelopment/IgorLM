@@ -193,7 +193,9 @@ def the_opener_switch_stops_igorlmctl_from_opening_on_a_desktop():
     hands that URL to the desktop's opener: here a recording stand-in named in
     IGORLM_OPEN_COMMAND (tests/desktop_stage.py), with which the opener tries nothing else,
     so the real browser of a desktop the suite may be running on is never reached."""
-    with tempfile.TemporaryDirectory(prefix="igorlm-entry-") as home:
+    # The stand-in opener is started and not waited for, with this directory as its working
+    # directory: on Windows it may still hold it for a moment when the case ends.
+    with tempfile.TemporaryDirectory(prefix="igorlm-entry-", ignore_cleanup_errors=True) as home:
         opener, log = desktop_stage.recording_opener(os.path.join(home, "bin"))
         try:
             argv, changes, _none = desktop_stage.command([CTL_SCRIPT], desktop=True)

@@ -873,7 +873,10 @@ def t20_the_readme_dashboard_command_works_as_written():
     assert ctl in line, line
     home = os.path.join(SAFE, "readme-home")
     os.makedirs(home)
-    env = clean_env({"HOME": home})
+    # the home, by every variable that names it on this system (Python on Windows reads
+    # USERPROFILE)
+    env = clean_env({"HOME": home, **({"USERPROFILE": home} if "USERPROFILE" in os.environ
+                                      else {})})
     r = subprocess.run([hosttools.bash(), "-c", line], capture_output=True, text=True,
                        encoding="utf-8", timeout=300, env=env)
     assert r.returncode == 0, r.stderr[-1500:]

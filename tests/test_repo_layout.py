@@ -277,6 +277,7 @@ STDLIB_GATE_SIDE = ("igorlm/gate_journal.py", "igorlm/view_policy.py",
                     "igorlm/desktop_rule.py", "igorlm/update_result.py",
                     "igorlm/service_control.py", "igorlm/hostos/launchers.py",
                     "igorlm/hostos/_shortcut.py", "igorlm/hostos/desktop.py",
+                    "igorlm/hostos/terminal.py",
                     "igorlm/release/layout.py", "igorlm/release/tree.py")
 
 
