@@ -12,8 +12,10 @@ Linux, Task Scheduler on Windows) and the manual one (feature_release_updates FR
     units and returns only when both are down with every process they started;
     start_all() starts both; run_detached() starts a job that job_status() reads, outside
     both units;
-  * refresh runs the TARGET tree's own `install.sh --refresh` (a real script in a temporary
+  * refresh runs the TARGET tree's own installer with --refresh (what starts it on this
+    system: install.sh, or the install.cmd beside it on Windows; a real script in a temporary
     tree) through the stable root, and a failing installer is an OpsError carrying its output;
+    the installer of another system's install is never started from here;
   * the manual implementation stops and starts nothing, and refuses to run a detached job
     (there is no second spawn path: run_detached is ServiceBackend's, cross-platform 4.1/4.2).
 
@@ -34,6 +36,7 @@ from release_fixture import ROOT  # noqa: E402
 sys.path.insert(0, ROOT)
 from igorlm import service_control as sc  # noqa: E402
 from igorlm.hostos import WINDOWS  # noqa: E402
+from igorlm.hostos import links as hostlinks  # noqa: E402
 from igorlm.hostos import procs as hostprocs  # noqa: E402
 from igorlm.release import service_ops  # noqa: E402
 
@@ -93,27 +96,39 @@ def t31_skip_services_selects_manual():
         assert isinstance(windows, service_ops.ManualOps) and not windows.manages_services
 
 
+# A stand-in for a tree's installer launcher, in the two forms a system starts: it records
+# how it was started, or refuses as an installer that does not know --refresh does.
+RECORDS = {False: '#!/bin/sh\necho "$0 $*" > "$(dirname "$0")/ran.txt"\n',
+           True: '@echo %~f0 %*> "%~dp0ran.txt"\r\n'}
+REFUSES = {False: "#!/bin/sh\necho 'unknown flag: --refresh'\nexit 1\n",
+           True: "@echo unknown flag: --refresh\r\n@exit /b 1\r\n"}
+
+
 def _tree(tmp: str, script: str) -> str:
+    """A tree whose installer launcher (service_ops.installer_path) is `script`."""
     root = os.path.join(tmp, "versions", "0.9.4")
     os.makedirs(root)
-    path = os.path.join(root, "install.sh")
-    with open(path, "w") as f:
+    path = service_ops.installer_path(root)
+    with open(path, "w", newline="") as f:
         f.write(script)
     os.chmod(path, 0o755)
     return root
 
 
 def t_refresh_runs_the_trees_own_installer():
-    if os.name == "nt":
-        raise fx.Skip("install.sh is the POSIX installer")
     with tempfile.TemporaryDirectory() as tmp:
-        root = _tree(tmp, '#!/bin/sh\necho "$0 $*" > "$(dirname "$0")/ran.txt"\n')
+        tmp = os.path.realpath(tmp)
+        root = _tree(tmp, RECORDS[WINDOWS])
         stable = os.path.join(tmp, "current")
-        os.symlink(root, stable)
+        hostlinks.directory(root, stable)
+        launcher = service_ops.installer_path(stable)
+        assert os.path.dirname(launcher) == stable and os.path.isfile(launcher), launcher
+        assert service_ops.refresh_argv(stable) == [launcher, "--refresh"]
+        assert service_ops.refresh_argv(stable, force=True) == [launcher, "--refresh", "--force"]
         service_ops.ManualOps().refresh(stable)
         with open(os.path.join(root, "ran.txt")) as f:
-            assert f.read() == f"{stable}/install.sh --refresh\n"
-        bad = _tree(os.path.join(tmp, "b"), "#!/bin/sh\necho 'unknown flag: --refresh'\nexit 1\n")
+            assert f.read().strip() == f"{launcher} --refresh", "run through the stable root"
+        bad = _tree(os.path.join(tmp, "b"), REFUSES[WINDOWS])
         try:
             service_ops.ManualOps().refresh(bad)
         except service_ops.OpsError as e:
@@ -123,9 +138,21 @@ def t_refresh_runs_the_trees_own_installer():
         try:
             service_ops.ManualOps().refresh(os.path.join(tmp, "absent"))
         except service_ops.OpsError as e:
-            assert "install.sh" in str(e), str(e)
+            assert os.path.basename(launcher) in str(e), str(e)
         else:
             raise AssertionError("a missing installer was not an OpsError")
+        other = "linux" if WINDOWS else "win32"       # another system's install
+        try:
+            service_ops.refresh_tree(stable, platform=other)
+        except service_ops.OpsError as e:
+            assert other in str(e) and "cannot be run from this host" in str(e), str(e)
+        else:
+            raise AssertionError("another system's installer was started from this host")
+        os.remove(os.path.join(root, "ran.txt"))
+        service_ops.refresh_tree(stable, force=True, platform=sys.platform)
+        with open(os.path.join(root, "ran.txt")) as f:
+            assert f.read().strip() == f"{launcher} --refresh --force"
+        hostlinks.remove(stable)
 
 
 def t_manual_stops_and_starts_nothing():
