@@ -300,7 +300,7 @@ def stage(*, mainpid=None, fail_stop=False):
     TARGET.update(port=DAEMON.port, host=HOST)     # the daemon app this process runs
 
 
-# ---- a unit-managed daemon, and one no unit started -----------------------------------------------
+# ---- a unit-managed daemon, and one no unit started ------------------------------------------
 W_PORT = int(st.closed_url().rsplit(":", 1)[1])
 _W = {}
 

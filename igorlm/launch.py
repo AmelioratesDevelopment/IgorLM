@@ -413,14 +413,13 @@ JOURNAL_COMMAND = "journalctl --user -u igorlm -n 50 --no-pager"
 LOGS_COMMAND = "igorlmctl logs"
 
 
-def log_command() -> str:
-    """The terminal command the failure page gives for reading why the daemon did not start:
-    systemd's journal where the units are systemd's (the page's words since it exists), and
-    `igorlmctl logs` under any other service manager, which has no journalctl: that verb
-    shows the unit's own log there (on Windows, the file its supervisor keeps)."""
-    if hostservices.manager() == hostservices.SYSTEMD:
-        return JOURNAL_COMMAND
-    return LOGS_COMMAND
+def log_command(manager: str | None) -> str:
+    """The terminal command the failure page gives for reading why the daemon did not start,
+    under the service manager `manager` (hostservices.manager()'s answer): systemd's journal
+    where the units are systemd's (the page's words since it exists), and `igorlmctl logs`
+    under any other, which has no journalctl: that verb shows the unit's own log there (on
+    Windows, the file its supervisor keeps). Pure."""
+    return JOURNAL_COMMAND if manager == hostservices.SYSTEMD else LOGS_COMMAND
 
 
 def _render_error_page(step: str, detail: str, url: str, notes: list[str]) -> str:
@@ -428,7 +427,7 @@ def _render_error_page(step: str, detail: str, url: str, notes: list[str]) -> st
     items = "".join(f"<li>{html.escape(n)}</li>" for n in notes)
     return ERROR_TEMPLATE.format(step=html.escape(step), detail=html.escape(detail),
                                  url=html.escape(url, quote=True), icon=favicon.link_tag(),
-                                 log=html.escape(log_command()),
+                                 log=html.escape(log_command(hostservices.manager())),
                                  notes=f"<p>What the launcher saw:</p><ul>{items}</ul>\n"
                                  if notes else "")
 

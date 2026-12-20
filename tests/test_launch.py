@@ -439,7 +439,13 @@ def t45_the_failure_page_names_the_step_and_the_commands():
             page = f.read()
     assert "<script>" not in page and "&lt;script&gt;" in page, page
     assert "start igorlm.service &lt;b&gt;" in page, page
-    assert "journalctl --user -u igorlm" in page and "igorlmctl status" in page, page
+    # the way to the daemon's log is the service manager's: systemd's journal, the page's
+    # words since it exists; under any other manager, which has no journalctl, igorlmctl's
+    assert launch.log_command("systemd") == "journalctl --user -u igorlm -n 50 --no-pager"
+    assert launch.log_command("task-scheduler") == "igorlmctl logs" == launch.log_command(None)
+    here = launch.log_command(sc.manager())
+    assert f"<pre>{here}\nigorlmctl status</pre>" in page, page
+    assert ("journalctl" in page) == (sc.manager() == "systemd"), page
     assert "http://127.0.0.1:1236/dashboard#home" in page
     assert "<title>IgorLM" in page
 
