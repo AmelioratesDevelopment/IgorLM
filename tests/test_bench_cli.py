@@ -1198,6 +1198,31 @@ def ec1_a_tier_run_without_nvidia_smi_is_unmeasured_end_to_end():
     assert "Tier 12 GB: memory not measured" in "\n".join(bench_cli._footprint_lines(doc))
 
 
+def rt_the_worker_runs_under_this_checkouts_venv_on_this_system():
+    """The bench worker imports the daemon, so it needs the checkout's venv, and a venv keeps
+    its interpreter in bin/ on Linux and in Scripts\\ on Windows. Measured 2026-12-20 on
+    Windows 11: the Linux path alone left the worker on the system Python and every run
+    ended in "No module named 'mcp'" before its first task. Without a venv it is this
+    interpreter."""
+    import tempfile
+    from igorlm.release import tree
+    saved = bench_cli.REPO
+    with tempfile.TemporaryDirectory() as repo:
+        bench_cli.REPO = repo
+        try:
+            assert bench_cli._worker_python() == sys.executable, "no venv: this interpreter"
+            venv = tree.venv_python(repo)
+            os.makedirs(os.path.dirname(venv))
+            with open(venv, "w", encoding="utf-8") as f:
+                f.write("")
+            os.chmod(venv, 0o755)
+            assert bench_cli._worker_python() == venv, bench_cli._worker_python()
+        finally:
+            bench_cli.REPO = saved
+    expected = "Scripts" if standin.WINDOWS else "bin"
+    assert os.path.basename(os.path.dirname(venv)) == expected, venv
+
+
 def h1_a_resumed_tier_run_is_unmeasured():
     """Gate finding H1: a resumed segment's sampler saw only that segment (an interrupted
     segment's peak is never stored), so its peak is not the run's: the cap is unmeasured even
@@ -1694,4 +1719,5 @@ if __name__ == "__main__":
             tm2_a_tier_run_records_its_cap_and_prints_the_verdict,
             rt4_a_run_without_a_tier_compares_with_0_9_6_runs,
             ec1_a_tier_run_without_nvidia_smi_is_unmeasured_end_to_end,
-            h1_a_resumed_tier_run_is_unmeasured])
+            h1_a_resumed_tier_run_is_unmeasured,
+            rt_the_worker_runs_under_this_checkouts_venv_on_this_system])

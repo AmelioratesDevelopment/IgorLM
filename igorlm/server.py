@@ -2382,7 +2382,7 @@ def _backend_candidates(root=None):
     llama-server this system can start (hosttools.program: the execute bit on Linux,
     llama-server.exe on Windows) and has a numeric version, with its GPU kinds (flags not
     probed yet). [] when nothing is readable."""
-    root = root or os.path.expanduser(os.path.join("~", ".lmstudio", "extensions", "backends"))
+    root = root or lmstudio_power.backends_dir(_vision_lmstudio_home())
     try:
         names = os.listdir(root)
     except OSError:
@@ -2465,10 +2465,28 @@ def _backend_llama_server(has_mmproj=True):
     return pick.binp if pick else None
 
 
+def _vision_lmstudio_home():
+    """LM Studio's home as lmstudio_locate finds it (IGORLM_LMSTUDIO_HOME, else two levels
+    above its CLI, else ~/.lmstudio): where the own engine's runtimes and weights are. Both
+    were read from a literal "~/.lmstudio" here, so an LM Studio home that is not under this
+    user's home read as "no llama-server backend installed" and "no local model weights on
+    disk" with both on disk (measured 2026-12-20, Windows 11, LM Studio 0.4.32). That literal
+    remains only where LM Studio cannot be located."""
+    try:
+        return lmstudio_locate.locate_lmstudio()["home"]
+    except NotImplementedError:
+        return os.path.expanduser(os.path.join("~", ".lmstudio"))
+
+
+def _vision_models_dir():
+    """LM Studio's models folder as LM Studio itself has it (its home, then the
+    downloadsFolder of its settings), which is where its catalog downloads go."""
+    return lmstudio_locate.models_dir(_vision_lmstudio_home())
+
+
 def _vision_model_files():
     """(weights_path, mmproj_path|None) of the LOCAL copy, from lms's own index."""
-    return _vision_model_files_from(
-        _lms_rows("ls"), os.path.expanduser(os.path.join("~", ".lmstudio", "models")))
+    return _vision_model_files_from(_lms_rows("ls"), _vision_models_dir())
 
 
 def _vision_model_files_from(ls_rows, models_dir):
@@ -10599,6 +10617,8 @@ def _bench_files(entry, identifier):
         files.update({
             "LM Studio backend preferences": os.path.join(home, ".internal",
                                                           _lmstudio.BACKEND_PREFS),
+            "LM Studio backend preferences (v2)": os.path.join(
+                home, ".internal", _lmstudio.BACKEND_PREFS_V2),
             "LM Studio server config": os.path.join(home, lmstudio_settings.SERVER_CONFIG),
             "LM Studio settings.json": os.path.join(home, lmstudio_settings.SETTINGS_FILE)})
     chat = _catalog_identity(_chat_model()) if _chat_model() else None

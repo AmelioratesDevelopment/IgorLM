@@ -141,7 +141,7 @@ def t10_size_skips_to_the_entry_that_holds_it_and_cooling_never_413s():
     assert admit(need=200_000)[0] == "TOO_LARGE"
     with bal._lock:
         for n in "abc":
-            bal._down_until[n] = time.time() + 30
+            bal._down_until[n] = bal._clock() + 30
     t0 = time.monotonic()
     assert admit(need=60_000, timeout=5)[0] is None, "all cooling -> 503, never 413"
     assert admit(need=100, timeout=5)[0] is None
@@ -291,7 +291,7 @@ def t45_release_writes_the_cause_with_the_cooldown():
     bal.release(r, failed=True, need_tokens=100, cause="model")
     assert bal._cooling_cause("a") == "model"
     with bal._lock:
-        bal._down_until["a"] = time.time() - 1                   # the clock moved past it
+        bal._down_until["a"] = bal._clock() - 1                   # the clock moved past it
     assert bal._cooling_cause("a") is None, "the cause expires with the cooldown"
 
 
@@ -324,7 +324,7 @@ def t45_connection_is_sticky_over_model():
             t.start()
         for t in threads:
             t.join()
-        assert bal._inflight["a"] == 0 and bal._down_until["a"] > time.time()
+        assert bal._inflight["a"] == 0 and bal._down_until["a"] > bal._clock()
         assert bal._cooling_cause("a") == "connection", bal._down_cause
 
 
@@ -344,7 +344,7 @@ def t45_the_mark_outlives_the_cooldown_and_steers_the_published_budget():
     assert rows["a"]["model_unavailable"] is True and rows["a"]["healthy"] is False
     assert _ib()["smart"] == 32768
     with bal._lock:
-        bal._down_until["a"] = time.time() - 1                   # past COOLDOWN
+        bal._down_until["a"] = bal._clock() - 1                   # past COOLDOWN
     rows = {x["name"]: x for x in bal._status_payload()["backends"]}
     assert rows["a"]["healthy"] is True and rows["a"]["model_unavailable"] is True
     assert _ib() == {"smart": 32768, "fast": 32768}, "the mark keeps the budget at b"
@@ -497,6 +497,40 @@ def _first_diff(got, want):
     return len(got), len(want)
 
 
+def rt_a_wall_clock_stepped_back_does_not_keep_an_engine_cooling():
+    """A cooldown ends COOLDOWN seconds after the failure whatever the wall clock does.
+    Measured 2026-12-20 on Windows 11: the system time was corrected by five hours after a
+    restart, and an engine whose 30 s cooldown had long expired stayed "unhealthy", so every
+    call was refused until the balancer was restarted. The balancer's timers read a clock
+    that starts at the wall clock and never steps (bal._clock)."""
+    class SteppedBack:
+        """The time module with its wall clock five hours behind."""
+        def __getattr__(self, name):
+            return getattr(time, name)
+
+        @staticmethod
+        def time():
+            return time.time() - 5 * 3600
+
+    saved(three(), st.ref("a"), st.ref("b"))
+    real_time, real_cooldown = bal.time, bal.COOLDOWN
+    bal.COOLDOWN = 0.3
+    try:
+        r, _ = admit()
+        bal.release(r, failed=True, need_tokens=100)
+        assert bal._cooling_cause("a") == "connection", bal._down_cause
+        bal.time = SteppedBack()                   # the system time is corrected
+        assert bal._cooling_cause("a") == "connection", "the step did not end it early"
+        time.sleep(0.4)
+        assert bal._cooling_cause("a") is None, "the cooldown outlived COOLDOWN"
+        with bal._lock:
+            row = {r["name"]: r for r in bal._rows(bal._clock())}["a"]
+        assert row["healthy"] is True, row
+    finally:
+        bal.time, bal.COOLDOWN = real_time, real_cooldown
+        _zero()
+
+
 TESTS = [t7_fill_first_lands_in_rank_order_and_the_fourth_waits,
          t8_least_busy_overflows_at_once_fill_first_fills_rank_0,
          t9_round_robin_walks_only_the_enabled_scope,
@@ -516,7 +550,8 @@ TESTS = [t7_fill_first_lands_in_rank_order_and_the_fourth_waits,
          t32_a_broken_toml_during_a_first_save_keeps_the_migrated_view_honest,
          t25_status_rows_are_enabled_entries_and_disabled_ones_are_listed_apart,
          t36c_the_balancer_sizes_only_through_backends_input_budget,
-         rt2_rt3_todays_configs_forward_and_report_exactly_as_d665c05]
+         rt2_rt3_todays_configs_forward_and_report_exactly_as_d665c05,
+         rt_a_wall_clock_stepped_back_does_not_keep_an_engine_cooling]
 
 if __name__ == "__main__":
     st.run(TESTS)
