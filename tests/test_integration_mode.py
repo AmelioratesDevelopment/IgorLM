@@ -12,7 +12,7 @@ holds a doctrine copy it cannot safely edit. The properties pinned here:
   * T-1   install.sh --check reports the pointer step and writes nothing (also with --plugin),
   * T-2   pointer write/read round trip, tmp-then-replace, a corrupt pointer reads as absent,
   * T-3   the mode's precedence (state file > environment > default) and its CLI,
-  * T-4   retire removes exactly our four hooks (written by hooks_ensure), keeps a foreign
+  * T-4   retire removes exactly our four hooks (written by ensure_hook), keeps a foreign
           one, backs settings.json up, and a second run is a no-op,
   * T-5   retire removes the managed doctrine block and nothing else; an unmanaged or a
           duplicate doctrine refuses the switch with nothing changed,
