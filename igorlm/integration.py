@@ -2,8 +2,9 @@
 
 WHY (feature_claude_code_plugin). IgorLM reaches Claude Code in one of two ways, never both:
 
-    settings  install.sh step 10 writes this checkout's four hooks (the Read, Bash and clew
-              gates and the SubagentStart briefing) into ~/.claude/settings.json, and step 11
+    settings  install.sh step 10 writes this checkout's five hooks (the Read gate, the Bash
+              gate for the Bash tool and for the PowerShell tool, the clew gate and the
+              SubagentStart briefing) into ~/.claude/settings.json, and step 11
               writes the doctrine block into ~/.claude/CLAUDE.md. The default.
     plugin    the IgorLM Claude Code plugin (claude-plugin/) runs the same gates and injects
               the doctrine at SessionStart. It finds this checkout through the install pointer

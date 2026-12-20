@@ -210,7 +210,28 @@ def rt37_m2_a_long_root_and_subject_stay_whole_under_the_cap():
     assert "ToolSearch" in gk.clew_dossier("/work/repo", ["power_mgr_tick"])
 
 
-TESTS = [t_c10_a_bare_marker_has_no_reason,
+def ps_one_vocabulary_for_both_shells():
+    """The shell gate judges Claude Code's PowerShell tool by the Bash gate's rules, so a
+    PowerShell command's denial is the same builder's text: the same kind for the analyzer,
+    the same mark, the same escape; and `#` starting a comment in PowerShell too, the
+    `# direct` marker is read from a PowerShell command as from a Bash one."""
+    path = "C:\\w\\big.py"
+    view = gk.bash_view("Get-Content big.py -TotalCount 400", path, 1, 400, 400, 18, 120)
+    assert gk.denial_kind(view) == gk.BASH_VIEW and json.dumps(path) in view, view
+    sweep = gk.bash_redirect("search", 'pattern: "x"', gk.why(
+        gk.BASH_GREP, seg="Get-ChildItem -Recurse | Select-String x"), 400)
+    assert gk.denial_kind(sweep) == gk.BASH_GREP and "`# direct: <reason>`" in sweep, sweep
+    run = gk.bash_redirect("run_and_digest", 'script: "pytest -q"', gk.why(
+        gk.BASH_BUILD, seg="& pytest.exe -q 2>&1"), 400)
+    assert gk.denial_kind(run) == gk.BASH_BUILD and gk.is_redirect_kind(gk.BASH_BUILD), run
+    assert M("Get-Content big.py -TotalCount 400 # direct: need the exact lines") == \
+        (True, "need the exact lines")
+    assert M("Get-ChildItem -Recurse | Select-String x <# direct - every hit #>")[0]
+    assert M("Get-ChildItem -Force # direct") == (True, None)
+    assert M("Get-ChildItem -Directory # directories only") == (False, None)
+
+
+TESTS = [t_c10_a_bare_marker_has_no_reason, ps_one_vocabulary_for_both_shells,
          t_c11_reasons_after_each_separator,
          t_c12_directory_is_not_the_marker,
          t_c13_empty_punctuation_short_or_placeholder_reasons_are_bare,

@@ -579,7 +579,7 @@ def _fb_topic(c, v):
 
 
 def _fb_rerun(c, v):
-    if c.tool != RUN_TOOL or v.get("nm") != "Bash" or not c.script:
+    if c.tool != RUN_TOOL or v.get("nm") not in ev.SHELL_TOOLS or not c.script:
         return False
     head = v.get("cmd", "").strip()[:RERUN_CHARS]
     return qsim(c.script.strip()[:RERUN_CHARS], head) >= RERUN_RATIO
@@ -590,7 +590,7 @@ def _fb_clew(c, v):
 
 
 def _fb_gitdiff(c, v):
-    return c.tool == "commit_message" and v.get("nm") == "Bash" and bool(v.get("gd"))
+    return c.tool == "commit_message" and v.get("nm") in ev.SHELL_TOOLS and bool(v.get("gd"))
 
 
 # M5 strict categories, (a)..(f): an event counts once, under its first matching category.
@@ -944,9 +944,11 @@ def _response_read(denied, v, target):
 
 
 def _response_bash(denied, v):
+    """The response class of a shell command (either shell tool; the class names say Bash,
+    the channel: eff_events' module docstring) after a denial."""
     if v.get("dr"):
         return "direct"
-    if denied.get("nm") == "Bash":
+    if denied.get("nm") in ev.SHELL_TOOLS:
         return "bash_rewritten:" + v.get("bw", "other")
     return "other:Bash"
 
@@ -967,7 +969,7 @@ def _response_class(denied, v, target, kind=None):
         return "clew_direct"
     if name == "Read":
         return _response_read(denied, v, target)
-    if name == "Bash":
+    if name in ev.SHELL_TOOLS:
         return _response_bash(denied, v)
     return "other:" + name[:20]
 
@@ -1001,9 +1003,9 @@ def _gate_records(seg):
 
 
 def _counted_direct(seg, j, u):
-    """True when Bash use j counts as a `# direct` use: marked, and not the bare call the
-    fix-it refused (its reasoned retry is the one that counts, FR-27)."""
-    return u.get("nm") == "Bash" and bool(u.get("dr")) and not seg.fixit(j)
+    """True when shell use j (Bash or PowerShell) counts as a `# direct` use: marked, and
+    not the bare call the fix-it refused (its reasoned retry is the one that counts, FR-27)."""
+    return u.get("nm") in ev.SHELL_TOOLS and bool(u.get("dr")) and not seg.fixit(j)
 
 
 def _direct_counters(seg, j, u):
@@ -1020,7 +1022,7 @@ def _direct_counters(seg, j, u):
 def _bash_records(seg):
     out = []
     for j, u in enumerate(seg.uses):
-        if u.get("nm") != "Bash":
+        if u.get("nm") not in ev.SHELL_TOOLS:        # the shell channel: both shell tools
             continue
         m = {"bash": 1}
         if _counted_direct(seg, j, u):
@@ -1074,7 +1076,7 @@ def _grep_followup(seg, i, targets, tokens):
 def _grep_controls(seg, i):
     """M9b / M10: grep and directory-sweep counters for an ok Bash/Grep grep at i."""
     u = seg.uses[i]
-    if u.get("nm") not in ("Bash", "Grep") or not u.get("gr") or seg.failed(i):
+    if u.get("nm") not in ev.SHELL_TOOLS | {"Grep"} or not u.get("gr") or seg.failed(i):
         return {}
     targets = [t for g in u["gr"] for t in g[0]]
     loose, cited = _grep_followup(seg, i, targets, set(seg.res(i).get("tok", ())))

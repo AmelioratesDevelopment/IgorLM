@@ -15,7 +15,8 @@ Summary keys (absent when empty, false or None):
           category); rd / br: Read-tool / Bash reads as [path, ranged]; lr: line ranges of
           those reads as [first, last]; ed: edited paths; gr: greps as [targets, pattern,
           has_dir_target] (a sweep also needs an ok result, D9); gl: globbed paths;
-          Bash: cmd, dr (`# direct`), rs (with a reason), rt (the reason, paths redacted,
+          Bash and PowerShell (the shell tools, SHELL_TOOLS, one channel): cmd, dr
+          (`# direct`), rs (with a reason), rt (the reason, paths redacted,
           capped), rc (its gate_kinds category), gd (git diff/show), bw (rewrite
           shape); IgorLM: ms (tool), sc (scope), ex
           (explicit files), q, qn (question chars), pat, scr, msm, nk (ledger note key),
@@ -24,6 +25,23 @@ Summary keys (absent when empty, false or None):
           bare-direct fix-it included / target);
           IgorLM: ans (capped), fl, raw, nl, esig, code, mse (IGORLM ERROR), ft (footer
           call_id); greps: tok (basename token set of the output).
+
+THE SHELL TOOLS. Claude Code has two: Bash, and PowerShell (on Windows, where it is
+offered, most commands go through it). Every figure the report gives for "Bash" is about the
+shell channel: how many commands Claude ran, how many carried `# direct` and why, what a
+gate redirect was answered with, how much raw output came back. A PowerShell call is that
+same thing in another syntax, judged by the same gate, so it is counted WITH the Bash calls
+(intake category Bash / Bash_direct, the same summary keys), not as a row of its own: a row
+of its own would split one rate into two that mean nothing apart (R2 is `# direct` per shell
+command) and every reader of the buckets would have to add them back up. `nm` stays the
+tool's real name, so the per-tool dimension of the gate records still tells the two apart.
+A PowerShell command is read by the gate's own parser (igorlm/gates/pwsh_grammar.py), so the
+report and the gate agree on what a command was: its views are the reads, its recursive
+searches the greps. That parser states only what is certain, so reads it does not recognise
+(a variable path, a script block) are not itemised; the call is counted all the same.
+An index built before this (schema unchanged, no new key) holds such a call as `other`;
+igorlm/effectiveness.py's code fingerprint covers this file and the parser, so the next
+performance run rebuilds the index from the transcripts still on disk.
 
 Pure functions apart from `isfile`/`isdir`; stdlib only (`igorlmctl` runs it on the system
 python3).
@@ -39,6 +57,8 @@ from igorlm import answer_signals as sig
 from igorlm import gate_kinds
 
 MS_PREFIX = "mcp__igorlm__"
+BASH, POWERSHELL = "Bash", "PowerShell"
+SHELL_TOOLS = frozenset({BASH, POWERSHELL})        # the tools that run a shell command
 CLEW_PREFIXES = ("mcp__plugin_clew", "mcp__clew")
 # D2: IgorLM tools that are housekeeping, not calls to be judged.
 NON_CALL_TOOLS = frozenset({"doctor", "savings_report", "cost_report"})
@@ -365,19 +385,82 @@ def reason_text(reason):
     return " ".join(_PATHISH_RE.sub("<path>", reason).split())[:REASON_CAP]
 
 
-def _bash_fields(inp, cwd):
-    cmd = _text(inp.get("command"))
-    reads, edits, greps, globs = bash_events(cmd, cwd)
-    direct, reason = gate_kinds.direct_marker(cmd)     # the Bash gate's own grammar (C.5)
+def _shell_fields(cmd, events, ranges, shape):
+    """The summary fields of one shell command, whichever shell: what it read, edited,
+    grepped and globbed, and its `# direct` marker (the gate's own grammar, C.5: `#` starts a
+    comment in Bash and in PowerShell)."""
+    reads, edits, greps, globs = events
+    direct, reason = gate_kinds.direct_marker(cmd)
     return {"cmd": cmd[:COMMAND_CAP], "br": reads, "ed": edits, "gr": greps, "gl": globs,
-            "lr": bash_ranges(cmd) if reads else None, "dr": direct, "rs": bool(reason),
+            "lr": ranges if reads else None, "dr": direct, "rs": bool(reason),
             "rt": reason_text(reason) if reason else None,
             "rc": gate_kinds.reason_category(reason) if direct else None,
-            "gd": bool(_GITDIFF_RE.search(cmd)), "bw": _rewrite_shape(cmd)}
+            "gd": bool(_GITDIFF_RE.search(cmd)), "bw": shape}
+
+
+def _bash_fields(inp, cwd):
+    cmd = _text(inp.get("command"))
+    return _shell_fields(cmd, bash_events(cmd, cwd), bash_ranges(cmd), _rewrite_shape(cmd))
+
+
+# --- PowerShell: the same events, read by the gate's parser ---------------------------------
+def _program_event(argv, _typed, _script, cwd, _bounded, piped):
+    """A program run from PowerShell (grep, rg, git grep, find, sed -i, ...), read as the
+    same program is in a Bash command: (kind, items), or None. Its file reads are not taken
+    from here: the parser states those itself, as views."""
+    simple = (argv[0], argv, cwd, piped)
+    kind = _command_kind(argv[0], argv)
+    return (kind, _command_items(kind, simple, False)) if kind in ("grep", "glob", "edit") \
+        else None
+
+
+def _view_range(steps):
+    """[first, last] of a view's selection steps when they are plain line ranges, else None
+    (a view of the file's LAST lines has no numbers without the file)."""
+    if any(sel[0] == "last" for step in steps for sel in step):
+        return None
+    from igorlm import view_policy
+    ranges = view_policy.select_ranges(steps, BIG_LINE)
+    return [min(lo for lo, _ in ranges), max(hi for _, hi in ranges)] if ranges else None
+
+
+def powershell_events(cmd, cwd):
+    """((reads, edits, greps, globs), line ranges, bounded) of one PowerShell command, the
+    shapes bash_events and bash_ranges give: the parser's views are reads ([path, ranged]),
+    a whole file piped on is a ranged read, its recursive searches are greps ([targets,
+    pattern, has_dir_target]), and a program is read as Bash's is. A row with no cwd judges
+    absolute paths only."""
+    from igorlm.gates import pwsh_grammar        # here: a history with no PowerShell call
+    found = {"read": [], "edit": [], "grep": [], "glob": []}     # never loads the parser
+    ranges = []
+    for fact in pwsh_grammar.facts(cmd, cwd, _program_event):
+        kind = type(fact).__name__
+        if kind == "View":
+            whole = fact.steps == [[(1, None)]]
+            found["read"].append([fact.path, not whole])
+            span = [1, BIG_LINE] if whole else _view_range(fact.steps)
+            ranges += [span] if span else []
+        elif kind == "Dump" and fact.path not in [r[0] for r in found["read"]]:
+            found["read"].append([fact.path, True])
+        elif kind == "Sweep":
+            targets = [os.path.normpath(t) for t in fact.targets]
+            found["grep"].append([targets, fact.pattern[:PATTERN_CAP],
+                                  any(os.path.isdir(t) for t in targets)])
+        elif kind == "tuple":
+            found[fact[0]].extend(fact[1])
+    events = (found["read"], found["edit"], found["grep"], found["glob"])
+    return events, ranges or None, pwsh_grammar.is_bounded(cmd)
+
+
+def _powershell_fields(inp, cwd):
+    cmd = _text(inp.get("command"))
+    events, ranges, is_bounded = powershell_events(cmd, cwd)
+    return _shell_fields(cmd, events, ranges, "bounded_pipe" if is_bounded else None)
 
 
 _TOOL_FIELDS = {"Read": _read_fields, "Grep": _grep_tool_fields, "Glob": _glob_fields,
-                "Bash": _bash_fields, MS_PREFIX + "draft": _edit_fields}
+                BASH: _bash_fields, POWERSHELL: _powershell_fields,
+                MS_PREFIX + "draft": _edit_fields}
 _TOOL_FIELDS.update({name: _edit_fields for name in EDIT_TOOLS})
 
 
@@ -443,8 +526,9 @@ def _ms_fields(tool, inp, cwd):
 
 def intake_category(name, direct=False):
     """M15 category of a tool's result: Read, Bash, Bash_direct, Grep, Glob, IgorLM, clew,
-    Task, Web, other_mcp or other."""
-    if name == "Bash":
+    Task, Web, other_mcp or other. Bash is the shell channel: both shell tools (see the
+    module docstring)."""
+    if name in SHELL_TOOLS:
         return "Bash_direct" if direct else "Bash"
     if name in _INTAKE_FIXED:
         return _INTAKE_FIXED[name]

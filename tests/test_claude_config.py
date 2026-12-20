@@ -171,17 +171,25 @@ def src_text():
 
 
 # ---- hooks: the table and the command --------------------------------------------------------
-def h1_the_table_lists_the_four_hooks():
+def h1_the_table_lists_the_five_hooks():
     """H-1: the events, matchers, names, labels and timeouts; one row per hook, each a gate
-    igorlm/gates/launch.py knows; the lines the bash callers read carry the same six fields."""
+    igorlm/gates/launch.py knows; the lines the bash callers read carry the same six fields.
+    The shell gate has a row per shell tool of Claude Code (Bash, PowerShell), each starting a
+    script of its own: a hook is identified by what it starts, so the PowerShell row reaches
+    an older install through the ordinary ensure step (h4). No matcher holds the "|" the
+    lines are separated with (install.sh and igorlmctl split them on it), which is why the
+    two shell tools are not one `Bash|PowerShell` row."""
     root = os.path.join(tempfile.gettempdir(), "checkout")
     rows = cc.hook_table(root)
     assert [(r.event, r.matcher, r.name, r.label, r.timeout) for r in rows] == [
         ("PreToolUse", "Read", "Read gate", "igorlm read gate", 10),
         ("PreToolUse", "Bash", "Bash gate", "igorlm bash gate", 10),
+        ("PreToolUse", "PowerShell", "PowerShell gate", "igorlm powershell gate", 10),
         ("PreToolUse", "mcp__(plugin_clew_)?clew__dossier", "Clew gate", "igorlm clew gate", 10),
         ("SubagentStart", "", "SubagentStart briefing", "igorlm subagent briefing", 5)], rows
-    assert len({r.argv for r in rows}) == 4, "two hooks start the same thing"
+    assert len({r.argv for r in rows}) == 5, "two hooks start the same thing"
+    assert not [r.matcher for r in rows if "|" in r.matcher], "a matcher holds the separator"
+    assert all(len(line.split("|")) == 6 for line in cc.table_lines(root)), cc.table_lines(root)
     assert cc.table_lines(root) == ["|".join((r.event, r.matcher, cc.command_text(r.argv),
                                               r.name, r.label, str(r.timeout))) for r in rows]
     assert sorted(spec.gate for spec in cc.HOOKS) == sorted(launch.GATES), \
@@ -203,10 +211,12 @@ def h2_what_is_registered_is_launch_pys_statement():
         assert [r.argv for r in rows] == [tuple(launch.argv(s.gate, root)) for s in cc.HOOKS]
         if WINDOWS:
             want = [("python", os.path.join(gates, n)) for n in
-                    ("read_gate.py", "bash_gate.py", "clew_gate.py", "subagent_brief.py")]
+                    ("read_gate.py", "bash_gate.py", "powershell_gate.py", "clew_gate.py",
+                     "subagent_brief.py")]
         else:
             want = [(os.path.join(gates, n),) for n in
-                    ("read_gate.sh", "bash_gate.py", "clew_gate.py", "subagent_brief.py")]
+                    ("read_gate.sh", "bash_gate.py", "powershell_gate.py", "clew_gate.py",
+                     "subagent_brief.py")]
         assert [r.argv for r in rows] == want, f"registered {[r.argv for r in rows]}\nwant {want}"
         settings = os.path.join(tmp, "settings.json")
         for row in rows:
@@ -886,7 +896,7 @@ def s1_lib_hooks_sh_gives_what_the_module_gives():
                            cc.command_text(row.argv))[:2] \
                 == (0, b"")
         assert raw(by_lib) == raw(by_module), "the lib and the module wrote different files"
-        assert len(backups_in(os.path.join(home, "bak-lib"), "lib.json")) == 4
+        assert len(backups_in(os.path.join(home, "bak-lib"), "lib.json")) == 5
         rc, out, _ = run_lib(HOOKS_LIB, 'hooks_backup "$1" "$2"', by_lib, os.path.join(home, "b2"))
         assert rc == 0 and raw(os.fsdecode(out[:-1])) == raw(by_lib), out
         rc, out, _ = run_lib(HOOKS_LIB, 'hooks_backup "$1" "$2"', os.path.join(home, "none"),
@@ -979,7 +989,7 @@ def s4_the_two_libs_carry_the_same_launcher():
             assert not used, f"{os.path.basename(lib)} still runs {tool}: {used}"
 
 
-TESTS = [h1_the_table_lists_the_four_hooks,
+TESTS = [h1_the_table_lists_the_five_hooks,
          h2_what_is_registered_is_launch_pys_statement,
          h3_a_registered_entry_starts_its_script,
          h4_a_hook_is_registered_once_and_backed_up_once,

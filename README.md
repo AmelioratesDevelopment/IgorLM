@@ -500,12 +500,18 @@ left. `excerpt=True` appends the located lines themselves, read from the lines t
 fed (at most 40 lines / 2,400 chars, inside an evidence fence; a range the cap cuts names the
 Read that finishes it), so "show me the lines" needs no second call; it is off by default.
 The ledger row says how it went (`narrow`: off, hit, none or retry, `narrow_chars`,
-`full_chars`, `windows`, `excerpt`, `excerpt_chars`, `excerpted`). Two of the installer's
-three PreToolUse hooks redirect
+`full_chars`, `windows`, `excerpt`, `excerpt_chars`, `excerpted`). Three of the installer's
+four PreToolUse hooks redirect
 understanding-reads to it: the Read gate (`igorlm/gates/read_gate.sh`, a fail-open shim
 around `read_gate.py`) denies a whole-file Read over 300 lines or 32 KB and a ranged Read
 over 120 lines AND 6 KB; the Bash gate (`bash_gate.py`) denies a `sed -n`/`head`/`tail`/
-`cat`/`nl`/`awk NR` view of a source file over the same size. 120 lines and 6 KB are the
+`cat`/`nl`/`awk NR` view of a source file over the same size, and it is registered once
+more for Claude Code's PowerShell tool (`powershell_gate.py`, matcher `PowerShell`; on
+Windows most commands go through that tool), where the same rules read `Get-Content`/`gc`/
+`type` with `-TotalCount`/`-Tail` or `| Select-Object`, `(Get-Content f)[a..b]`,
+`Get-ChildItem -Recurse | Select-String`, `findstr /s` and test runs through a PowerShell
+parser (`igorlm/gates/pwsh_grammar.py`, which lists what it reads and what it lets through:
+when it is not sure a command is an expensive view, the command runs). 120 lines and 6 KB are the
 defaults of a knob, not constants: `<state>/view-lines` and `view-bytes` (written by
 `igorlmctl gates lines N` / `gates bytes N`; `gates reset` clears them), then
 `IGORLM_VIEW_MAX_LINES` / `IGORLM_VIEW_MAX_BYTES`, are read on every decision, a bad value
@@ -522,7 +528,7 @@ Bash, append `# direct: <reason>` (also `# direct - <reason>` or `# direct (<rea
 reason is mandatory: a bare `# direct` is refused with a one-line fix-it (add a reason, or drop
 the marker if no gate redirected the command), and `# directory` is not the marker. The
 effectiveness and performance reports sort the reasons into categories (verbatim, edit, small,
-side effect, IgorLM unfit, check, other, bare). The third PreToolUse hook, the clew gate
+side effect, IgorLM unfit, check, other, bare). The fourth PreToolUse hook, the clew gate
 (`igorlm/gates/clew_gate.py`, matcher `mcp__(plugin_clew_)?clew__dossier`), denies a direct
 clew `dossier` call in a clew-indexed repo and names the `clew_digest` call that answers it
 server-side (`clew_explore` for a walk of depth 2 or more), in at most 400 chars. It lets the
@@ -1239,7 +1245,7 @@ not on `main`, and after the branch is merged you go back with
 `git checkout main && igorlmctl update`.
 
 A host that does not have Claude Code installed — an engine box you only ever reach over
-the network — installs and updates fine: the MCP registration, the four hooks and the doctrine
+the network — installs and updates fine: the MCP registration, the five hooks and the doctrine
 (steps 9-11) skip themselves, and the daemon still serves any MCP client on
 `http://127.0.0.1:1236/mcp`.
 
@@ -1270,11 +1276,12 @@ IgorLM can reach Claude Code in one of two ways, chosen by one setting, the **wi
 mode** (`igorlmctl integration` shows it; `igorlmctl doctor` prints it on its `wiring`
 line):
 
-- **`settings`** (the default): `install.sh` writes this checkout's four hooks (the Read,
-  Bash and clew gates and the SubagentStart briefing) into `~/.claude/settings.json` and the
+- **`settings`** (the default): `install.sh` writes this checkout's five hooks (the Read
+  gate, the Bash gate once for the Bash tool and once for the PowerShell tool, the clew gate
+  and the SubagentStart briefing) into `~/.claude/settings.json` and the
   doctrine block into `~/.claude/CLAUDE.md`, as described under [Quick setup](#quick-setup).
 - **`plugin`**: the IgorLM Claude Code plugin (`claude-plugin/` in this repo) runs the same
-  four hooks and has a fifth, a SessionStart hook that injects the same doctrine when a
+  five hooks and has a sixth, a SessionStart hook that injects the same doctrine when a
   session starts (`startup`, `/clear`, `/compact`). `install.sh` then writes nothing into
   `~/.claude/settings.json` or `CLAUDE.md`, and takes out what an earlier settings-mode
   install put there.
@@ -1345,7 +1352,7 @@ igorlmctl integration plugin            # retire the settings.json hooks and the
 
 Then start a new Claude Code session. `igorlmctl integration plugin` backs up
 `~/.claude/settings.json` and `~/.claude/CLAUDE.md` into `~/.local/state/igorlm/backups/`,
-removes only the four hooks whose command is exactly this checkout's (anyone else's hooks stay),
+removes only the five hooks whose command is exactly this checkout's (anyone else's hooks stay),
 removes only the managed block between the `IGORLM:BEGIN`/`END` markers, and only then sets
 the mode. If `CLAUDE.md` holds a hand-pasted doctrine copy (unmarked, or next to the managed
 block) it changes nothing and tells you what to remove by hand first. Run it from the checkout

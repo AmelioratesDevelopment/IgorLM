@@ -182,12 +182,12 @@ def t05_the_plugin_and_the_marketplace_carry_the_new_name():
 
 
 def t06_the_hooks_the_doctrine_and_the_tool_prefix_carry_the_new_name():
-    """T-06 (FR-6): the hook table's four commands live under <root>/<package>/gates/; the
+    """T-06 (FR-6): the hook table's five commands live under <root>/<package>/gates/; the
     doctrine markers start with the upper-case name; the transcript tool prefix and the
     doctrine source name the MCP server by the stem."""
     table = _bash("source lib/hooks.sh && hooks_table /opt/checkout").splitlines()
     commands = [line.split("|")[2] for line in table]
-    assert len(commands) == 4, table
+    assert len(commands) == 5, table
     for command in commands:
         assert command.startswith(f"/opt/checkout/{STEM}/gates/"), command
     begin, end = _bash('source lib/doctrine.sh && printf "%s\\n%s\\n" "$BEGIN_MARK" '
