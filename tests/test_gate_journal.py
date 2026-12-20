@@ -102,7 +102,9 @@ def t_a3_cited_covers_slack_window_and_symlinks():
         old = [gj.record(gj.CITE, real, 100, 150, now=NOW - 31 * 60)]
         assert not gj.cited_covers(old, real, 100, 150, NOW), "31 minutes old"
         via_link = [gj.record(gj.CITE, link, 1, 9, now=NOW)]
-        assert via_link[0]["p"] == real, "records hold the realpath"
+        # The temp directory itself may be reached through a link, a junction or a Windows
+        # short name (a hosted machine's is), so "the realpath" is asked of the system.
+        assert via_link[0]["p"] == os.path.realpath(real), "records hold the realpath"
 
 
 def t_a3b_grants_cover_files_under_a_directory_or_glob_root_for_ten_minutes():
