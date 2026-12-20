@@ -159,9 +159,10 @@ import urllib.parse         # noqa: E402
 import urllib.request       # noqa: E402
 from typing import NamedTuple       # noqa: E402
 
-from igorlm import claude_config, ctl_link, legacy_tray        # noqa: E402
+from igorlm import claude_config, ctl_link, desktop_rule, legacy_tray    # noqa: E402
 from igorlm import service_control as sc                       # noqa: E402
 from igorlm.hostos import install as hostinstall               # noqa: E402
+from igorlm.hostos import launchers                            # noqa: E402
 from igorlm.hostos import ports as hostports                   # noqa: E402
 from igorlm.hostos import shell as hostshell                   # noqa: E402
 from igorlm.hostos import tools as hosttools                   # noqa: E402
@@ -170,6 +171,10 @@ from igorlm.release import tree as release_tree                # noqa: E402
 
 HERE = os.path.realpath(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PYTHON = hostshell.PYTHON       # the system Python's name in a message (python3 | python)
+INSTALLER = "install.sh"        # a tree's installer; launchers.script() names what starts it
+# How a message names the installer: ./install.sh (./install.cmd where that starts it).
+INSTALLER_SHOWN = "./" + os.path.basename(launchers.script(os.path.join(HERE, INSTALLER)))
+ENTRY_TEMPLATE = ("assets", "igorlm.desktop.in")
 MCP_URL = "http://127.0.0.1:1236/mcp"
 MCP_NAME = "igorlm"
 RULE = "──────────────────────────────────────────────────────────"
@@ -597,46 +602,41 @@ class Installer:
             return False
 
     def step_3(self):
-        """`igorlmctl` on PATH: the entry in ~/.local/bin (igorlm/ctl_link.py has the rules)."""
-        shown = "~/.local/bin/" + hostinstall.CTL_NAME
-        word = hostinstall.LINK_WORD
+        """`igorlmctl` on PATH: the link in ~/.local/bin (igorlm/ctl_link.py has the rules of
+        whose a link is; igorlm/hostos/launchers.py what a link is on each system)."""
+        link, target = ctl_link.path(self.home), ctl_link.target(self.repo)
+        shown = "~/.local/bin/" + os.path.basename(link)
+        noun = launchers.LINK_NOUN
         self.say(f"[3/11] igorlmctl on PATH ({shown})")
-        link, target = ctl_link.link_path(self.home), ctl_link.target(self.repo)
-        # What a link we wrote names: the link's own text on a release install (it must name
-        # <app>/current itself, not the version behind it), the fully resolved path on a
-        # checkout (as always).
-        resolve = self.kind != layout.RELEASE
-        points = lambda: hostinstall.link_points_at(link, target, resolve)       # noqa: E731
         is_collision = is_stale = False
         was = ""
-        if os.path.lexists(link) and not points():
-            was = hostinstall.link_text(link) or ""
+        if os.path.lexists(link) and not self.link_points(link, target):
+            was = launchers.link_text(link) or ""
             # A leftover IgorLM link (an uninstalled or deleted checkout that nothing live
             # claims, FR-8) is replaced; anything else is a collision, as always.
             is_stale, why = ctl_link.stale(link, self.repo, self.home)
             if not is_stale:
                 is_collision = True
-                now = (hostinstall.link_resolved(link) if resolve else was) or "<unreadable>"
                 self.say(f"  ⚠ pre-existing {shown} does not point into this repo:")
-                self.say(f"      current: {link} -> {now}")
+                self.say(f"      current: {link} -> {self.link_now(link) or '<unreadable>'}")
                 if why:
                     self.say(f"      kept: {why}")
         if is_collision and not self.flags.force:
-            self.collision(f"igorlmctl {word} collision — not overwritten (re-run with --force "
+            self.collision(f"igorlmctl {noun} collision — not overwritten (re-run with --force "
                            "to replace it)")
-        elif os.path.exists(link) and points():
+        elif os.path.exists(link) and self.link_points(link, target):
             self.ok(f"{shown} -> this repo")
         elif is_stale:
             if self.flags.check:
                 self.todo(f"would replace the stale link {shown} (was -> {was}) with -> "
                           f"{target}")
-            elif self.write_link(link, target, resolve):
+            elif self.write_link(link, target):
                 self.ok(f"replaced the stale link {shown} (was -> {was})")
             else:
                 self.bad(f"failed to replace the stale link {link} (-> {was})")
-        elif self.act((f"--force: replace the foreign {word} above, then " if is_collision
+        elif self.act((f"--force: replace the foreign {noun} above, then " if is_collision
                        else "") + f"{hostinstall.LINK_DO} {shown} -> {target}"):
-            if self.write_link(link, target, resolve):
+            if self.write_link(link, target):
                 self.ok(f"{hostinstall.LINK_DID} {shown} -> this repo")
             else:
                 self.bad(f"failed to {hostinstall.LINK_DO} {link}")
@@ -645,20 +645,36 @@ class Installer:
                          os.path.join(self.repo, "bin", "igorlm-describe"),
                          os.path.join(self.repo, "igorlm", "gates", "read_gate.sh")):
                 self.make_executable(path)
-        folder = os.path.dirname(link)
-        if hostinstall.on_path(folder):
+        if hostinstall.on_path(os.path.dirname(link)):
             self.ok("~/.local/bin is on PATH")
         else:
             self.todo(f"~/.local/bin is not on PATH — {hostinstall.path_advice()}")
 
-    def write_link(self, link, target, resolve):
-        """Point the entry at this tree; whether it then does."""
+    def link_now(self, link):
+        """What the entry at `link` names now, as step 3 compares it: a link's own text on a
+        release install (it must name <app>/current itself, not the version behind it), the
+        fully resolved path on a checkout (as always). "" when that cannot be told."""
+        if self.kind == layout.RELEASE:
+            return launchers.link_text(link) or ""
+        found = os.path.realpath(launchers.link_target(link) or link)
+        return found if os.path.isdir(os.path.dirname(found)) else ""
+
+    def link_points(self, link, target):
+        """Whether the entry at `link` already is this install's (link_now() is `target`)."""
+        now = self.link_now(link)
+        if self.kind == layout.RELEASE:
+            return now == target
+        return bool(now) and launchers.link_text(link) is not None \
+            and layout.canonical(now) == layout.canonical(target)
+
+    def write_link(self, link, target):
+        """Point the link at this tree (ctl_link.write); whether it then does."""
         try:
-            hostinstall.link_write(link, target)
+            ctl_link.write(link, self.repo)
         except OSError as e:
             print(f"{link}: {e}", file=sys.stderr)
             return False
-        return hostinstall.link_points_at(link, target, resolve)
+        return self.link_points(link, target)
 
     def make_executable(self, path):
         """Step 3's "is it executable" line for one of the tree's programs."""
@@ -873,7 +889,7 @@ class Installer:
         else:
             self.bad(f"could not write {config} ({PYTHON} -m igorlm.backends first-config, "
                      f"{why})")
-            self.todo(f"nothing was written; re-run {hostinstall.LAUNCHER_SHOWN} once the "
+            self.todo(f"nothing was written; re-run {INSTALLER_SHOWN} once the "
                       "error above is fixed")
         # FR-13: the approved (or overridden) chat model is not on this machine. The lms get
         # hint only when the download belongs to the model (both the card's pick or the
@@ -943,17 +959,21 @@ class Installer:
         if self.skip_services:
             self.todo(f"IGORLM_SKIP_SERVICES=1 — {unit.unit} was not enabled or started")
             return False
-        sc.reload_units()
+        sc.reload_manager()
         sc.enable_now(unit.unit)
-        done = sc.restart(unit.unit)
+        done = sc.restart_installed(unit.unit)
         if not done.ok and done.message:
             print(done.message, file=sys.stderr)
         return True
 
     def runs_from_here(self, unit):
         """Whether the manager says the unit is active AND running this tree's command."""
-        return sc.is_active(unit.unit) and hostinstall.points_into(sc.exec_start(unit.unit),
-                                                                   self.repo)
+        return self.is_active(unit) and hostinstall.points_into(sc.exec_start(unit.unit),
+                                                                self.repo)
+
+    def is_active(self, unit):
+        """Whether the manager says the unit runs now (`systemctl --user is-active`)."""
+        return sc.active_text(unit.unit) == sc.ACTIVE
 
     def step_6(self):
         """The balancer's service. `up :1235` alone proves only that SOMETHING answers there
@@ -1005,7 +1025,7 @@ class Installer:
                            "re-run with --force to replace it)")
         elif self.flags.refresh:
             self.refresh_unit(unit, "daemon unit")
-        elif unit.current() and sc.is_active(unit.unit):
+        elif unit.current() and self.is_active(unit):
             self.ok("daemon unit installed + active")
         elif self.act(("--force: overwrite the foreign unit above, then " if foreign else "")
                       + f"write {unit.where}, {hostinstall.START_NOW}"):
@@ -1018,25 +1038,34 @@ class Installer:
                              + hostinstall.down_hints(unit.unit) + ")")
 
     def step_8(self):
-        """The desktop's entry that opens IgorLM. An entry that already exists and does not
+        """The desktop's entry that opens IgorLM: ONE template, assets/igorlm.desktop.in,
+        which `igorlmctl launcher` renders the same way (the "up to date" check compares
+        with it, so two copies drifted; they did). An entry that already exists and does not
         point into THIS repo is a collision with another checkout's install (the exact hazard
         --force exists for, see step 7): warn, name what it currently points at, and refuse
         to touch it without --force."""
         self.say("[8/11] app-grid launcher")
-        entry = hostinstall.app_launcher(self.repo)
-        if entry.problem:
-            self.bad(entry.problem)
+        path = launchers.entry_path(self.home)
+        source = os.path.join(self.repo, *ENTRY_TEMPLATE)
+        try:
+            with open(source, encoding="utf-8") as f:
+                template = f.read()
+        except OSError:
+            template = ""
+        if template.strip():
+            self.desktop_entry(path, "app-grid launcher", template)
         else:
-            self.desktop_entry(entry)
+            self.bad(f"app-grid launcher template missing ({source}): git -C {self.repo} "
+                     "checkout -- assets")
         if not self.flags.check:
-            hostinstall.app_refresh(entry.path)
+            launchers.refresh_entries(path)
 
-    def desktop_entry(self, entry):
+    def desktop_entry(self, path, label, template):
         """Write the entry, unless it is another checkout's (no --force) or up to date."""
-        label = entry.label
-        if entry.foreign():
-            self.say(f"  ⚠ pre-existing {label} — {entry.path} does not point into this repo:")
-            for line in entry.shows():
+        marks = {hostinstall.TEMPLATE_ROOT: self.repo}
+        if hostinstall.entry_foreign(path, self.repo):
+            self.say(f"  ⚠ pre-existing {label} — {path} does not point into this repo:")
+            for line in hostinstall.entry_shows(path):
                 self.say(f"      current: {line}")
             if not self.flags.force:
                 self.collision(f"{label} collision — not overwritten (re-run with --force to "
@@ -1044,14 +1073,14 @@ class Installer:
                 return
             self.say("      --force: would replace it" if self.flags.check
                      else "      --force: replacing it")
-        if entry.current():
+        if hostinstall.entry_current(path, template, marks):
             self.ok(f"{label} up to date")
-        elif self.act(f"write {label} ({entry.path})"):
+        elif self.act(f"write {label} ({path})"):
             try:
-                entry.write()
+                launchers.write_entry(path, template, marks)
                 self.ok(f"{label} installed")
             except OSError as e:
-                self.bad(f"could not write {entry.path} ({e})")
+                self.bad(f"could not write {path} ({e})")
 
     def step_8a(self):
         """The legacy tray's retirement (igorlm/legacy_tray.py); nothing in it fails the
@@ -1095,15 +1124,9 @@ class Installer:
             self.report_timer_enable(units)
 
     def headless(self):
-        """Whether this host has no desktop: the system's own answer where it has one
-        (Windows), else the environment's (igorlm/performance.py's desktop rule, which
-        `igorlmctl headless` shares)."""
-        known = hostinstall.desktop_session()
-        if known is not None:
-            return not known
-        from igorlm import performance
-        rule = getattr(performance, "environment_desktop_reason", performance.no_desktop_reason)
-        return rule(os.environ) is not None
+        """Whether this host has no desktop (igorlm/desktop_rule.py, the one rule, which
+        `igorlmctl headless` answers with too)."""
+        return desktop_rule.away_reason(os.environ) is not None
 
     def report_timer_decide(self):
         """The report units when this host should get the timer, else None after a → line
@@ -1180,7 +1203,7 @@ class Installer:
             return
         if self.skip_services:
             self.todo(hostinstall.RELOAD_SKIPPED)
-        elif sc.reload_units().ok:
+        elif sc.reload_manager().ok:
             self.ok(hostinstall.RELOAD_OK)
         else:
             self.bad(hostinstall.RELOAD_FAILED)
@@ -1391,7 +1414,7 @@ class Installer:
                     self.bad(f"could not rewrite {doc} ({e})")
         elif self.flags.refresh:                               # absent | none
             self.todo(f"no IgorLM doctrine in {doc}: --refresh never appends it "
-                      f"({hostinstall.LAUNCHER_SHOWN} does)")
+                      f"({INSTALLER_SHOWN} does)")
         elif self.act(f"append the doctrine block to {doc}"):
             try:
                 os.makedirs(os.path.dirname(doc), exist_ok=True)
@@ -1422,9 +1445,6 @@ class Installer:
     def ctl(self):
         """The argument vector that runs this tree's igorlmctl, or None when it cannot be
         run here (the script is missing or not executable, or nothing runs it)."""
-        script = os.path.join(self.repo, "bin", "igorlmctl")
-        if not os.path.isfile(script) or not os.access(script, os.X_OK):
-            return None
         return hostinstall.ctl_argv(self.repo)
 
     def igorlmctl(self, *args):
@@ -1532,7 +1552,7 @@ def refuse_plugin_directory(repo, home):
     print(f"refusing to install from {repo}: it is inside ~/.claude/plugins/, which Claude "
           "Code replaces on every plugin update.")
     print("clone IgorLM to a stable path (for example: git clone <repo> ~/IgorLM), run "
-          f"{hostinstall.LAUNCHER_SHOWN} --plugin there, and add that clone as the plugin "
+          f"{INSTALLER_SHOWN} --plugin there, and add that clone as the plugin "
           "marketplace.")
     raise Stop(1)
 
@@ -1570,7 +1590,7 @@ def adopt(here, flags, argv, home):
         raise Stop(1)
     info = release_tree.read_info(here)
     version = info.version if info else "<version>"
-    launcher = os.path.join(current, hostinstall.LAUNCHER)
+    launcher = launchers.script(os.path.join(current, INSTALLER))
     if flags.check:
         print(f"[check] would adopt {here} into {os.path.join(app, layout.VERSIONS, version)} "
               f"(copy it, build its venv from requirements.lock, point {current} at it), then "
@@ -1580,7 +1600,7 @@ def adopt(here, flags, argv, home):
         return None
     if flags.refresh:
         print("--refresh re-registers an installed release; this folder is not installed yet: "
-              f"run {hostinstall.LAUNCHER_SHOWN}")
+              f"run {INSTALLER_SHOWN}")
         raise Stop(1)
     print(f"── IgorLM first install: adopting {here} into {app} ──", flush=True)
     from igorlm.release import __main__ as release_cli
@@ -1588,7 +1608,11 @@ def adopt(here, flags, argv, home):
         print(f"install FAILED — {here} was not adopted (see above); nothing is registered")
         raise Stop(1)
     sys.stdout.flush()
-    return subprocess.run([*hostinstall.launcher_argv(current), *argv]).returncode
+    started = launchers.script_argv(os.path.join(current, INSTALLER))
+    if started is None:
+        print(f"install FAILED — {launcher} cannot be started; nothing is registered")
+        raise Stop(1)
+    return subprocess.run([*started, *argv]).returncode
 
 
 def run(argv, here=HERE):

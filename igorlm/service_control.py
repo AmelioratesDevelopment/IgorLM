@@ -888,12 +888,158 @@ def _undo(changed: list[str], on: bool, failed: Outcome, platform: str | None) -
                                        f"changed back, so it is now {now}")
 
 
+# ---- shared with the control command (igorlm/ctl.py) -------------------------------------------
+# The functions of this section are the `igorlmctl` port's (its section "the control command"),
+# copied word for word because the installer asks the same things: one copy is kept when the
+# two branches meet.
+UNIT_DIR = (".config", "systemd", "user")
+MASK_TARGET = "/dev/null"
+_EXEC_PREFIXES = "-@+!:"       # systemd's ExecStart= prefixes before the program's path
+_CLAIM_KEYS = ("ExecStart=", "WorkingDirectory=")
+
+
+def is_active_argv(unit: str) -> list[str]:
+    """The argv active_text() runs."""
+    return [SYSTEMCTL, "--user", "is-active", unit]
+
+
+def reload_argv() -> list[str]:
+    """The argv reload_manager() runs."""
+    return [SYSTEMCTL, "--user", "daemon-reload"]
+
+
+def _said(argv: list[str], timeout: float) -> str:
+    """Everything `argv` printed, stdout and stderr together, without its trailing line
+    breaks (a shell's `$(command 2>&1)`); the reason when it could not run."""
+    exe = shutil.which(argv[0])
+    if exe is None:
+        return f"{argv[0]} not found on PATH"
+    try:
+        r = subprocess.run([exe, *argv[1:]], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, errors="replace",
+                           timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return f"`{' '.join(argv)}` did not finish within {timeout:g} s"
+    except OSError as e:
+        return f"`{' '.join(argv)}` could not run: {e}"
+    return r.stdout.rstrip("\n")
+
+
+def active_text(unit: str, *, platform: str | None = None) -> str:
+    """The unit's state in the manager's word ("active", "inactive", "failed", ...), or the
+    reason it could not be read. Read only."""
+    if _on_tasks(platform):
+        facts = hostservices.facts(unit)
+        return facts.error or facts.state or "unknown"
+    return unsupported_reason(platform) or _said(is_active_argv(unit), SHOW_TIMEOUT_S)
+
+
+def reload_manager(*, platform: str | None = None) -> Outcome:
+    """Have the manager read its unit files again (`systemctl --user daemon-reload`); nothing
+    to do where units are no files."""
+    if _on_tasks(platform):
+        return Outcome(True, (), "")
+    return _call(reload_argv(), ENABLE_TIMEOUT_S, platform)
+
+
+def unit_path(unit: str, home: str | None = None, *, platform: str | None = None) -> str | None:
+    """The file of the user unit `unit` under `home` (default: this user's), whether or not
+    it exists; None where a unit is no file of IgorLM's (Windows: a scheduled task)."""
+    if _tasks(platform):
+        return None
+    return os.path.join(home or os.path.expanduser("~"), *UNIT_DIR, unit)
+
+
+def masked(path: str) -> bool:
+    """Whether the unit file `path` is a mask: the link to /dev/null `systemctl --user mask`
+    makes. A mask is the user's decision and is never written through or removed."""
+    try:
+        return os.path.islink(path) and os.readlink(path) == MASK_TARGET
+    except OSError:
+        return False
+
+
+def unmask_text(unit: str) -> str:
+    """The command that undoes a mask of `unit`, for a message."""
+    return f"{SYSTEMCTL} --user unmask {unit}"
+
+
+def claim_words(text: str) -> list[str]:
+    """The absolute paths a unit file's `text` runs or works in: every word of its
+    ExecStart= and WorkingDirectory= lines that is an absolute path, systemd's ExecStart
+    prefixes (`-`, `@`, `+`, `!`, `:`) taken off. A line may be indented, and the last one
+    need not end in a line break. Pure."""
+    words = []
+    for line in text.splitlines():
+        line = line.lstrip()
+        if not line.startswith(_CLAIM_KEYS):
+            continue
+        for word in line.partition("=")[2].split():
+            word = word.lstrip(_EXEC_PREFIXES) if word[:1] in _EXEC_PREFIXES else word
+            if word.startswith("/"):
+                words.append(word)
+    return words
+
+
+def _unit_file_claims(home: str) -> list[tuple[str, list[str]]]:
+    """claims() of the unit files and drop-ins of igorlm.service and
+    igorlm-balancer.service under `home`."""
+    folder = os.path.join(home, *UNIT_DIR)
+    labels = [DAEMON_UNIT, BALANCER_UNIT]
+    for unit in (DAEMON_UNIT, BALANCER_UNIT):
+        try:
+            names = sorted(os.listdir(os.path.join(folder, unit + ".d")))
+        except OSError:
+            names = []
+        labels += [f"{unit}.d/{name}" for name in names if name.endswith(".conf")]
+    found = []
+    for label in labels:
+        path = os.path.join(folder, *label.split("/"))
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                found.append((label, claim_words(f.read())))
+        except OSError:
+            continue
+    return found
+
+
+def claims(home: str | None = None, *, platform: str | None = None) -> list[tuple[str, list[str]]]:
+    """What each installed IgorLM unit runs, for "does a unit still use that tree": one
+    (label, paths) per unit file or drop-in of the daemon and the balancer under `home`
+    (default: this user's), the label being the file's name under the unit directory. On
+    Windows a unit is a scheduled task of this user, whatever `home` is: one (unit, paths)
+    per registered task (daemon_unit(), balancer_unit()), the paths being its command, each
+    argument and its working directory. A unit that cannot be read claims nothing."""
+    if _on_tasks(platform):
+        found = []
+        for unit in (daemon_unit(), balancer_unit()):
+            facts = hostservices.facts(unit)
+            words = [w for w in facts.exec_argv if os.path.isabs(w)]
+            if facts.loaded and words:
+                found.append((unit, words))
+        return found
+    if _tasks(platform):
+        return []
+    return _unit_file_claims(home or os.path.expanduser("~"))
+
+
+
 # ---- the installer's calls (igorlm/installer.py, igorlm/hostos/install.py) ------------------
 # What an install asks of the service manager besides the calls above. Each is one systemd
 # call on Linux, written here because this file is the one place a systemctl call may be,
 # and its Task Scheduler counterpart on Windows.
+#
+#   session_reason()        `systemctl --user status`: is there a user session to install into
+#   enable_now(unit)        `systemctl --user enable --now <unit>`
+#   restart_installed(unit) `systemctl --user restart <unit>`: run the definition installed NOW
+#   exec_start(unit)        `systemctl --user show -p ExecStart --value <unit>`: what runs
+#   start_queued(unit)      `systemctl --user start --no-block <unit>`
+#   linger(user)            `loginctl show-user <user> -p Linger --value`
 LINGER_TIMEOUT_S = 10.0
 LOGINCTL = "loginctl"
+ACTIVE = "active"              # active_text()'s word for a unit that runs now
 
 
 def session_reason(*, platform: str | None = None) -> str | None:
@@ -906,15 +1052,6 @@ def session_reason(*, platform: str | None = None) -> str | None:
     return None if ok else out
 
 
-def reload_units(*, platform: str | None = None) -> Outcome:
-    """Make the manager read the unit files again (`systemctl --user daemon-reload`). Task
-    Scheduler holds each task's definition itself: nothing to read again."""
-    argv = [SYSTEMCTL, "--user", "daemon-reload"]
-    if _on_tasks(platform):
-        return Outcome(True, (), "")
-    return _call(argv, ENABLE_TIMEOUT_S, platform)
-
-
 def enable_now(unit: str, *, platform: str | None = None) -> Outcome:
     """`systemctl --user enable --now <unit>`: start at login from now on, and start it if
     it is down (a unit that runs is left running). On Windows: the task's logon trigger is
@@ -925,25 +1062,15 @@ def enable_now(unit: str, *, platform: str | None = None) -> Outcome:
     return _call([SYSTEMCTL, "--user", "enable", "--now", unit], START_TIMEOUT_S, platform)
 
 
-def restart(unit: str, *, platform: str | None = None) -> Outcome:
+def restart_installed(unit: str, *, platform: str | None = None) -> Outcome:
     """`systemctl --user restart <unit>`: stop it if it runs, start it as it is defined NOW,
     and return once it has started (the installer's call after it rewrote the definition;
     never for the caller's own unit: restart_self() queues that). On Windows:
-    hostservices.restart_fresh()."""
+    hostservices.restart_fresh(), because a restart told to a running supervisor keeps the
+    command line that supervisor was started with, whatever is registered since."""
     if _on_tasks(platform):
         return Outcome(*hostservices.restart_fresh(unit))
     return _call([SYSTEMCTL, "--user", "restart", unit], START_TIMEOUT_S, platform)
-
-
-def is_active(unit: str, *, platform: str | None = None) -> bool:
-    """`systemctl --user is-active <unit>`: the unit runs now. Activating (a unit between
-    two restarts) is not active. False also when the manager cannot be asked."""
-    if unsupported_reason(platform):
-        return False
-    if _tasks(platform):
-        facts = hostservices.facts(unit)
-        return bool(facts.active) and facts.state == "active"
-    return _run([SYSTEMCTL, "--user", "is-active", unit], SHOW_TIMEOUT_S)[0]
 
 
 def exec_start(unit: str, *, platform: str | None = None) -> str:

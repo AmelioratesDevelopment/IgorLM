@@ -1,25 +1,28 @@
 r"""What an install of IgorLM puts on this system, and how: the installer's host half.
 
 igorlm/installer.py is ONE installer for Linux and Windows. Every step that differs between
-the two asks this module, and each name below has one contract and two mechanisms.
+the two asks the host layer, and each name below has one contract and two mechanisms. What
+starts IgorLM from outside its tree (the launchers, the `igorlmctl` link on PATH, the
+desktop's app entry) is igorlm/hostos/launchers.py; this module holds the rest:
 
-  LAUNCHER            the file in a tree that starts its installer (install.sh | install.cmd)
-  launcher_argv(root) the argument vector that runs that file
-  system_python()     the interpreter IgorLM's programs outside the venv run on: the
-                      balancer's service, and `igorlmctl open`
+  system_python()     the interpreter IgorLM's programs outside the venv run on (the
+                      balancer's service)
   SESSION_*           how the step-1 lines name the service manager's user session
+  shell_prerequisite()   the bash IgorLM's scripts need, where it is a separate install
   daemon(repo), balancer(repo), report(repo)
                       the installed definition of each service, as a list of Unit objects
                       (the report refresh is two unit files on Linux, one task on Windows)
-  report_enable(units)   switch the report refresh on; the lines to print
-  CTL_NAME, LINK_WORD, link_text(), link_points_at(), link_write(), claims(), path_advice()
-                      `igorlmctl` on PATH: the entry in ~/.local/bin
-  ctl_argv(repo)      the argument vector that runs the tree's igorlmctl
-  app_launcher(repo)  the entry that opens IgorLM from the desktop (an AppEntry)
+  report_enable(units), report_what(units, refresh), report_masked(units)
+                      switching the report refresh on, and its lines
+  down_hints(unit, port)   where to look when a unit did not come up
+  points_into(text, root)  whether a text names something inside the tree `root`
+  entry_current(), entry_foreign(), entry_shows()
+                      the installer's three questions about the installed app entry
+  on_path(directory), path_advice()
+                      whether ~/.local/bin is on PATH, and how the user puts it there
   LEGACY_TRAY         whether this system ever had the legacy tray (step 8a)
-  desktop_session()   True / False when the system itself knows whether this process is on
-                      a desktop, None when only the environment can tell
-  PORT_HINT           the command that shows who listens on a port
+  LINK_DO, LINK_DID   the verb for making the `igorlmctl` link, and its past
+  EXECUTABLE_BITS     whether a script starts by its execute bit
   enable_ansi()       make this console draw the installer's colours
 
 Services. A unit is a file in ~/.config/systemd/user on Linux and a per-user scheduled task
@@ -32,20 +35,13 @@ root's (IgorLM-other beside IgorLM) is another tree. The unit names are service_
 (IGORLM_DAEMON_UNIT, IGORLM_BALANCER_UNIT), and IGORLM_REPORT_UNIT names the report timer,
 so a test can install units that are not the user's.
 
-`igorlmctl` on PATH. Linux: the symbolic link ~/.local/bin/igorlmctl. An ordinary Windows
-account may not create symbolic links, so there it is a small launcher script,
-~/.local/bin/igorlmctl.cmd (cmd and PowerShell find it by the bare name `igorlmctl`), with
-a `sh` twin, ~/.local/bin/igorlmctl, for Git Bash, which runs no .cmd by its bare name. A
-launcher states the file it stands for on a line of its own (TARGET_MARK), which is what a
-link's text is: link_text() reads it back, and the rules of igorlm/ctl_link.py (whose
-link is it, is it stale) are the same for both. A file without that line is not a link.
-The user's PATH is never changed: path_advice() is the line that tells them how.
+Writing a unit. On Linux a unit is a file and the manager is asked afterwards (reload,
+enable, restart), so the file can be written where no manager runs. On Windows the task IS
+the definition and registering it is a call to Task Scheduler, whose names are per user
+whatever the home directory: WRITES_NEED_MANAGER says so, and the installer registers
+nothing under IGORLM_SKIP_SERVICES=1.
 
-The desktop entry. Linux: ~/.local/share/applications/igorlm.desktop, rendered from
-assets/igorlm.desktop.in. Windows: a Start Menu shortcut, IgorLM.lnk, that runs what
-`igorlmctl open` runs (python -m igorlm.launch in the tree) on the interpreter that opens
-no console window, so nothing flashes. The shortcut is written and read back through the
-shell's own IShellLink interface (ctypes; no PowerShell is started).
+The user's PATH is never changed: path_advice() is the line that tells them how.
 
 Stdlib only (ctypes on Windows): the installer runs on the system Python, before the venv.
 """
@@ -57,8 +53,8 @@ import sys
 from igorlm import service_control as sc
 from igorlm.hostos import WINDOWS
 from igorlm.hostos import files as hostfiles
+from igorlm.hostos import launchers
 from igorlm.hostos import services as hostservices
-from igorlm.hostos import session as hostsession
 from igorlm.hostos import supervise
 from igorlm.hostos import tools as hosttools
 
@@ -66,9 +62,9 @@ REPORT_UNIT_ENV = "IGORLM_REPORT_UNIT"
 REPORT_TIMER = "igorlm-report.timer"
 BALANCER_PYTHON_ENV = "IGORLM_BALANCER_PYTHON"
 TEMPLATE_ROOT = "__REPO__"
-TARGET_MARK = "igorlmctl-target: "
-LAUNCHER_NOTE = ("IgorLM: `igorlmctl` on PATH. The installer wrote this file; run the "
-                 "installer again instead of editing it.")
+CTL_SCRIPT = ("bin", "igorlmctl")
+EXECUTABLE_BITS = hostfiles.MODES_ENFORCED    # whether a script starts by its execute bit
+NOT_STARTED = "not started here: --refresh"
 
 
 def home():
@@ -104,17 +100,16 @@ def _read(path):
         return ""
 
 
-def _write(path, text, newline="\n"):
-    """Make `text` the content of `path`, its folder made when missing. OSError."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8", newline=newline) as f:
-        f.write(text)
-
-
 def points_into(text, root):
     """Whether `text` names something inside the tree `root`: the root and a separator, as
     this system compares paths. The separator is the point: see the module docstring."""
     return os.path.normcase(root + os.sep) in os.path.normcase(text)
+
+
+def ctl_argv(repo):
+    """The argument vector that runs igorlmctl of the tree at `repo`
+    (launchers.script_argv), or None when it cannot be started here."""
+    return launchers.script_argv(os.path.join(repo, *CTL_SCRIPT))
 
 
 class FileUnit:
@@ -122,7 +117,7 @@ class FileUnit:
 
     def __init__(self, unit, name, want):
         self.unit, self.name = unit, name
-        self.where = os.path.join(home(), ".config", "systemd", "user", name)
+        self.where = sc.unit_path(name, home()) or name
         self._want = want.rstrip("\n")
 
     def exists(self):
@@ -131,7 +126,7 @@ class FileUnit:
 
     def foreign(self, repo):
         """Whether a unit file is there that does not point into the tree `repo`."""
-        return self.exists() and (repo + "/") not in _read(self.where)
+        return self.exists() and not points_into(_read(self.where), repo)
 
     def shows(self, keys=("ExecStart",)):
         """The installed file's lines that say what it runs: those starting `<key>=`."""
@@ -145,11 +140,13 @@ class FileUnit:
     def write(self, keep_login=False):
         """Write the unit file. `keep_login` means nothing here: a unit's start at login is
         a link of its own, which a rewritten file leaves as it is. OSError."""
-        _write(self.where, self._want + "\n")
+        os.makedirs(os.path.dirname(self.where), exist_ok=True)
+        with open(self.where, "w", encoding="utf-8", newline="\n") as f:
+            f.write(self._want + "\n")
 
     def masked(self):
-        """Whether the user masked the unit (`systemctl --user mask`: a link to /dev/null)."""
-        return os.path.islink(self.where) and os.readlink(self.where) == "/dev/null"
+        """Whether the user masked the unit (`systemctl --user mask`)."""
+        return sc.masked(self.where)
 
 
 class TaskUnit:
@@ -169,9 +166,9 @@ class TaskUnit:
         except ValueError:
             return None
 
-    def _xml(self, at_logon=True):
-        spec = dataclasses.replace(self._spec, at_logon=at_logon)
-        return hostservices.task_xml(spec, python=self._python, script=self._script)
+    def _wanted(self):
+        return hostservices.parse_task(hostservices.task_xml(
+            self._spec, python=self._python, script=self._script))
 
     def exists(self):
         """Whether the task is registered."""
@@ -196,7 +193,7 @@ class TaskUnit:
         task = self._task()
         if task is None:
             return False
-        want = hostservices.parse_task(self._xml())
+        want = self._wanted()
         return (task.command, task.arguments, task.cwd) == (want.command, want.arguments,
                                                            want.cwd)
 
@@ -224,56 +221,13 @@ def _supervisor(repo):
             os.path.join(repo, "igorlm", "hostos", "supervise.py"))
 
 
-@dataclasses.dataclass(frozen=True)
-class AppEntry:
-    """The desktop's entry for IgorLM, as the installer's step 8 handles it.
-
-    Attributes:
-        path: The entry's file.
-        label: What the step's lines call it.
-        problem: Why it cannot be made from this tree ("" when it can).
-    """
-    path: str
-    label: str
-    problem: str
-    _want: object
-    _repo: str
-
-    def exists(self):
-        """Whether an entry is there."""
-        return os.path.isfile(self.path)
-
-    def foreign(self):
-        """Whether an entry is there that does not point into this tree."""
-        return self.exists() and not _entry_into(self.path, self._repo)
-
-    def shows(self):
-        """The lines of the installed entry that say what it starts."""
-        return _entry_shows(self.path)
-
-    def current(self):
-        """Whether the installed entry is exactly what this tree writes."""
-        return self.exists() and _entry_read(self.path) == self._want
-
-    def write(self):
-        """Write the entry. OSError."""
-        _entry_write(self.path, self._want)
-
-
 if WINDOWS:
     import ctypes
     from ctypes import wintypes
 
-    LAUNCHER = "install.cmd"
-    CTL_NAME = "igorlmctl.cmd"
-    LINK_WORD, LINK_DO, LINK_DID = "launcher", "write the launcher", "wrote the launcher"
-    NOT_A_LINK = "it is not an IgorLM launcher"
-    LAUNCHER_SHOWN = "install.cmd"
-    WRITES_NEED_MANAGER = True      # a unit is a task: writing one is a call to the manager
-    RELOAD_OK = "the tasks are registered again (the units are started by the updater)"
-    RELOAD_SKIPPED = "IGORLM_SKIP_SERVICES=1 — Task Scheduler was not asked anything"
-    RELOAD_FAILED = "Task Scheduler did not take the tasks"
     LEGACY_TRAY = False
+    LINK_DO, LINK_DID = "write the launcher script", "wrote the launcher script"
+    WRITES_NEED_MANAGER = True      # a unit is a task: writing one is a call to the manager
     PORT_HINT = "netstat -ano | findstr :{port}"
     SESSION_OK = "Task Scheduler (per-user tasks)"
     SESSION_CLAUDE_ONLY = "no Task Scheduler (not needed for --claude-only)"
@@ -281,11 +235,11 @@ if WINDOWS:
     SESSION_MISSING = ("Task Scheduler (schtasks.exe was not found on PATH; it is part of "
                        "Windows, in %SystemRoot%\\System32)")
     START_NOW = "start it now and at every logon"
-    NOT_STARTED = "not started here: --refresh"
-
-    def launcher_argv(root):
-        """The argument vector that runs the installer of the tree at `root`."""
-        return [os.path.join(root, LAUNCHER)]
+    RELOAD_OK = "the tasks are registered again (the units are started by the updater)"
+    RELOAD_SKIPPED = "IGORLM_SKIP_SERVICES=1 — Task Scheduler was not asked anything"
+    RELOAD_FAILED = "Task Scheduler did not take the tasks"
+    DESKTOP_NO_TIMER = ("desktop host: no report task (the dashboard's Refresh covers it; "
+                        "IGORLM_REPORT_TIMER=on installs it anyway)")
 
     def system_python():
         """The interpreter IgorLM's programs outside the venv run on: the one this installer
@@ -309,17 +263,12 @@ if WINDOWS:
 
     def shell_prerequisite():
         """(ok, line) for the bash IgorLM's scripts run in: Git for Windows', which is a
-        separate install here (bin/igorlmctl and the daemon's run_and_digest tool are bash
-        scripts, and Claude Code's own Bash tool is the same bash)."""
+        separate install here (the daemon's run_and_digest tool runs its scripts in it, and
+        Claude Code's own Bash tool is the same bash)."""
         found = hosttools.bash()
         if found:
             return True, f"Git Bash ({found})"
-        return False, f"Git Bash — igorlmctl and run_and_digest need it: {hosttools.BASH_FIX}"
-
-    def report_masked(units):
-        """The line for a report refresh the user switched off themselves."""
-        return (f"report refresh task disabled by you ({units[0].where}) — left alone "
-                "(enable it in Task Scheduler to allow it)")
+        return False, f"Git Bash — run_and_digest and Claude Code need it: {hosttools.BASH_FIX}"
 
     def daemon(repo):
         """igorlm.service for the tree at `repo`, run by the tree's venv interpreter."""
@@ -334,7 +283,7 @@ if WINDOWS:
 
     def report(repo):
         """The report refresh for the tree at `repo`: one task that repeats. OSError when
-        nothing can run igorlmctl here (no Git Bash)."""
+        nothing can run igorlmctl here."""
         program = ctl_argv(repo)
         if program is None:
             raise OSError(f"nothing runs igorlmctl here: {hosttools.BASH_FIX}")
@@ -344,81 +293,19 @@ if WINDOWS:
     def report_enable(units):
         """Nothing more to switch on: a registered timer task starts ticking by itself.
         The lines to print, as (level, text)."""
-        unit = units[0].unit
         return [("ok", f"report task registered: first run in a minute, then every 15 "
-                       f"minutes ({log_hint(unit)})")]
+                       f"minutes ({log_hint(units[0].unit)})")]
 
     def report_what(units, refresh):
         """How the step names what it is about to write."""
-        how = "not registered again as enabled: --refresh" if refresh else \
+        how = "its start at logon is left as it is: --refresh" if refresh else \
             "it runs every 15 minutes while you are logged on"
         return f"register {units[0].where} ({how})"
 
-    def ctl_argv(repo):
-        """The argument vector that runs igorlmctl of the tree at `repo`: the script, in
-        Git for Windows' bash. None when there is no such bash (hosttools.BASH_FIX)."""
-        shell = hosttools.bash()
-        return [shell, os.path.join(repo, "bin", "igorlmctl")] if shell else None
-
-    def _launcher_text(target):
-        """The .cmd launcher for `target` (a tree's bin\\igorlmctl), or None when nothing
-        runs that script here."""
-        shell = hosttools.bash()
-        if not shell:
-            return None
-        return (f"@rem {LAUNCHER_NOTE}\n@rem {TARGET_MARK}{target}\n"
-                f'@"{shell}" "{target}" %*\n')
-
-    def _twin(path):
-        """The `sh` twin of the launcher `path`: the same name without .cmd."""
-        return os.path.splitext(path)[0]
-
-    def _twin_text(target):
-        return (f"#!/bin/sh\n# {LAUNCHER_NOTE}\n# {TARGET_MARK}{target}\n"
-                f'exec "{hosttools.slashed(target)}" "$@"\n')
-
-    def link_text(path):
-        """What the launcher `path` stands for (its TARGET_MARK line), or None when `path`
-        is no launcher of IgorLM's: missing, or any other file."""
-        for line in _read(path).splitlines()[:4]:
-            mark = line.find(TARGET_MARK)
-            if mark >= 0:
-                return line[mark + len(TARGET_MARK):].strip() or None
-        return None
-
-    def link_points_at(path, target, resolve=False):
-        """Whether the launcher `path` is exactly the one this system writes for `target`
-        (`resolve` is a symbolic link's question and is not read)."""
-        return _read(path).replace("\r\n", "\n") == _launcher_text(target)
-
-    def link_resolved(path):
-        """The file the launcher `path` stands for, links resolved; "" when it is none."""
-        text = link_text(path)
-        return os.path.realpath(text) if text else ""
-
-    def link_write(path, target):
-        """Write the launcher `path` for `target`, and its `sh` twin unless a file that is
-        not IgorLM's stands there. OSError."""
-        text = _launcher_text(target)
-        if text is None:
-            raise OSError(f"nothing runs igorlmctl here: {hosttools.BASH_FIX}")
-        _write(path, text, newline="\r\n")
-        twin = _twin(path)
-        if not os.path.lexists(twin) or link_text(twin) is not None:
-            _write(twin, _twin_text(target))
-
-    def claims(tree):
-        """The unit whose installed definition still runs the tree `tree`, or None."""
-        for unit in (sc.daemon_unit(), sc.balancer_unit()):
-            try:
-                text, _error = hostservices.definition(unit)
-                task = hostservices.parse_task(text) if text is not None else None
-            except ValueError:
-                task = None
-            if task is not None and points_into(" ".join((task.command, task.arguments, task.cwd)),
-                                          tree):
-                return unit
-        return None
+    def report_masked(units):
+        """The line for a report refresh the user switched off themselves."""
+        return (f"report refresh task disabled by you ({units[0].where}) — left alone "
+                "(enable it in Task Scheduler to allow it)")
 
     def on_path(directory, env=None):
         """Whether `directory` is one of PATH's folders."""
@@ -433,13 +320,6 @@ if WINDOWS:
                 "[Environment]::GetEnvironmentVariable('Path','User') + "
                 "\";$env:USERPROFILE\\.local\\bin\", 'User') (then open a new terminal)")
 
-    def desktop_session():
-        """Whether this process runs in a desktop session (hostsession.desktop())."""
-        return hostsession.desktop()[0]
-
-    DESKTOP_NO_TIMER = ("desktop host: no report task (the dashboard's Refresh covers it; "
-                        "IGORLM_REPORT_TIMER=on installs it anyway)")
-
     def enable_ansi():
         """Make this console draw ANSI colours (classic consoles do not until asked)."""
         try:
@@ -453,132 +333,49 @@ if WINDOWS:
         except (OSError, AttributeError):
             pass
 
-    # ---- the Start Menu shortcut: IShellLinkW and IPersistFile through ctypes --------------
-    _CLSID_SHELL_LINK = "{00021401-0000-0000-C000-000000000046}"
-    _IID_SHELL_LINK = "{000214F9-0000-0000-C000-000000000046}"
-    _IID_PERSIST_FILE = "{0000010B-0000-0000-C000-000000000046}"
-    _TEXT = 1024                 # characters read back per field
-    # Slots of the two interfaces' method tables (shobjidl_core.h, objidl.h).
-    _RELEASE, _QUERY = 2, 0
-    _GET_PATH, _SET_PATH = 3, 20
-    _GET_DESCRIPTION, _SET_DESCRIPTION = 6, 7
-    _GET_CWD, _SET_CWD = 8, 9
-    _GET_ARGS, _SET_ARGS = 10, 11
-    _GET_ICON, _SET_ICON = 16, 17
-    _LOAD, _SAVE = 5, 6
+    def _entry_words(path):
+        found = launchers.read_entry(path)
+        return None if found is None else [*found["exec"], found["icon"]]
 
-    class _Guid(ctypes.Structure):
-        _fields_ = (("a", wintypes.DWORD), ("b", wintypes.WORD), ("c", wintypes.WORD),
-                    ("d", ctypes.c_ubyte * 8))
-
-    def _guid(text):
-        found = _Guid()
-        ctypes.WinDLL("ole32").CLSIDFromString(ctypes.c_wchar_p(text), ctypes.byref(found))
-        return found
-
-    def _call(obj, slot, *args):
-        """Call method `slot` of the COM object `obj`; OSError for a failed HRESULT."""
-        table = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
-        types = [ctypes.c_void_p] + [type(a) for a in args]
-        result = ctypes.WINFUNCTYPE(ctypes.c_long, *types)(table[slot])(obj, *args)
-        if result < 0:
-            raise OSError(f"the shell refused the shortcut (HRESULT {result & 0xFFFFFFFF:#010x})")
-        return result
-
-    class _Link:
-        """One IShellLinkW with its IPersistFile, released on exit."""
-
-        def __enter__(self):
-            ole = ctypes.WinDLL("ole32")
-            ole.CoInitialize(None)
-            ole.CoCreateInstance.argtypes = (
-                ctypes.POINTER(_Guid), ctypes.c_void_p, wintypes.DWORD,
-                ctypes.POINTER(_Guid), ctypes.POINTER(ctypes.c_void_p))
-            ole.CoCreateInstance.restype = ctypes.c_long
-            self.link, self.file = ctypes.c_void_p(), ctypes.c_void_p()
-            made = ole.CoCreateInstance(ctypes.byref(_guid(_CLSID_SHELL_LINK)), None, 1,
-                                        ctypes.byref(_guid(_IID_SHELL_LINK)),
-                                        ctypes.byref(self.link))
-            if made < 0 or not self.link:
-                raise OSError("the shell's shortcut object could not be made (HRESULT "
-                              f"{made & 0xFFFFFFFF:#010x})")
-            try:
-                iid = _guid(_IID_PERSIST_FILE)
-                _call(self.link, _QUERY, ctypes.pointer(iid), ctypes.pointer(self.file))
-            except OSError:
-                _call(self.link, _RELEASE)
-                raise
-            return self
-
-        def __exit__(self, *exc):
-            for obj in (self.file, self.link):
-                if obj:
-                    _call(obj, _RELEASE)
-
-        def text(self, slot, *more):
-            buffer = ctypes.create_unicode_buffer(_TEXT)
-            _call(self.link, slot, buffer, ctypes.c_int(_TEXT), *more)
-            return buffer.value
-
-    def _entry_write(path, want):
-        target, arguments, cwd, icon, description = want
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with _Link() as shell:
-            for slot, value in ((_SET_PATH, target), (_SET_ARGS, arguments), (_SET_CWD, cwd),
-                                (_SET_DESCRIPTION, description)):
-                _call(shell.link, slot, ctypes.c_wchar_p(value))
-            _call(shell.link, _SET_ICON, ctypes.c_wchar_p(icon), ctypes.c_int(0))
-            _call(shell.file, _SAVE, ctypes.c_wchar_p(path), wintypes.BOOL(True))
-
-    def _entry_read(path):
-        """(target, arguments, working directory, icon, description) of the shortcut
-        `path`, or None when it cannot be read as one."""
+    def entry_current(path, template_text, marks):
+        """Whether the shortcut at `path` is what launchers.write_entry() writes from this
+        template: the wanted one is written beside it under another name, read back and
+        compared (what a shortcut holds is the shell's business, so the shell answers)."""
+        have = launchers.read_entry(path)
+        if have is None:
+            return False
+        probe = f"{path}.{os.getpid()}.probe.lnk"
         try:
-            with _Link() as shell:
-                _call(shell.file, _LOAD, ctypes.c_wchar_p(path), wintypes.DWORD(0))
-                index = ctypes.c_int()
-                return (shell.text(_GET_PATH, ctypes.c_void_p(), wintypes.DWORD(4)),
-                        shell.text(_GET_ARGS), shell.text(_GET_CWD),
-                        shell.text(_GET_ICON, ctypes.pointer(index)),
-                        shell.text(_GET_DESCRIPTION))
+            launchers.write_entry(probe, template_text, marks)
+            want = launchers.read_entry(probe)
         except OSError:
-            return None
+            return False
+        finally:
+            try:
+                os.unlink(probe)
+            except OSError:
+                pass
+        keys = ("comment", "exec", "icon")
+        return want is not None and [have[k] for k in keys] == [want[k] for k in keys]
 
-    def _entry_into(path, repo):
-        found = _entry_read(path)
-        return found is not None and points_into(found[2] + os.sep + " " + found[1], repo)
+    def entry_foreign(path, repo):
+        """Whether a shortcut is there that starts nothing inside the tree `repo`."""
+        words = _entry_words(path)
+        if words is None:
+            return os.path.isfile(path)
+        return not any(points_into(word + os.sep, repo) or points_into(word, repo)
+                       for word in words)
 
-    def _entry_shows(path):
-        found = _entry_read(path)
+    def entry_shows(path):
+        """What the installed shortcut starts, in a desktop entry's words."""
+        found = launchers.read_entry(path)
         if found is None:
             return []
-        return [f"Exec={found[0]} {found[1]}".rstrip() + f" (in {found[2]})", f"Icon={found[3]}"]
-
-    def app_launcher(repo):
-        """The Start Menu shortcut that opens IgorLM from the tree at `repo`."""
-        roaming = os.environ.get("APPDATA") or os.path.join(home(), "AppData", "Roaming")
-        path = os.path.join(roaming, "Microsoft", "Windows", "Start Menu", "Programs",
-                            "IgorLM.lnk")
-        want = (supervise.windowless(system_python()), "-X utf8 -m igorlm.launch", repo,
-                os.path.join(repo, "assets", "igorlm.ico"),
-                "IgorLM dashboard: local-LLM offload for Claude Code")
-        return AppEntry(path, "Start Menu entry", "", want, repo)
-
-    def app_refresh(path):
-        """Nothing: the Start Menu reads its folder itself."""
+        return ["Exec=" + subprocess.list2cmdline(found["exec"]), f"Icon={found['icon']}"]
 else:
-    LAUNCHER = "install.sh"
-    CTL_NAME = "igorlmctl"
-    LINK_WORD, LINK_DO, LINK_DID = "symlink", "symlink", "symlinked"
-    NOT_A_LINK = "it is not a symlink"
-    LAUNCHER_SHOWN = "./install.sh"
-    WRITES_NEED_MANAGER = False     # a unit is a file: the manager is asked afterwards
-    RELOAD_OK = "systemd re-read the unit files (the units are started by the updater)"
-    RELOAD_SKIPPED = ("IGORLM_SKIP_SERVICES=1 — systemd was not asked to re-read the unit "
-                      "files")
-    RELOAD_FAILED = ("systemctl --user daemon-reload failed: the new unit files are not "
-                     "loaded yet")
     LEGACY_TRAY = True
+    LINK_DO, LINK_DID = "symlink", "symlinked"
+    WRITES_NEED_MANAGER = False     # a unit is a file: the manager is asked afterwards
     PORT_HINT = "ss -ltnp | grep {port}"
     SESSION_OK = "systemd user session"
     SESSION_CLAUDE_ONLY = "no systemd --user session (not needed for --claude-only)"
@@ -586,11 +383,13 @@ else:
     SESSION_MISSING = ("systemd --user session (log in graphically, or: loginctl "
                        "enable-linger $USER)")
     START_NOW = "enable --now"
-    NOT_STARTED = "not started here: --refresh"
-
-    def launcher_argv(root):
-        """The argument vector that runs the installer of the tree at `root`."""
-        return [os.path.join(root, LAUNCHER)]
+    RELOAD_OK = "systemd re-read the unit files (the units are started by the updater)"
+    RELOAD_SKIPPED = ("IGORLM_SKIP_SERVICES=1 — systemd was not asked to re-read the unit "
+                      "files")
+    RELOAD_FAILED = ("systemctl --user daemon-reload failed: the new unit files are not "
+                     "loaded yet")
+    DESKTOP_NO_TIMER = ("desktop host: no timer (the dashboard's Refresh covers it; "
+                        "IGORLM_REPORT_TIMER=on installs it anyway)")
 
     def system_python():
         """The interpreter IgorLM's programs outside the venv run on: /usr/bin/python3, the
@@ -612,19 +411,13 @@ else:
         """None: bash is part of a Linux system and has never been a named prerequisite."""
         return None
 
-    def report_masked(units):
-        """The line for a report refresh the user masked themselves."""
-        folder = os.path.dirname(units[-1].where)
-        return (f"report refresh timer masked by you ({folder}) — left alone (systemctl "
-                f"--user unmask {units[-1].unit} to allow it)")
-
     def _units(repo, unit, names):
-        """One FileUnit per template name; the first is installed under the unit's own
-        name, the others under its stem and their own suffix."""
+        """One FileUnit per template name: each is installed under the unit's stem and the
+        template's own suffix (igorlm-report.timer's service is igorlm-report.service)."""
         out = []
         for name in names:
             installed = _stem(unit) + os.path.splitext(name)[1]
-            out.append(FileUnit(unit if installed == unit else installed, installed,
+            out.append(FileUnit(installed, installed,
                                 template(repo, name).replace(TEMPLATE_ROOT, repo)))
         return out
 
@@ -645,7 +438,7 @@ else:
         cold index build after an update that changed the indexed code, and the installer
         must not wait for it). The lines to print, as (level, text)."""
         service, timer = units[0].unit, units[-1].unit
-        sc.reload_units()
+        sc.reload_manager()
         if not sc.enable_now(timer).ok:
             return [("todo", "could not enable the report timer — try: systemctl --user "
                              f"enable --now {timer}")]
@@ -660,72 +453,11 @@ else:
             ", enable --now the timer and start one catch-up run"
         return "write " + " + ".join(unit.where for unit in units) + how
 
-    def ctl_argv(repo):
-        """The argument vector that runs igorlmctl of the tree at `repo`: the script."""
-        return [os.path.join(repo, "bin", "igorlmctl")]
-
-    def link_text(path):
-        """What the symbolic link `path` names (its own text), or None when `path` is no
-        symbolic link."""
-        try:
-            return os.readlink(path)
-        except OSError:
-            return None
-
-    def link_points_at(path, target, resolve=False):
-        """Whether the link `path` names `target`: by its own text, or with `resolve` by
-        the file it leads to in the end (a checkout linked through a symlinked parent)."""
-        return (os.path.realpath(path) if resolve else link_text(path)) == target
-
-    def link_resolved(path):
-        """The file the link `path` leads to in the end, as far as it exists; "" when a
-        folder on the way is missing (`readlink -f`)."""
-        found = os.path.realpath(path)
-        return found if os.path.isdir(os.path.dirname(found)) else ""
-
-    def link_write(path, target):
-        """Point the link `path` at `target`, replacing a link or a file of that name
-        (`ln -sfn`). OSError."""
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        if os.path.lexists(path):
-            os.unlink(path)
-        os.symlink(target, path)
-
-    def _unit_names_tree(path, tree):
-        """Whether an absolute word of the unit file's ExecStart= or WorkingDirectory= lines
-        resolves into `tree` (canonical). Both sides resolved, with a separator boundary, so
-        a sibling such as <tree>2 never counts and a symlinked spelling does."""
-        for line in _read(path).splitlines():
-            line = line.lstrip()
-            if not line.startswith(("ExecStart=", "WorkingDirectory=")):
-                continue
-            for word in line.partition("=")[2].split():
-                if word[:1] in "-@+!":                   # systemd's ExecStart prefixes
-                    word = word[1:]
-                if not word.startswith("/"):
-                    continue
-                # An interpreter link such as .venv/bin/python resolves out of the tree; its
-                # parent directory still says where it lives.
-                for spelling in (word, os.path.dirname(word)):
-                    if (os.path.realpath(spelling) + "/").startswith(tree + "/"):
-                        return True
-        return False
-
-    def claims(tree):
-        """The unit file (or drop-in), named relative to the unit directory, that still runs
-        the tree `tree`; None when none does."""
-        folder = os.path.join(home(), ".config", "systemd", "user")
-        for unit in (sc.daemon_unit(), sc.balancer_unit()):
-            drop_ins = os.path.join(folder, unit + ".d")
-            try:
-                extra = sorted(n for n in os.listdir(drop_ins) if n.endswith(".conf"))
-            except OSError:
-                extra = []
-            for rel in [unit] + [os.path.join(unit + ".d", n) for n in extra]:
-                path = os.path.join(folder, rel)
-                if os.path.isfile(path) and _unit_names_tree(path, tree):
-                    return rel
-        return None
+    def report_masked(units):
+        """The line for a report refresh the user masked themselves."""
+        folder = os.path.dirname(units[-1].where)
+        return (f"report refresh timer masked by you ({folder}) — left alone "
+                f"({sc.unmask_text(units[-1].unit)} to allow it)")
 
     def on_path(directory, env=None):
         """Whether `directory` is one of PATH's folders, as text."""
@@ -737,50 +469,21 @@ else:
         return ("add it: echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> ~/.bashrc (then "
                 "restart your shell)")
 
-    def desktop_session():
-        """None: Linux keeps no such fact for a process; the environment decides."""
-        return None
-
-    DESKTOP_NO_TIMER = ("desktop host: no timer (the dashboard's Refresh covers it; "
-                        "IGORLM_REPORT_TIMER=on installs it anyway)")
-
     def enable_ansi():
         """Nothing: a Linux terminal draws ANSI colours."""
 
-    def _entry_write(path, want):
-        _write(path, want + "\n")
+    def entry_current(path, template_text, marks):
+        """Whether the desktop entry at `path` is the template's text with its placeholders
+        filled in (the whole text, trailing line breaks aside: a change of any key of the
+        template makes the entry out of date)."""
+        want = launchers.rendered(template_text, marks).rstrip("\n")
+        return os.path.isfile(path) and _read(path).rstrip("\n") == want
 
-    def _entry_read(path):
-        try:
-            with open(path, encoding="utf-8", errors="replace") as f:
-                return f.read().rstrip("\n")
-        except OSError:
-            return None
+    def entry_foreign(path, repo):
+        """Whether a desktop entry is there that does not point into the tree `repo`."""
+        return os.path.isfile(path) and not points_into(_read(path), repo)
 
-    def _entry_into(path, repo):
-        return (repo + "/") in _read(path)
-
-    def _entry_shows(path):
+    def entry_shows(path):
+        """The installed entry's lines that say what it starts."""
         return [line for line in _read(path).splitlines()
                 if line.startswith(("Exec=", "Icon="))]
-
-    def app_launcher(repo):
-        """The app-grid entry that opens IgorLM from the tree at `repo`, rendered from
-        assets/igorlm.desktop.in: the one template, which `igorlmctl launcher` renders the
-        same way (the "up to date" check compares text, so two copies drifted)."""
-        path = os.path.join(home(), ".local", "share", "applications", "igorlm.desktop")
-        source = os.path.join(repo, "assets", "igorlm.desktop.in")
-        want = _read(source).replace(TEMPLATE_ROOT, repo).rstrip("\n")
-        problem = "" if want else (f"app-grid launcher template missing ({source}): git -C "
-                                   f"{repo} checkout -- assets")
-        return AppEntry(path, "app-grid launcher", problem, want, repo)
-
-    def app_refresh(path):
-        """Tell the desktop its entries changed, where it has the tool for that."""
-        tool = hosttools.on_path("update-desktop-database")
-        if tool:
-            subprocess.run([tool, os.path.dirname(path)], stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-
-
-EXECUTABLE_BITS = hostfiles.MODES_ENFORCED    # whether a script starts by its execute bit
