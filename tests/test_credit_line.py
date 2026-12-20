@@ -8,9 +8,12 @@ Settings page carried it first (settings_page.html's footer); D-8 adds one line 
 line lives in server.doctor()).
 
 How each surface is checked, without touching the live stack:
-  * status: the REAL bin/igorlmctl, copied into a temp checkout and run with a temp HOME and
-    a PATH of harmless tools only (no systemctl, claude, curl, ss, git or python3), so none of
-    its probes can reach the user's units, LM Studio, the balancer or the daemon.
+  * status: the REAL command (igorlm/ctl.py behind this system's launcher,
+    tests/ctl_fixture.py), deployed into a temp checkout and run with a temp HOME and a sealed
+    PATH (the system Python it runs on, and no systemctl, schtasks, claude, curl or git), so
+    it can reach neither the user's units nor Claude Code nor LM Studio. Two of its probes
+    are the command's own code and only read: the system's table of listening sockets (is
+    anything on the daemon's port) and one GET of the balancer's /status on loopback.
   * doctor: server.py's syntax tree. Running doctor() probes LM Studio and the balancer, and
     the stand-ins that would avoid that are not approved for this change, so the test pins the
     shape instead: doctor() has one return, and the credit is appended just before it, after
@@ -26,7 +29,6 @@ Run: python3 tests/test_credit_line.py
 """
 import ast
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -34,7 +36,8 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 CREDIT_TEXT = "IgorLM, created by Blake Azuela"       # the author credit, verbatim
-CTL = os.path.join(ROOT, "bin", "igorlmctl")
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import ctl_fixture  # noqa: E402
 SERVER = os.path.join(ROOT, "igorlm", "server.py")
 CREDIT_PY = os.path.join(ROOT, "igorlm", "credit.py")
 SETTINGS_PAGE = os.path.join(ROOT, "igorlm", "settings_page.html")
@@ -46,9 +49,6 @@ CREDIT_MARKER = "{{CREDIT}}"
 # carries the credit on purpose and is not a definition site.
 SOURCE_DIRS = ("igorlm", "bin", "lib")
 SOURCE_FILES = ("install.sh",)
-# What igorlmctl's preamble and do_status need to run at all; nothing here can reach a
-# service. Every probe do_status makes (systemctl, claude, ss, curl, python3, git) is absent.
-HARMLESS_TOOLS = ("dirname", "readlink", "mktemp", "rm", "cat", "tr", "head", "grep")
 
 
 def parse(path):
@@ -98,25 +98,20 @@ def source_files():
 
 
 def run_status(tmp, with_credit=True):
-    """`igorlmctl status` from a temp copy of the real script (and, unless `with_credit` is
-    False, of igorlm/credit.py, which status reads), isolated as the docstring says."""
+    """`igorlmctl status` from a temp tree holding the real command (and, unless `with_credit`
+    is False, igorlm/credit.py, which status reads), isolated as the docstring says. Every
+    program do_status would start (systemctl or schtasks, claude, git) is absent from the
+    sealed PATH, and the modules it asks for the dashboard's address and the footer are not
+    in the tree."""
     work = os.path.join(tmp, "work")
-    os.makedirs(os.path.join(work, "bin"))
-    shutil.copy2(CTL, os.path.join(work, "bin", "igorlmctl"))
-    if with_credit:
-        os.makedirs(os.path.join(work, "igorlm"))
-        shutil.copy2(CREDIT_PY, os.path.join(work, "igorlm", "credit.py"))
-    tools = os.path.join(tmp, "bin")
-    os.makedirs(tools)
-    for tool in HARMLESS_TOOLS:
-        found = shutil.which(tool)
-        assert found, f"{tool} is not installed"
-        os.symlink(found, os.path.join(tools, tool))
+    ctl_fixture.deploy(work)
+    if not with_credit:
+        os.remove(os.path.join(work, "igorlm", "credit.py"))
     home = os.path.join(tmp, "home")
-    os.makedirs(home)
-    r = subprocess.run([os.path.join(work, "bin", "igorlmctl"), "status"], cwd=work,
-                       env={"PATH": tools, "HOME": home, "IGORLM_SKIP_SERVICES": "1"},
-                       capture_output=True, text=True, timeout=60)
+    r = subprocess.run(ctl_fixture.argv(work, "status"), cwd=work,
+                       env=ctl_fixture.env(home, ctl_fixture.sealed_path(tmp)),
+                       capture_output=True, text=True, encoding="utf-8", timeout=60,
+                       stdin=subprocess.DEVNULL)
     return r.returncode, r.stdout, r.stderr
 
 

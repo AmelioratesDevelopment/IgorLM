@@ -9,17 +9,12 @@
 # One suite name per line. Recorded 2026-12-19 against 0.10.0 plus the host layer.
 test_balancer_no_engine
 test_balancer_reach
-test_bench_cli   # two cases left: they run bin/igorlmctl, which calls python3
-test_bench_corpus   # one case left: t6 runs bin/igorlmctl, which calls python3
 test_bench_engine   # one case left: tm3 (the real server's locate answer in a staged worker)
-test_bench_regrade   # two cases left: rg8 and rg10 run bin/igorlmctl, which calls python3
 test_catalog   # three cases left: they spawn /usr/bin/python3 (t_09, t_09b, t_28)
 test_catalog_api
 test_catalog_jobs
 test_context_fit
 test_context_overflow
-test_credit_line
-test_ctl_link
 test_daemon_budget
 test_daemon_selection
 test_dashboard_api
@@ -39,15 +34,11 @@ test_export_public
 test_gather_directories
 test_history_scan
 test_history_scan_api
-test_igorlmctl_help
-test_igorlmctl_release
-test_igorlmctl_update
 test_index_rebuild
 test_install_check
 test_install_probe
 test_install_release
 test_launch   # two cases left: a release layout's path forms (rt03, fr15)
-test_launch_entry
 test_launch_execute
 test_ledger_stats
 test_ledger_telemetry   # passes since run_and_digest and search work here, but 1 run of 6 was 29/30
@@ -55,8 +46,6 @@ test_lmstudio_api
 test_lmstudio_power
 test_model_profiles
 test_model_selection
-test_performance   # one case left: t28 runs bin/igorlmctl, which calls python3
-test_performance_refresh   # one case left: t20 runs bin/igorlmctl, which calls python3
 test_product_name
 test_profiles_api
 test_profiles_routes
@@ -71,8 +60,6 @@ test_release_update
 test_run_tests_runner
 test_scan_cadence
 test_settings_api
-test_settings_tabs
-test_settings_tui_pty
 test_setup_actions
 test_setup_api
 test_setup_cli
@@ -83,7 +70,6 @@ test_tier_installer
 test_tier_report
 test_transcripts
 test_tray_removal
-test_tui_cli
 test_update_job
 test_update_result
 test_version

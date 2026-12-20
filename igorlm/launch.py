@@ -34,7 +34,8 @@ A flock on <state>/launch.lock makes a double-click serial: the second launcher 
 first, then only opens the page. A state dir that cannot hold the lock (or the failure page) is
 not mistaken for a busy lock: the launch goes on without it, and the page falls back to the temp
 dir. With no desktop (an ssh session, no display) nothing is opened:
-the URL, or the failure, is printed with the TUI hint, as `igorlmctl settings` does.
+the URL, or the failure, is printed with the way in from another machine (an SSH tunnel) and
+the terminal commands, as `igorlmctl settings` does (igorlm/desktop_rule.py remote_hint).
 
 Stdlib only: it runs on the system python3 with no venv (NFR-4). What differs by operating
 system (the bounded "is the daemon's port up" probe, who this user is) comes from igorlm.hostos,
@@ -83,7 +84,6 @@ PROBE_TIMEOUT_S = 3.0
 POLL_S = 0.5
 ERROR_PAGE_NAME = "launch-error.html"
 LOCK_NAME = "launch"           # statefile.state_lock adds ".lock"
-TUI_HINT = "in this terminal run: igorlmctl tui"
 PREFIX = "igorlm open: "
 INSTALL_FIX = "igorlmctl install --force"             # a checkout's fix (and the fallback)
 RELEASE_FIX = "{installer} --refresh --force"   # a release's: <app>/current/install.sh, quoted
@@ -463,11 +463,21 @@ def _say(out: TextIO, message: str) -> None:
     out.flush()
 
 
-def _show(out: TextIO, target: str, opener: Opener, headless: str | None) -> None:
-    """Open `target`, or with no desktop print it and the TUI hint."""
+def headless_hint(url: str) -> str:
+    """What a host with no desktop is told instead of being shown the page at `url`: the
+    one line of igorlm/desktop_rule.py remote_hint (an SSH tunnel to the daemon's port, and
+    the terminal commands)."""
+    from igorlm import desktop_rule      # where it is used: importing this module stays cheap
+    return desktop_rule.remote_hint(url)
+
+
+def _show(out: TextIO, target: str, opener: Opener, headless: str | None,
+          url: str | None = None) -> None:
+    """Open `target` (the dashboard's address, or the failure page about the dashboard at
+    `url`), or with no desktop print it and headless_hint() for that address."""
     if headless:
         _say(out, target)
-        _say(out, f"no desktop here to open it ({headless}); {TUI_HINT}")
+        _say(out, f"no desktop here to open it ({headless}); {headless_hint(url or target)}")
     else:
         opener(target)
 
@@ -508,9 +518,9 @@ def _fail(out: TextIO, failed: tuple[str, str], url: str, *, state: str, opener:
     page = write_error_page(state, step, detail, url, notes)
     _say(out, f"{detail} ({step})" + (f"; details: {page}" if page else ""))
     if page:
-        _show(out, page, opener, headless)
+        _show(out, page, opener, headless, url)
     elif headless:
-        _say(out, TUI_HINT)
+        _say(out, headless_hint(url))
     return 1
 
 

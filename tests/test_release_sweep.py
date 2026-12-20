@@ -16,8 +16,9 @@ from release_fixture import ROOT  # noqa: E402
 
 PATTERN = re.compile(r"\b(sudo|pkexec|runas)\b|Start-Process\s+[^\n]*-Verb", re.IGNORECASE)
 SWEPT = ("igorlm/release", "tools/release", "lib")
-SWEPT_FILES = ("install.sh", "bin/igorlmctl", "igorlm/update_job.py",
-               "igorlm/update_source.py", "igorlm/update_result.py")
+SWEPT_FILES = ("install.sh", "bin/igorlmctl", "bin/igorlmctl.cmd", "igorlm/ctl.py",
+               "igorlm/ctl_link.py", "igorlm/checkout.py", "igorlm/hostos/launchers.py",
+               "igorlm/update_job.py", "igorlm/update_source.py", "igorlm/update_result.py")
 
 
 def _swept() -> list[str]:

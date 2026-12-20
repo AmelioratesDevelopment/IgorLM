@@ -58,7 +58,7 @@ VENV_SUITES = frozenset({
     "test_capacity_footer", "test_daemon_selection", "test_daemon_budget",
     "test_settings_api", "test_settings_tabs", "test_catalog_api",
     "test_setup_api", "test_setup_cli", "test_setup_actions", "test_bind_refusal",
-    "test_clew_build", "test_settings_client", "test_settings_tui_pty",
+    "test_clew_build", "test_settings_client",
     "test_launch_execute", "test_dashboard_api", "test_dashboard_restart",
     "test_dashboard_autostart", "test_dashboard_power", "test_performance_data",
     "test_history_scan_daemon", "test_history_scan_api", "test_vision_cpu_engine",

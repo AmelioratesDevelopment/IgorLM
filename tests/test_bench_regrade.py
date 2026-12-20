@@ -44,7 +44,6 @@ from igorlm import bench_corpus  # noqa: E402
 from igorlm import bench_grade  # noqa: E402
 from igorlm import bench_run  # noqa: E402
 
-CTL = os.path.join(fx.ROOT, "bin", "igorlmctl")
 CORPUS = bench_corpus.load("0.1")
 TASKS = {t.id: t for t in CORPUS.tasks}
 WS = bench_run.Workspace("/tmp/igorlm-bench-ab12cd/corpus", "/tmp/igorlm-bench-ab12cd/work",

@@ -5,8 +5,8 @@ register row 3.3): igorlm/update_result.py holds the lines, update_job.py reads 
 Pinned:
 
   * T-25  update_job.derive() and answer() over the log of either updater: the git updater's
-          lines (bin/igorlmctl do_update, pinned to update_result's constants by reading the
-          script) and the release updater's (the update_result functions it prints through):
+          lines (igorlm/ctl.py do_update, pinned to update_result's constants by reading its
+          source) and the release updater's (the update_result functions it prints through):
           "updated to <v> (was <v>)", "already current at <v>", and a rollback the user asked
           for are done; "rolled back to <v>: <why>" (an automatic rollback) and "FAILED: <why>"
           are failed with the reason; "REFUSING: <code>: <why>" is refused with the reason,
@@ -31,6 +31,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import bench_fixture as fx  # noqa: E402
+import ctl_fixture  # noqa: E402
 from igorlm import service_control as sc  # noqa: E402
 from igorlm import update_job as uj  # noqa: E402
 from igorlm import update_result as ur  # noqa: E402
@@ -54,19 +55,18 @@ def judged(text: str, status: sc.TransientStatus = NOT_FOUND) -> dict:
     return uj.answer(state, text, UNIT, [])
 
 
-def _script() -> str:
-    with open(os.path.join(ROOT, "bin", "igorlmctl"), encoding="utf-8") as f:
-        return f.read()
-
-
 def t25_the_git_lines_are_update_results_and_the_script_prints_them():
-    script = _script()
+    """`igorlmctl update` (igorlm/ctl.py do_update) prints the git updater's lines from the
+    constants here: the two marks by name, and the two done lines in the shape DONE_RE reads."""
+    body = ctl_fixture.function_source("do_update")
     assert uj.REFUSAL_MARK is ur.GIT_REFUSAL_MARK and uj.FETCH_FAIL_MARK is ur.FETCH_FAIL_MARK
     assert ur.GIT_REFUSAL_MARK.startswith(ur.REFUSED_MARK), ur.GIT_REFUSAL_MARK
-    assert f'log "  {ur.GIT_REFUSAL_MARK}"' in script, "do_update's refusal line changed"
-    assert f'log "  {ur.FETCH_FAIL_MARK} ' in script, "do_update's fetch line changed"
-    assert 'log "  updated (was $(echo "$prev" | cut -c1-7))"' in script, "the done line changed"
-    assert 'log "  already current with $up — nothing to do"' in script, "the current line"
+    assert 'log(f"  {result.GIT_REFUSAL_MARK}")' in body, "do_update's refusal line changed"
+    assert 'log(f"  {result.FETCH_FAIL_MARK} ' in body, "do_update's fetch line changed"
+    assert "from igorlm import update_result as result" in body, "the constants are these"
+    assert 'log(f"  updated (was {previous[:7]})")' in body, "the done line changed"
+    assert 'log(f"  already current with {upstream} — nothing to do")' in body, "the current line"
+    assert "return result.EXIT_REFUSED" in body, "a refusal exits with the refusal code"
     for line in ("  updated (was 1a2b3c4)", "  already current with origin/main — nothing to do"):
         assert ur.DONE_RE.search(line), line
 
@@ -128,9 +128,12 @@ def ec9_one_single_flight_text():
 
 
 def t25_the_git_command_is_unchanged():
-    assert uj.command("/home/u/IgorLM", False) == ["/home/u/IgorLM/bin/igorlmctl", "update"]
-    assert uj.command("/home/u/IgorLM", True) == ["/home/u/IgorLM/bin/igorlmctl", "update",
-                                                    "--stash"]
+    """The checkout's own launcher of the control command, as this system starts it
+    (bin/igorlmctl where a file starts by its `#!` line: the command it has always been)."""
+    launcher = ctl_fixture.launcher("/home/u/IgorLM")
+    assert os.path.basename(launcher) in ("igorlmctl", "igorlmctl.cmd"), launcher
+    assert uj.command("/home/u/IgorLM", False) == [launcher, "update"]
+    assert uj.command("/home/u/IgorLM", True) == [launcher, "update", "--stash"]
 
 
 def t25_the_release_command_runs_the_resolved_version():

@@ -41,6 +41,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
+import ctl_fixture  # noqa: E402
 import desktop_stage  # noqa: E402
 from igorlm.hostos import locks  # noqa: E402
 from igorlm.hostos import tools as hosttools  # noqa: E402
@@ -69,7 +70,6 @@ from igorlm import performance as perf  # noqa: E402
 from igorlm import statefile as sf  # noqa: E402
 
 PERF = os.path.join(ROOT, "igorlm", "performance.py")
-CTL = os.path.join(ROOT, "bin", "igorlmctl")
 TODAY = dt.date.today()
 SECTIONS = ["run", "headline", "claude_use", "igorlm", "overflow", "coverage"]
 LABELLED = ('[engine.local]\nurl = "http://127.0.0.1:1234"\nmodel = "m"\ncontext_budget = 8192\n'
@@ -536,12 +536,12 @@ def t25_new_modules_are_311_stdlib_only_and_none_imports_gtk():
 
 def t28_igorlmctl_lists_and_runs_performance():
     reset()
-    bash = hosttools.bash()                 # igorlmctl is a bash script: started as one
-    h = subprocess.run([bash, CTL, "--help"], capture_output=True, text=True, encoding="utf-8",
-                       timeout=60)
+    # through this system's launcher of the command (tests/ctl_fixture.py)
+    h = subprocess.run(ctl_fixture.argv(ROOT, "--help"), capture_output=True, text=True,
+                       encoding="utf-8", timeout=60)
     assert "igorlmctl performance" in h.stdout, h.stdout
-    r = subprocess.run([bash, CTL, "performance", "--json"], capture_output=True, text=True,
-                       encoding="utf-8", timeout=300, env=dict(os.environ))
+    r = subprocess.run(ctl_fixture.argv(ROOT, "performance", "--json"), capture_output=True,
+                       text=True, encoding="utf-8", timeout=300, env=dict(os.environ))
     assert r.returncode == 0, r.stderr[-2000:]
     assert set(SECTIONS) <= set(json.loads(r.stdout)), r.stdout[:200]
 

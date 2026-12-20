@@ -49,7 +49,10 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
 import bench_fixture as fx  # noqa: E402
+import ctl_fixture  # noqa: E402
 import file_trouble  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
+from igorlm.release import tree as release_tree  # noqa: E402
 
 FILES = st.stage("igorlm-p4-select-")
 LOCAL_URL, TUNNEL_URL = st.closed_url(), st.closed_url()
@@ -856,25 +859,27 @@ def t25_summary_names_the_first_enabled_model_and_the_count():
 
 
 def t4_4_igorlmctl_wrappers():
-    venv = os.path.join(ROOT, ".venv", "bin", "python")
-    if not os.access(venv, os.X_OK):
-        raise fx.Skip("no .venv in this checkout, and igorlmctl runs its Python on "
-                      "./.venv/bin/python")
-    ctl = os.path.join(ROOT, "bin", "igorlmctl")
+    venv = release_tree.venv_python(ROOT)
+    if not hosttools.is_program(venv):
+        raise fx.Skip("no .venv in this checkout, and igorlmctl runs `mode` on its "
+                      f"interpreter ({venv})")
     e = dict(os.environ, IGORLM_BALANCER=CLOSED_BALANCER)
     e.pop("DISPLAY", None)
     e.pop("WAYLAND_DISPLAY", None)
+
+    def ctl(*args):
+        return subprocess.run(ctl_fixture.argv(ROOT, *args), env=e, capture_output=True,
+                              text=True, encoding="utf-8", timeout=60)
     with clean_models():
-        r = subprocess.run([ctl, "models"], env=e, capture_output=True, text=True, timeout=60)
+        r = ctl("models")
         assert r.returncode == 0 and "local" in r.stdout, r
-        r = subprocess.run([ctl, "settings"], env=e, capture_output=True, text=True, timeout=60)
+        r = ctl("settings")
         port = os.environ["IGORLM_DAEMON_PORT"]
         assert r.returncode == 0 and f"http://127.0.0.1:{port}/settings" in r.stdout, r
-        r = subprocess.run([ctl, "reload"], env=e, capture_output=True, text=True, timeout=60)
+        r = ctl("reload")
         assert r.returncode != 0, r
         FILES.write_models(dict(prefill(), version=1))
-        r = subprocess.run([ctl, "mode", "local-only"], env=e, capture_output=True, text=True,
-                           timeout=60)
+        r = ctl("mode", "local-only")
         assert r.returncode != 0 and "routing follows your model list now" in r.stderr, r
 
 

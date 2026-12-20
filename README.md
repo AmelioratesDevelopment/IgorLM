@@ -1076,31 +1076,21 @@ first model (fill-first or least-busy), and shows the calls per engine. The page
 only on loopback, refuses foreign `Host`, `Origin` and cross-site requests, and needs a
 per-page token for every change.
 
-### Settings in a terminal (server-only hosts)
+### Settings on a server-only host
 
-On a server you reach over SSH, with no desktop and no browser, the same Settings run in the
-terminal:
+On a server you reach over SSH, with no desktop and no browser, `igorlmctl settings` and
+`igorlmctl dashboard` print the page's address, open nothing, and say how to reach it.
 
-```bash
-igorlmctl tui            # the four tabs: Models, Model catalog, LM Studio, About
-igorlmctl tui catalog    # open on one tab (models | catalog | lmstudio | about)
-```
-
-It is a thin client of the daemon's Settings API on `127.0.0.1:1236` (or
-`$IGORLM_DAEMON_PORT`), the one the page uses, so every rule about what may be saved stays
-in the daemon. It runs on the system `python3` with no extra packages. Keys need no modifier:
-`1`-`4` pick a tab, Tab moves between the parts of a tab, `?` (or `h`) lists every key, and
-`q` quits, asking first when edits are unsaved. On Models: Up and Down select, `K`/`J` (or
-`[`/`]`) reorder, Space enables, `c` enters a context budget, `a` adds an offered model, Left
-and Right change spread and vision, Enter edits the connection, `t` tests it, `s` saves and
-`R` (or `l`) reloads the saved list. While the daemon is down, every tab says so and retries
-on its own; unsaved edits are kept. `igorlmctl settings` prints a pointer to it on a host
-with no desktop. The Model catalog is view-only here; installing from it is still the page's.
-
-The browser page also works from another machine through an SSH tunnel, with no new code:
+The page works from your own machine through an SSH tunnel, with no new code:
 `ssh -L 1236:127.0.0.1:1236 <server>`, then open `http://127.0.0.1:1236/settings` locally.
 Never widen the daemon's bind (`--host 0.0.0.0`) to reach it remotely: the Settings guard
 trusts the loopback bind, and a remote client could then claim a loopback `Host`.
+
+In the terminal itself, the model list is `igorlmctl models` (order, enable, disable, spread,
+vision, connection, reset: the commands above), the Model catalog is `igorlmctl catalog`, and
+LM Studio's role, the keeper and a hold are `igorlmctl lmstudio`. They talk to the daemon's
+Settings API on `127.0.0.1:1236` (or `$IGORLM_DAEMON_PORT`), the one the page uses, so every
+rule about what may be saved stays in the daemon.
 
 ## `backends.toml`
 
@@ -1399,6 +1389,9 @@ hooks from `~/.claude/settings.json` (backed up first), the install pointer, and
 `~/.local/bin/igorlmctl` link when it points into this install (a link to anything else, or
 a regular file, is kept and named). A later `install.sh` from another place also replaces a
 leftover link into an IgorLM tree that is gone or that no install claims, without `--force`.
+`igorlmctl` runs on the system Python (3.11 or newer), uninstall included: `bin/igorlmctl`
+(and `bin\igorlmctl.cmd` on Windows) only start `igorlm/ctl.py`, the one implementation for
+both systems, and say so when no Python is on `PATH`.
 It prints what it left behind; you'll want to clean that up by hand for a full wipe:
 
 - `~/.config/igorlm/` — your `backends.toml`

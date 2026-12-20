@@ -886,3 +886,284 @@ def _undo(changed: list[str], on: bool, failed: Outcome, platform: str | None) -
     now = "enabled" if on else "disabled"
     return Outcome(False, failed.argv, f"{failed.message}; and {', '.join(stuck)} could not be "
                                        f"changed back, so it is now {now}")
+
+
+# ---- the control command (`igorlmctl`: status, start|stop|restart, logs, update, uninstall) ---
+# What a person at a terminal asks of the units, as against what the daemon asks of them
+# above: these calls wait for the manager, and its own words go to the terminal.
+#
+#   active_text(unit)       `systemctl --user is-active <unit>`: the unit's state, in a word
+#   enabled_text(unit)      `systemctl --user is-enabled <unit>`: its start at login, in a word
+#   control(verb, units)    `systemctl --user start|stop|restart <units...>`, waited for
+#   retire(unit)            `systemctl --user disable --now <unit>`: stopped, and no longer
+#                           started at login (uninstall)
+#   reload_units()          `systemctl --user daemon-reload` after unit files went
+#   unit_path(unit, home)   the unit's file under <home>/.config/systemd/user, or None where
+#                           a unit is no file
+#   masked(path)            whether the user masked that unit (a link to /dev/null)
+#   unmask_text(unit)       how they undo it
+#   follow_log(unit)        `journalctl --user -u <unit> -f` in the foreground
+#
+# On Windows: active_text() and enabled_text() are the task's state and logon trigger in the
+# same words; control() starts through start(), and for stop and restart tells the unit's
+# supervisor and waits until it has done it, as systemctl waits; retire() stops the unit and
+# deletes its task (the task IS the unit file, so unit_path() is None and masked() never
+# true); reload_units() has nothing to do; follow_log() prints the end of the unit's log
+# file and then what is added to it, until interrupted.
+UNIT_DIR = (".config", "systemd", "user")
+JOURNALCTL = "journalctl"
+MASK_TARGET = "/dev/null"
+CONTROL_VERBS = ("start", "stop", "restart")
+CONTROL_TIMEOUT_S = 120.0      # a waited stop: the unit's own stop timeout, then the kill
+SETTLE_S = 30.0                # Windows: how long a queued stop or restart may take
+SETTLE_POLL_S = 0.05
+SETTLE_READS = 10              # how often a state file that cannot be read is read again
+FOLLOW_TAIL_LINES = 10         # what `journalctl -f` shows before it follows
+FOLLOW_POLL_S = 0.25
+MISSING_TOOL = 127             # a shell's exit code for a command that is not there
+
+
+def is_active_argv(unit: str) -> list[str]:
+    """The argv active_text() runs."""
+    return [SYSTEMCTL, "--user", "is-active", unit]
+
+
+def control_argv(verb: str, units: list[str] | tuple[str, ...]) -> list[str]:
+    """The argv control() runs: one call for all `units`, waited for (no --no-block)."""
+    return [SYSTEMCTL, "--user", verb, *units]
+
+
+def retire_argv(unit: str) -> list[str]:
+    """The argv retire() runs."""
+    return [SYSTEMCTL, "--user", "disable", "--now", unit]
+
+
+def follow_log_argv(unit: str) -> list[str]:
+    """The argv follow_log() runs."""
+    return [JOURNALCTL, "--user", "-u", unit, "-f"]
+
+
+def _said(argv: list[str], timeout: float) -> str:
+    """Everything `argv` printed, stdout and stderr together, without its trailing line
+    breaks (a shell's `$(command 2>&1)`); the reason when it could not run."""
+    exe = shutil.which(argv[0])
+    if exe is None:
+        return f"{argv[0]} not found on PATH"
+    try:
+        r = subprocess.run([exe, *argv[1:]], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, text=True, errors="replace",
+                           timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return f"`{' '.join(argv)}` did not finish within {timeout:g} s"
+    except OSError as e:
+        return f"`{' '.join(argv)}` could not run: {e}"
+    return r.stdout.rstrip("\n")
+
+
+def active_text(unit: str, *, platform: str | None = None) -> str:
+    """The unit's state in the manager's word ("active", "inactive", "failed", ...), or the
+    reason it could not be read. Read only."""
+    if _on_tasks(platform):
+        facts = hostservices.facts(unit)
+        return facts.error or facts.state or "unknown"
+    return unsupported_reason(platform) or _said(is_active_argv(unit), SHOW_TIMEOUT_S)
+
+
+def enabled_text(unit: str, *, platform: str | None = None) -> str:
+    """Whether the unit starts at login, in the manager's word ("enabled", "disabled",
+    "not-found", ...), or the reason it could not be read. Read only."""
+    if _on_tasks(platform):
+        login = hostservices.enabled(unit)
+        return login.error or login.state or "unknown"
+    return unsupported_reason(platform) or _said(is_enabled_argv(unit), SHOW_TIMEOUT_S)
+
+
+def _task_view(unit: str):
+    """The supervisor's own account of the task `unit` right now (hostservices.supervise's
+    view of its state file). A file that could not be read this instant (the supervisor was
+    just replacing it) reads as "no record": found is False, which is never an answer."""
+    supervise = hostservices.supervise
+    return supervise.view(supervise.read(hostservices.directory(),
+                                         hostservices.task_name(unit)))
+
+
+def _settled(unit: str, verb: str, before: tuple | None) -> bool:
+    """Whether the task `unit` has done what `verb` asked. A stop: its record says the
+    supervisor has gone (a record must be there: "no record" is a read that failed, since
+    the stop was heard by a supervisor that keeps one). A restart: its command runs as a
+    main process other than the one it had (`before`: that one's pid and start, or None
+    when it could not be read)."""
+    view = _task_view(unit)
+    if verb == "stop":
+        return view.found and not view.live
+    return view.live and view.state == hostservices.supervise.ACTIVE and bool(view.main_pid) \
+        and (view.main_pid, view.since) != before
+
+
+def _running_main(unit: str) -> tuple | None:
+    """(pid, start) of the main process the task `unit` runs now, or None when it runs none
+    (read a few times: one read may fall on the moment the state file is replaced)."""
+    for _ in range(SETTLE_READS):
+        view = _task_view(unit)
+        if view.found:
+            return (view.main_pid, view.since) if view.live and view.main_pid else None
+        time.sleep(SETTLE_POLL_S)
+    return None
+
+
+def _control_task(verb: str, unit: str) -> hostservices.Result:
+    """One task's start, stop or restart, waited for (SETTLE_S at most)."""
+    if verb == "start":
+        return hostservices.start(unit)
+    before = _running_main(unit)
+    result = hostservices.stop(unit) if verb == "stop" else hostservices.restart(unit)
+    if not result.ok or result.message != hostservices.QUEUED:
+        return result
+    deadline = time.monotonic() + SETTLE_S
+    while not _settled(unit, verb, before):
+        if time.monotonic() >= deadline:
+            done = "stopped" if verb == "stop" else "running again"
+            return hostservices.Result(False, result.argv,
+                                       f"{unit} was told to {verb}, but was not {done} "
+                                       f"within {SETTLE_S:g} s")
+        time.sleep(SETTLE_POLL_S)
+    return result
+
+
+def control(verb: str, units: list[str] | tuple[str, ...], *, capture: bool = False,
+            platform: str | None = None) -> tuple[int, str]:
+    """Start, stop or restart `units` and wait for it (`systemctl --user <verb> <units...>`,
+    one call for all of them).
+
+    Returns (exit code, text). With `capture` the text is everything the manager said; without
+    it the manager writes to this process's own stdout and stderr, as a command typed at a
+    terminal does, and the text is "" unless nothing could be run, when it is the reason
+    (exit code MISSING_TOOL).
+
+    Raises:
+        ValueError: `verb` is not one of CONTROL_VERBS.
+    """
+    if verb not in CONTROL_VERBS:
+        raise ValueError(f"not a unit control verb: {verb!r}")
+    if _on_tasks(platform):
+        failed = [f"{unit}: {r.message}" for unit, r in
+                  ((u, _control_task(verb, u)) for u in units) if not r.ok]
+        return (1 if failed else 0), "\n".join(failed)
+    why = unsupported_reason(platform)
+    if why:
+        return MISSING_TOOL, why
+    argv = control_argv(verb, units)
+    exe = shutil.which(argv[0])
+    try:
+        if capture:
+            r = subprocess.run([exe, *argv[1:]], stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                               errors="replace", timeout=CONTROL_TIMEOUT_S)
+            return r.returncode, r.stdout
+        return subprocess.run([exe, *argv[1:]], timeout=CONTROL_TIMEOUT_S).returncode, ""
+    except subprocess.TimeoutExpired:
+        return 1, f"`{' '.join(argv)}` did not finish within {CONTROL_TIMEOUT_S:g} s"
+    except OSError as e:
+        return MISSING_TOOL, f"`{' '.join(argv)}` could not run: {e}"
+
+
+def retire(unit: str, *, platform: str | None = None) -> Outcome:
+    """Stop `unit` and take it out of the login start (`systemctl --user disable --now`). On
+    Windows its task is deleted too, which is that system's unit file. A unit that is not
+    installed is done already there; systemd's complaint about one is in the message."""
+    if _on_tasks(platform):
+        stopped = _control_task("stop", unit)
+        gone = hostservices.unregister(unit)
+        if not stopped.ok and gone.ok:
+            return Outcome(False, tuple(gone.argv), stopped.message)
+        return Outcome(*gone)
+    return _call(retire_argv(unit), CONTROL_TIMEOUT_S, platform)
+
+
+def reload_units(*, platform: str | None = None) -> Outcome:
+    """Make the manager read the unit files again (`systemctl --user daemon-reload`). Task
+    Scheduler holds each task's definition itself: nothing to read again."""
+    argv = [SYSTEMCTL, "--user", "daemon-reload"]
+    if _on_tasks(platform):
+        return Outcome(True, (), "")
+    return _call(argv, ENABLE_TIMEOUT_S, platform)
+
+
+def unit_path(unit: str, home: str | None = None, *, platform: str | None = None) -> str | None:
+    """The file of the user unit `unit` under `home` (default: this user's), whether or not
+    it exists; None where a unit is no file of IgorLM's (Windows: a scheduled task)."""
+    if _tasks(platform):
+        return None
+    return os.path.join(home or os.path.expanduser("~"), *UNIT_DIR, unit)
+
+
+def masked(path: str) -> bool:
+    """Whether the unit file `path` is a mask: the link to /dev/null `systemctl --user mask`
+    makes. A mask is the user's decision and is never written through or removed."""
+    try:
+        return os.path.islink(path) and os.readlink(path) == MASK_TARGET
+    except OSError:
+        return False
+
+
+def unmask_text(unit: str) -> str:
+    """The command that undoes a mask of `unit`, for a message."""
+    return f"{SYSTEMCTL} --user unmask {unit}"
+
+
+def _follow_file(path: str, out) -> int:
+    """Print the last FOLLOW_TAIL_LINES lines of the log file `path` and then what is added
+    to it, until interrupted (exit code 130, a shell's for Ctrl-C). A file that is replaced
+    by a new one (the supervisor moves a full log aside) is followed from its start."""
+    def opened():
+        try:
+            return open(path, "rb")
+        except OSError:
+            return None
+
+    f = opened()
+    try:
+        if f is not None:
+            tail = f.read().splitlines(keepends=True)[-FOLLOW_TAIL_LINES:]
+            out.write(b"".join(tail).decode("utf-8", "replace"))
+            out.flush()
+        while True:
+            chunk = f.read() if f is not None else b""
+            if chunk:
+                out.write(chunk.decode("utf-8", "replace"))
+                out.flush()
+                continue
+            time.sleep(FOLLOW_POLL_S)
+            try:
+                size = os.path.getsize(path)
+            except OSError:
+                size = None
+            if f is None or size is None or size < f.tell():
+                if f is not None:
+                    f.close()
+                f = opened()
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        if f is not None:
+            f.close()
+
+
+def follow_log(unit: str, *, platform: str | None = None, out=None) -> int:
+    """Show the unit's log and keep showing what it adds, in the foreground, until the user
+    interrupts (`journalctl --user -u <unit> -f`). Returns the exit code; when nothing could
+    be run, MISSING_TOOL after the reason went to stderr."""
+    if _on_tasks(platform):
+        return _follow_file(hostservices.log_path(unit), sys.stdout if out is None else out)
+    argv = follow_log_argv(unit)
+    exe = shutil.which(argv[0])
+    if exe is None:
+        print(f"{argv[0]} not found on PATH: {' '.join(argv)}", file=sys.stderr)
+        return MISSING_TOOL
+    try:
+        return subprocess.run([exe, *argv[1:]]).returncode
+    except KeyboardInterrupt:
+        return 130
+    except OSError as e:
+        print(f"`{' '.join(argv)}` could not run: {e}", file=sys.stderr)
+        return MISSING_TOOL

@@ -38,11 +38,13 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
+import ctl_fixture  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
+from igorlm.release import tree as release_tree  # noqa: E402
 
 WANT_IDS = ["S0", "S1a", "S1b"] + [f"S{n}" for n in range(2, 19)]   # S17, S18: the keeper plan
 SUMMARY = os.path.join(".local", "state", "igorlm", "setup-summary.json")
 JOURNAL = os.path.join(".local", "state", "igorlm", "setup-actions.jsonl")
-CTL = os.path.join(ROOT, "bin", "igorlmctl")
 PROMPT = "Run it? [y/N]"
 
 
@@ -254,14 +256,15 @@ def t_s15_fix_for_a_check_with_no_action_refuses_without_asking():
 
 
 def task22_igorlmctl_dispatches_setup():
-    with open(CTL, encoding="utf-8") as f:
+    with open(ctl_fixture.SOURCE, encoding="utf-8") as f:
         text = f.read()
-    assert "setup)" in text and "igorlm.setup_check" in text, "the case arm and the module"
-    assert "igorlmctl setup" in text.split("# Created:")[0], "listed in --help"
+    assert '"setup": do_setup,' in text and '"igorlm.setup_check"' in text, \
+        "the dispatch entry and the module"
+    assert "  igorlmctl setup " in ctl_fixture.help_text(), "listed in --help"
     with Home() as home:
-        r = subprocess.run([CTL, "setup", "--json", "--no-write"], env=_env(home),
-                           capture_output=True, text=True, timeout=120)
-        if os.access(os.path.join(ROOT, ".venv", "bin", "python"), os.X_OK):
+        r = subprocess.run(ctl_fixture.argv(ROOT, "setup", "--json", "--no-write"),
+                           env=_env(home), capture_output=True, text=True, timeout=120)
+        if hosttools.is_program(release_tree.venv_python(ROOT)):
             assert r.returncode == 1, (r.returncode, r.stderr[-400:])
             assert [c["id"] for c in json.loads(r.stdout)["checks"]] == WANT_IDS
         else:                       # this checkout has no venv yet: said plainly, not a crash

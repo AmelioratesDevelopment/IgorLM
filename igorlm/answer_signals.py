@@ -105,10 +105,11 @@ WARNING_PHRASES = (
     (r"\S+ raw line\(s\) not parsed", None),
 )
 # Modules allowed a fully dynamic warning ("⚠ " + text, f"⚠ {text}"), which T-07 cannot
-# check: the cost and effectiveness reports and the routing status. Nowhere else, so answer
-# text stays checked.
+# check: the cost and effectiveness reports, the routing status, and the control command
+# (igorlm/ctl.py: `igorlmctl`'s own lines on a terminal, which are never answer text).
+# Nowhere else, so answer text stays checked.
 DYNAMIC_WARNING_MODULES = frozenset({"cost.py", "effectiveness.py", "routing_mode.py",
-                                     "setting.py"})
+                                     "setting.py", "ctl.py"})
 _WARNING_RES = tuple((re.compile(p, re.I), flag) for p, flag in WARNING_PHRASES)
 
 # An absolute path: `/...` on Linux, `C:\...` (or `C:/...`) on Windows.

@@ -82,6 +82,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
+import ctl_fixture  # noqa: E402
 
 FILES = st.stage("igorlm-dash-update-")
 FILES.write_toml(st.toml_engine("local", st.closed_url(), "test-local-model"))
@@ -423,7 +424,7 @@ def tm9_an_update_runs_in_a_transient_unit_and_ec51_refuses_restart_and_stop():
     unit = payload["unit"]
     assert uj.valid_unit(unit), unit
     log = uj.log_path(STATE_DIR)
-    want = sc.transient_argv(unit, [os.path.join(clone, "bin", "igorlmctl"), "update"],
+    want = sc.transient_argv(unit, [ctl_fixture.launcher(clone), "update"],
                              log_path=log, description=uj.DESCRIPTION,
                              properties=uj.properties(),
                              env=uj.environment(os.environ.get("PATH", ""),
@@ -491,7 +492,7 @@ def fr52_a_refusal_shows_the_files_and_stash_runs_update_stash():
     status, payload = no_token_word(dash.update({"stash": True}))
     assert status == 202, (status, payload)
     last = run_calls()[-1]
-    assert last[-3:] == [os.path.join(clone, "bin", "igorlmctl"), "update", "--stash"], last
+    assert last[-3:] == [ctl_fixture.launcher(clone), "update", "--stash"], last
     assert dash.update_state()["state"] == "running", "the new run's log starts afresh"
 
 

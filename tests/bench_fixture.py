@@ -142,12 +142,11 @@ def home_vars(home):
 
 
 def ctl(*args):
-    """The argv that runs bin/igorlmctl with `args`, the way it is started on every system:
-    by the bash the host layer names (a bare `bash` is the WSL launcher on Windows, and no
-    file is started by its `#!` line there), the script's path as bash takes it."""
-    from igorlm.hostos import tools
-    return [tools.bash() or "bash", tools.slashed(os.path.join(ROOT, "bin", "igorlmctl")),
-            *args]
+    """The argv that runs this checkout's igorlmctl with `args`, the way it is started on
+    this system: through its launcher there (tests/ctl_fixture.py: bin/igorlmctl, or
+    bin\\igorlmctl.cmd where no file is started by its `#!` line)."""
+    import ctl_fixture
+    return ctl_fixture.argv(ROOT, *args)
 
 
 def real_env(home, **extra):

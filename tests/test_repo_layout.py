@@ -271,7 +271,16 @@ STDLIB_GATE_SIDE = ("igorlm/gate_journal.py", "igorlm/view_policy.py",
                     "igorlm/claude_config.py", "igorlm/gates/launch.py",
                     "igorlm/setting.py", "igorlm/statefile.py", "igorlm/clew_state.py",
                     "igorlm/routing_mode.py", "igorlm/backends.py",
-                    "igorlm/gates/clew_gate.py", "igorlm/gates/subagent_brief.py")
+                    "igorlm/gates/clew_gate.py", "igorlm/gates/subagent_brief.py",
+                    # the control command (bin/igorlmctl, bin/igorlmctl.cmd): status, version,
+                    # help and uninstall must work on the system Python where the venv is
+                    # missing or broken, so it and what it imports are stdlib only
+                    "igorlm/ctl.py", "igorlm/ctl_link.py", "igorlm/checkout.py",
+                    "igorlm/desktop_rule.py", "igorlm/update_result.py",
+                    "igorlm/service_control.py", "igorlm/hostos/launchers.py",
+                    "igorlm/hostos/_shortcut.py", "igorlm/hostos/desktop.py",
+                    "igorlm/hostos/terminal.py",
+                    "igorlm/release/layout.py", "igorlm/release/tree.py")
 
 
 def _imported_roots(tree):

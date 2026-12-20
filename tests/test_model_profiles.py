@@ -559,10 +559,13 @@ def t23_the_module_imports_with_no_third_party_package():
 
 
 def t23_igorlmctl_profile_runs_the_module_on_the_system_python():
-    with open(os.path.join(ROOT, "bin", "igorlmctl")) as f:
+    """`igorlmctl profile` (igorlm/ctl.py) runs the module on the system Python, the one the
+    command itself runs on (module_run), with `show` when no word is given."""
+    with open(os.path.join(ROOT, "igorlm", "ctl.py"), encoding="utf-8") as f:
         text = f.read()
-    assert "    profile)   shift; do_profile \"$@\" ;;" in text
-    assert 'python3 -m igorlm.model_profiles "${@:-show}"' in text
+    assert ('    "profile": lambda tree, words: module_run(tree, "model_profiles", '
+            '*(words or ["show"])),') in text
+    assert 'return [sys.executable, "-m", f"igorlm.{module}", *args]' in text
     assert "igorlmctl profile [show [--json] | set <entry> <setting> <value> | reset <entry>]" \
         in text
 

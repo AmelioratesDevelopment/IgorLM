@@ -1292,8 +1292,8 @@ def evaluate(facts: Mapping, system: str) -> dict:
 
 
 def summary(result: Mapping) -> dict:
-    """The ONE setup sentence's numbers (feature_dashboard Task 1.4), which the LM Studio tab,
-    the Home tab and the TUI read instead of counting for themselves.
+    """The ONE setup sentence's numbers (feature_dashboard Task 1.4), which the LM Studio tab
+    and the Home tab read instead of counting for themselves.
 
     Args:
         result: evaluate()'s result (its "checks", "counts", "ready" and, on a view-only host,

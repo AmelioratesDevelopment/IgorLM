@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Tests for bin/igorlm-describe — capture-and-describe glue for GUI checks.
+"""Tests for igorlm-describe (igorlm/describe.py behind bin/igorlm-describe and
+bin/igorlm-describe.cmd) — capture-and-describe glue for GUI checks.
 
 Why this exists (2026-09-01): Kilo's tests launched the Python GUI "to take a look"
 but nothing in that pipeline can see pixels — Kilo's models are text-only and the
@@ -9,18 +10,15 @@ describe_image, so the image never enters an agent's context.
 
 Run: .venv/bin/python tests/test_igorlm_describe.py (from the repo root)
 """
-import importlib.machinery
-import importlib.util
 import os
+import subprocess
 import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_loader = importlib.machinery.SourceFileLoader("igorlm_describe",
-                                                os.path.join(ROOT, "bin", "igorlm-describe"))
-_spec = importlib.util.spec_from_loader("igorlm_describe", _loader)
-md = importlib.util.module_from_spec(_spec)
-_loader.exec_module(md)
+sys.path.insert(0, ROOT)
+from igorlm import describe as md  # noqa: E402
+from igorlm.hostos import launchers  # noqa: E402
 
 
 def usage_without_arguments():
@@ -85,9 +83,23 @@ def printed_text_drops_the_call_id_footer():
         "IGORLM ERROR: no such file", 1)
 
 
+def the_launcher_starts_the_module():
+    """bin/igorlm-describe (or its .cmd where no file starts by a `#!` line) starts
+    igorlm/describe.py on the system Python: --help prints the module's own text, and a
+    missing image is refused before any daemon is asked."""
+    argv = launchers.script_argv(os.path.join(ROOT, "bin", "igorlm-describe"))
+    assert argv, "this system cannot start bin/igorlm-describe"
+    r = subprocess.run([*argv, "--help"], capture_output=True, text=True, encoding="utf-8",
+                       timeout=60, stdin=subprocess.DEVNULL)
+    assert r.returncode == 0 and r.stdout.strip() == md.__doc__.strip(), (r.stdout, r.stderr)
+    r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", timeout=60,
+                       stdin=subprocess.DEVNULL)
+    assert r.returncode == 2 and "igorlm-describe" in r.stderr, (r.returncode, r.stderr)
+
+
 TESTS = [usage_without_arguments, missing_image_fails_loud_without_touching_the_daemon,
          default_question_asks_for_a_description, capture_command_shapes,
-         printed_text_drops_the_call_id_footer]
+         printed_text_drops_the_call_id_footer, the_launcher_starts_the_module]
 
 if __name__ == "__main__":
     failed = 0

@@ -33,6 +33,7 @@ import time
 # package imports below need the repo root on the path (the same shim as cost.py).
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from igorlm import cost  # noqa: E402
+from igorlm import desktop_rule  # noqa: E402
 from igorlm import effectiveness as eff  # noqa: E402
 from igorlm import engine_mix as em  # noqa: E402
 from igorlm import ledger_stats as ls  # noqa: E402
@@ -40,7 +41,6 @@ from igorlm import perf_progress as pp  # noqa: E402
 from igorlm import perf_render as pr  # noqa: E402
 from igorlm import statefile as sf  # noqa: E402
 from igorlm import transcripts as tx  # noqa: E402
-from igorlm.hostos import desktop as hostdesktop  # noqa: E402
 from igorlm.hostos import procs as hostprocs  # noqa: E402
 
 fig = pr.fig
@@ -536,43 +536,17 @@ def _eta(full):
 
 # ---- the headless rule (feature_headless_report_refresh Task 1.1) -----------------------------
 def no_desktop_reason(env: dict | None = None) -> str | None:
-    """Why this process is not on the desktop (so no browser is opened), or None when it is.
-
-    IGORLM_NO_OPEN=1 in `env` comes first: nothing may be opened, whatever the desktop
-    (hostdesktop.switched_off; every test run sets it). Then, where the system itself knows
-    whether this process has a desktop (Windows: its window station, hostdesktop.session),
-    that is the answer and the variables of the environment rule are not read: they do not
-    exist there, and reading them said "no display" on every Windows desktop. Where the
-    system does not know (Linux), the environment decides: environment_desktop_reason()."""
-    forbidden = hostdesktop.switched_off(env)
-    if forbidden:
-        return forbidden
-    on_desktop = hostdesktop.session()
-    if on_desktop is None:
-        return environment_desktop_reason(env)
-    return None if on_desktop else hostdesktop.NO_SESSION
+    """Why this process is not on the desktop (so no browser is opened), or None when it is:
+    igorlm.desktop_rule.no_desktop_reason(), the one rule (IGORLM_NO_OPEN=1 first, then the
+    system's own answer where it has one, else the environment), which `igorlmctl settings`
+    and `igorlmctl headless` follow too."""
+    return desktop_rule.no_desktop_reason(env)
 
 
 def environment_desktop_reason(env: dict | None = None) -> str | None:
-    """The desktop rule over the environment `env` alone (pure): why a process with these
-    variables is not on the desktop, or None when it is.
-
-    The same branches and words as `no_desktop_reason` in bin/igorlmctl, which `igorlmctl
-    headless` exposes and the installer asks; tests pin the two against each other. An ssh
-    session counts as headless unless it plainly sits inside a local graphical login (logind
-    sets XDG_SESSION_TYPE to x11/wayland there, and "tty" for ssh) with a local display."""
-    env = os.environ if env is None else env
-    if not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
-        return "no display here (DISPLAY and WAYLAND_DISPLAY unset)"
-    if not (env.get("SSH_CONNECTION") or env.get("SSH_TTY")):
-        return None
-    session = env.get("XDG_SESSION_TYPE", "")
-    if session in ("x11", "wayland") and (env.get("WAYLAND_DISPLAY")
-                                          or env.get("DISPLAY", "").startswith(":")):
-        return None
-    return (f"this is an ssh session (SSH_CONNECTION/SSH_TTY set, XDG_SESSION_TYPE="
-            f"{session or 'unset'}), not the desktop — even with X forwarding a browser opened "
-            "here is not on the desktop")
+    """The desktop rule over the environment `env` alone (pure):
+    igorlm.desktop_rule.environment_reason()."""
+    return desktop_rule.environment_reason(env)
 
 
 def _why_closed(opts: dict) -> str | None:

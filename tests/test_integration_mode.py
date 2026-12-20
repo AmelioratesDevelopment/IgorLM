@@ -70,7 +70,7 @@ from igorlm.hostos import WINDOWS     # noqa: E402
 
 PY = sys.executable or "python3"
 INSTALL = os.path.join(ROOT, "install.sh")
-CTL = os.path.join(ROOT, "bin", "igorlmctl")
+import ctl_fixture                     # noqa: E402
 HOOKS_LIB = os.path.join(ROOT, "lib", "hooks.sh")
 DOCTRINE_LIB = os.path.join(ROOT, "lib", "doctrine.sh")
 DOCTRINE_SRC = os.path.join(ROOT, "docs", "claude-instructions.md")
@@ -328,15 +328,18 @@ def t3_mode_resolution_and_cli():
 
 def t17_the_pointer_path_has_one_meaning():
     """T-17 (row 1.1, install side): integration's pointer is install.json under
-    briefing_log.state_dir() for the current HOME, and bin/igorlmctl's literal (uninstall
-    removes the pointer without python) names the same file."""
-    from igorlm import briefing_log, integration
+    briefing_log.state_dir() for the current HOME, and the file `igorlmctl uninstall` removes
+    (igorlm/ctl.py pointer_path, which names it without importing the wiring's modules: an
+    uninstall must work in a tree that is only partly there) is the same one, as is the file
+    the link rule reads (igorlm/ctl_link.py pointer_root)."""
+    from igorlm import briefing_log, ctl, ctl_link, integration
     with tempfile.TemporaryDirectory() as home, home_env(home):
         want = os.path.join(briefing_log.state_dir(), "install.json")
         assert integration.pointer_path() == want == paths(home)["pointer"]
-    with open(CTL, encoding="utf-8") as f:
-        lines = [ln for ln in f if ln.startswith("POINTER=")]
-    assert lines == ["POINTER=$HOME/.local/state/igorlm/install.json\n"], lines
+        assert ctl.pointer_path(ctl.Tree(here=ROOT, home=home)) == want
+        integration.write_pointer(ROOT)
+        assert ctl_link.pointer_root(home) == ROOT, "the link rule reads that file"
+    assert "remove_file(pointer)" in ctl_fixture.function_source("do_uninstall")
 
 
 # ---- T-4 / T-5 / T-6: retire and restore ---------------------------------------------------
@@ -611,14 +614,14 @@ def tm2_install_plugin_retires_and_integration_settings_restores():
         assert "doctrine duplicate" in out, out[-2500:]
         write(p["doc"], "# Mine\n\nnotes I keep\n")
         env = clean_env(home, PATH=path, CLAUDE_STUB_LOG=logfile)
-        r = subprocess.run([CTL, "integration", "settings"], capture_output=True, text=True,
-                           timeout=240, env=env)
+        r = subprocess.run(ctl_fixture.argv(ROOT, "integration", "settings"),
+                           capture_output=True, text=True, timeout=240, env=env)
         assert r.returncode == 0, (r.stdout + r.stderr)[-2500:]
         assert mode_of(home) == "settings"
         assert json.loads(read(p["settings"])) == json.loads(installed["settings"])
         assert read(p["doc"]) == installed["doc"]
-        r = subprocess.run([CTL, "integration"], capture_output=True, text=True, timeout=60,
-                           env=env)
+        r = subprocess.run(ctl_fixture.argv(ROOT, "integration"), capture_output=True,
+                           text=True, timeout=60, env=env)
         assert r.returncode == 0 and "settings" in r.stdout, r.stdout + r.stderr
 
 

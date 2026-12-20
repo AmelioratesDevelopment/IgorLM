@@ -3,7 +3,7 @@
 T-31 (FR-20), T-32 (FR-21), the dialog half of FR-14, and FR-18 on the page).
 
   T-31  the old sentence ("never installs or updates LM Studio or its runtimes") appears in no
-        UI or code string and not in the README; the new intro is in the tab, the TUI and the
+        UI or code string and not in the README; the new intro is in the tab and the
         README; first-install guidance still says IgorLM never runs those steps
   T-32  the tab has the LM Studio, Runtimes and Server settings cards with `data-tile`, the
         Runtimes card drills down (#lmstudio/runtimes) through the shared S.drilldown, and it
@@ -22,7 +22,6 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from igorlm import tui_view  # noqa: E402
 
 TAB = os.path.join(ROOT, "igorlm", "settings_panels", "lmstudio.html")
 OLD = re.compile(r"never\s+installs\s+or\s+updates\s+LM\s+Studio", re.I)
@@ -52,7 +51,6 @@ def t31_the_reversal_text_is_everywhere_and_the_old_sentence_nowhere():
         hits.append("README.md")
     assert hits == [], hits
     assert NEW in _flat(_read(TAB)), "the tab's intro"
-    assert NEW in _flat(tui_view.LMSTUDIO_INTRO), "the TUI's intro"
     assert NEW in _flat(_read(os.path.join(ROOT, "README.md"))), "the README"
     assert "IgorLM never runs them" in _flat(_read(TAB)), "first install stays guide-only"
 

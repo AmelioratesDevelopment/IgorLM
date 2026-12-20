@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""feature_settings_tui Phase 1: igorlm/settings_client.py against the REAL daemon.
+"""igorlm/settings_client.py, the Settings API's client for IgorLM's own command-line
+programs, against the REAL daemon.
 
 Covers T-01 (guard-compliant headers), T-02 (the token from the real assembled page), T-03 (no
-proxies), T-04 (a closed port is `down`), T-05 (feature_dashboard T-28: the TUI's tabs are
-model_select.TUI_PANELS, a subset of the page's, with the page's labels; the routes mirror
-settings_page.ROUTES), T-29 (`igorlmctl tui home` is refused with the dashboard hint),
-T-30 (every key path the fixtures use exists in the staged daemon's real payloads), IT-1
+proxies), T-04 (a closed port is `down`), T-05 (the routes mirror settings_page.ROUTES), IT-1
 (bootstrap, GET state and catalog, POST test, POST selection, then a stale POST that gets
 409), IT-2 (a fresh daemon token is refetched once),
 EC-08 (a non-JSON error body maps to "HTTP <status>"), and the approved stand-ins TM-T1 and
@@ -30,14 +28,12 @@ Left out (no approved stand-in can produce it): IT-2's "a second forced 403 is s
 half, which needs a daemon whose page hands out a token its guard refuses.
 
 Run: .venv/bin/python tests/test_settings_client.py (from the repo root)
-     .venv/bin/python tests/test_settings_client.py --capture   (rewrite tests/fixtures/tui)
 """
 import contextlib
 import copy
 import getpass
 import http.server
 import importlib
-import io
 import json
 import os
 import socket
@@ -54,14 +50,14 @@ import balancer_stage as st  # noqa: E402
 
 # The account's own home, whatever HOME says ("~name" asks the system, not the environment).
 REAL_HOME = os.path.expanduser("~" + getpass.getuser())
-FILES = st.stage("igorlm-tui-client-")
+FILES = st.stage("igorlm-settings-client-")
 LOCAL_URL = st.closed_url()
 LOCAL_MODEL, REMOTE_MODEL = "qwen3.6-35b-a3b", "remote-qwen3.6-35b-a3b"
 TWO = (st.toml_engine("local", LOCAL_URL, LOCAL_MODEL, budget=65536)
        + st.toml_engine("remote", LOCAL_URL, REMOTE_MODEL, budget=32768))
 FILES.write_toml(TWO)
-_NOWHERE = os.path.join(tempfile.gettempdir(), "no-such-dir-igorlm-tui-client-test")
-_LMS_HOME = tempfile.mkdtemp(prefix="igorlm-tui-client-lms-home-")
+_NOWHERE = os.path.join(tempfile.gettempdir(), "no-such-dir-igorlm-settings-client-test")
+_LMS_HOME = tempfile.mkdtemp(prefix="igorlm-settings-client-lms-home-")
 os.environ.update({
     "IGORLM_LMS": os.path.join(_NOWHERE, "lms"),
     "IGORLM_NVIDIA_SMI": os.path.join(_NOWHERE, "nvidia-smi"),
@@ -82,13 +78,7 @@ from igorlm import model_select as ms  # noqa: E402
 from igorlm import server  # noqa: E402
 from igorlm import settings_page as sp  # noqa: E402
 import settings_daemon as sd  # noqa: E402
-import tui_fixtures as fx  # noqa: E402
-try:
-    from igorlm import settings_client as sc  # noqa: E402
-    from igorlm import tui_model as tm  # noqa: E402
-except ImportError as _exc:                    # the red phase: every test fails on its own
-    print(f"settings_client not importable: {_exc}")
-    sc = tm = None
+from igorlm import settings_client as sc  # noqa: E402
 
 BAL_SRV, BAL_BASE = st.serve(bal.Handler)
 os.environ["IGORLM_BALANCER"] = BAL_BASE + "/v1"
@@ -157,16 +147,6 @@ def add_mine_b(state):
     return {"version": state["version"],
             "selection": {"connection": sel.get("connection") or {}, "spread": sel["spread"],
                           "vision": sel["vision"], "entries": sel["entries"] + [entry]}}
-
-
-def live_payloads():
-    """The real daemon's three base payloads: the migrated state, the state after a save that
-    added a discovered candidate, and the catalog. Call inside clean()."""
-    migrated = get_json("/settings/api/state")
-    status, out = post_json("/settings/api/selection", add_mine_b(migrated))
-    assert status == 200, (status, out)
-    return {"state_migrated.json": migrated, "state_saved.json": get_json("/settings/api/state"),
-            "catalog.json": get_json("/settings/api/catalog")}
 
 
 @contextlib.contextmanager
@@ -310,60 +290,13 @@ def t04_a_closed_port_is_down():
         assert "not answering" in r.error and str(port) in r.error, r.error
 
 
-# ---- T-05: labels and ids pinned to their single sources ----------------------------------
-def t05_labels_equal_settings_page_panels():
-    """T-28 (feature_dashboard Task 2.1): the TUI's tabs are model_select.TUI_PANELS, each a
-    page tab with the page's label; the page has tabs the TUI does not (Home, Performance)."""
-    assert tuple(i for i, _label in sc.PANELS) == ms.TUI_PANELS, sc.PANELS
-    assert set(ms.TUI_PANELS) <= set(ms.SETTINGS_PANELS), "every TUI tab is a page tab"
-    assert {"home", "performance"} <= set(ms.SETTINGS_PANELS) - set(ms.TUI_PANELS)
-    assert list(sc.PANELS) == [(i, sp.PANEL_LABELS[i]) for i in ms.TUI_PANELS], sc.PANELS
-    assert tm.TABS == sc.PANELS, "the TUI draws exactly its own tabs"
+# ---- T-05: the routes pinned to their single source ----------------------------------------
+def t05_the_routes_mirror_the_pages():
     # The report route is a framed page whose 404 means "no report yet": the client never asks
     # for it, so a 404 there is not taken for another service.
     assert set(sc.ROUTES) == set(sp.ROUTES) - {sp.REPORT_PATH}, (sc.ROUTES, sp.ROUTES)
     assert set(sc.API_ROUTES) == set(sp.ROUTES) - set(sp.PAGE_PATHS) - {sp.REPORT_PATH}
     assert set(sc.PAGE_PATHS) == set(sp.PAGE_PATHS) == {"/settings", "/dashboard"}
-
-
-# ---- T-29 (feature_dashboard Task 2.1): `igorlmctl tui` keeps to the TUI's tabs -----------
-def _tui(*argv):
-    """settings_tui.main(argv): (exit code, stderr). A refusal returns before curses starts."""
-    from igorlm import settings_tui
-    err = io.StringIO()
-    with contextlib.redirect_stderr(err):
-        try:
-            code = settings_tui.main(list(argv))
-        except SystemExit as e:              # argparse's own refusals exit
-            code = e.code
-    return code, err.getvalue()
-
-
-def t29_a_dashboard_only_tab_is_refused_with_the_dashboard_hint():
-    for panel in ("home", "performance"):
-        code, err = _tui(panel)
-        assert code == 2, (panel, code, err)
-        assert f"{panel} is on the dashboard only (igorlmctl dashboard {panel})" in err, err
-    code, err = _tui("bogus")
-    assert code == 2 and "bogus" in err, err
-    assert "home" not in err.split("bogus", 1)[1], f"the TUI lists only its own tabs: {err}"
-    from igorlm import settings_tui
-    helptext = settings_tui._parser().format_help()
-    for panel in ms.TUI_PANELS:
-        assert panel in helptext, (panel, helptext)
-    assert "performance" not in helptext, helptext
-
-
-# ---- T-30: the fixtures' key paths exist in the real payloads ---------------------------
-def t30_fixture_key_paths_exist_in_the_real_payloads():
-    with clean():
-        live = live_payloads()
-    known = set().union(*(fx.key_paths(doc) for doc in live.values()))
-    names = sorted(n for n in os.listdir(fx.DIR) if n.endswith(".json"))
-    assert set(fx.BASES) | set(fx.VARIANTS) <= set(names), names
-    for name in names:
-        missing = sorted(fx.key_paths(fx.load(name)) - known)
-        assert not missing, f"{name}: not in the real payloads: {missing[:8]}"
 
 
 # ---- IT-1: the client against the real daemon --------------------------------------------
@@ -384,54 +317,6 @@ def it1_the_client_round_trips_on_the_real_daemon():
         assert stale.status == 409 and not stale.ok and "state" in stale.data, stale
         assert stale.error, "the 409's error text is carried"
         assert client.token_fetches == 1, "one token, reused"
-
-
-# ---- IT-1 (Phase 4) / SC-1: the TUI's reducer saves through the real client ----------------
-def drive(client, s, effects):
-    """Run every request the reducer asks for through the real client, feeding the answers
-    back, until it asks for nothing more."""
-    todo = [e for e in effects if isinstance(e, (tm.Fetch, tm.Post))]
-    while todo:
-        e = todo.pop(0)
-        r = client.post(e.path, e.body) if isinstance(e, tm.Post) else client.get(e.path)
-        s, more = tm.reduce(s, tm.Result(e.rid, r))
-        todo += [m for m in more if isinstance(m, (tm.Fetch, tm.Post))]
-    return s
-
-
-def press(client, s, *keys):
-    for k in keys:
-        s, effects = tm.reduce(s, tm.Key(k))
-        s = drive(client, s, effects)
-    return s
-
-
-def it1_a_reducer_driven_save_then_a_409_after_a_concurrent_save():
-    with clean():
-        client = sc.Client()
-        s, effects = tm.init("models", rows=24, cols=80)
-        s = drive(client, s, effects)
-        assert s.buffer and s.sources["state"].data["source"] == "migrated", s.sources["state"]
-        order = [r["entry"]["name"] for r in s.buffer.rows]
-        s = press(client, s, "tab", "J")
-        assert s.buffer.dirty
-        s = press(client, s, "s")
-        assert not s.buffer.dirty and s.buffer.messages, s.buffer.messages
-        assert s.buffer.messages[0][0] in ("ok", "warn"), s.buffer.messages
-        assert s.sources["state"].data["source"] == "saved"
-        assert [r["entry"]["name"] for r in s.buffer.rows] == [order[1], order[0]] + order[2:]
-        with open(FILES.models, encoding="utf-8") as f:
-            saved = json.load(f)
-        assert [e["name"] for e in saved["entries"]][:2] == [order[1], order[0]], saved
-        other = get_json("/settings/api/state")      # another page saves first
-        status, out = post_json("/settings/api/selection",
-                                {"version": other["version"], "selection": other["selection"]})
-        assert status == 200, out
-        s = press(client, s, "J", "s")
-        (kind, text), = s.buffer.messages
-        assert kind == "err" and text.endswith("This view now shows the current list."), text
-        assert not s.buffer.dirty
-        assert s.sources["state"].data["version"] == out["state"]["version"], "replaced"
 
 
 # ---- IT-2: a restarted daemon's fresh token is refetched once ------------------------------
@@ -487,30 +372,11 @@ def tm_t2_a_foreign_service_is_named():
 
 TESTS = [nfr6_the_suite_is_isolated, t01_headers_for_post_and_get,
          t02_the_token_comes_from_the_real_page, t03_proxies_in_the_environment_are_ignored,
-         t04_a_closed_port_is_down, t05_labels_equal_settings_page_panels,
-         t29_a_dashboard_only_tab_is_refused_with_the_dashboard_hint,
-         t30_fixture_key_paths_exist_in_the_real_payloads,
+         t04_a_closed_port_is_down, t05_the_routes_mirror_the_pages,
          it1_the_client_round_trips_on_the_real_daemon,
-         it1_a_reducer_driven_save_then_a_409_after_a_concurrent_save,
          it2_a_fresh_daemon_token_is_refetched_once, ec08_a_non_json_error_body_is_http_status,
          tm_t1_a_hung_daemon_times_out_as_down, tm_t2_a_foreign_service_is_named]
 
 
-def capture():
-    """Rewrite tests/fixtures/tui from this staged daemon (Task 1.4's one generator), with the
-    throwaway staging paths written as stable placeholders."""
-    with clean():
-        names = fx.write(live_payloads(), {os.path.dirname(FILES.models): "/tmp/igorlm-staged",
-                                           _LMS_HOME: "/tmp/igorlm-lms-home"})
-    print("wrote", ", ".join(names), "in", fx.DIR)
-
-
 if __name__ == "__main__":
-    if "--capture" in sys.argv[1:]:
-        try:
-            capture()
-        finally:
-            DAEMON.stop()
-            BAL_SRV.shutdown()
-    else:
-        st.run(TESTS, cleanup=(DAEMON.stop, BAL_SRV.shutdown))
+    st.run(TESTS, cleanup=(DAEMON.stop, BAL_SRV.shutdown))

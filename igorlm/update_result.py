@@ -1,8 +1,8 @@
 """The outcome vocabulary of both updaters (feature_release_updates FR-13, register row 3.3).
 
-Two producers print these lines: bin/igorlmctl's do_update (git; bash, so it prints the git
-lines literally, and tests/test_update_result.py pins the script's text to the constants here)
-and `python -m igorlm.release` (release; through the functions below). update_job reads them
+Two producers print these lines: `igorlmctl update` on a git checkout (igorlm/ctl.py
+do_update, which prints the marks from the constants here; tests/test_update_result.py pins
+that) and `python -m igorlm.release` (release; through the functions below). update_job reads them
 from update.log, with the exit codes both use (0 done, 2 refused, anything else failed).
 
     done      git "updated (was <sha>)", "already current with <up> — nothing to do";
@@ -27,7 +27,7 @@ FAILED_MARK = "FAILED:"
 # The single-flight refusal of both the dashboard (update_job) and the release updater (EC-9).
 UPDATE_RUNNING = "an update is running"
 
-# ---- the git updater's lines (bin/igorlmctl do_update prints them literally) --------------
+# ---- the git updater's lines (igorlm/ctl.py do_update prints them) --------------------------
 GIT_REFUSAL_MARK = "REFUSING: you have local changes that a pull could clobber:"
 GIT_REFUSAL_REASON = "you have local changes that a pull could clobber"
 GIT_REFUSAL_CODE = "local-changes"

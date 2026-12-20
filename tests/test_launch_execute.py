@@ -13,7 +13,8 @@ page. Pinned:
   * IT-5 current / NFR-7 / T-42 (U-1): with both units active and the daemon answering, only the
     page is opened, in <= 5 s, and nothing is started or restarted although the fake reports the
     units active since just after boot (older than any checkout's code),
-  * EC-12: headless, the URL and the TUI hint are printed and nothing is opened,
+  * EC-12: headless, the URL and the way in from another machine (an SSH tunnel to the
+    daemon's port, and the terminal commands) are printed and nothing is opened,
   * FR-11: a daemon that never answers -> after the (shortened) deadline the failure page is
     written in the staged state dir and opened instead; a failed start -> the failure page names
     that step without waiting out the deadline,
@@ -262,7 +263,8 @@ def ec12_headless_prints_the_url_and_opens_nothing():
     ensure_daemon_up()
     code, opened, text = run(headless="no display here (DISPLAY and WAYLAND_DISPLAY unset)")
     assert code == 0 and opened == [], (code, opened)
-    assert PAGE_URL in text and launch.TUI_HINT in text, text
+    assert PAGE_URL in text and launch.headless_hint(PAGE_URL) in text, text
+    assert f"ssh -L {PORT}:127.0.0.1:{PORT} " in text and "igorlmctl status" in text, text
 
 
 def h2_an_answering_daemon_opens_the_dashboard_despite_a_foreign_unit():

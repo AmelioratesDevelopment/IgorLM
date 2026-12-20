@@ -8,8 +8,8 @@ command now serves a non-interactive caller:
     MIN, built for the same window by the same code (T-01..T-04, EC-01),
   * no browser is opened by a process without a desktop and one is by a process on a
     desktop, on Linux and on Windows, each staged for real (tests/desktop_stage.py); the
-    rule over the environment is the shell's `no_desktop_reason` ported to Python and
-    pinned against it (T-08, T-09),
+    rule is ONE function (igorlm/desktop_rule.py), which `igorlmctl headless` and the
+    report both ask, and the command's answer is put beside the report's (T-08, T-09),
   * `--html` and `--json` work together (T-06) and stdout/exit codes follow one contract
     (T-05, T-07),
   * a whole-run lock on `PATH.lock` with `--wait`: busy exits 3 (T-10..T-12, T-15, EC-02),
@@ -52,6 +52,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
+import ctl_fixture  # noqa: E402
 import desktop_stage  # noqa: E402
 import file_trouble  # noqa: E402
 from igorlm.hostos import locks  # noqa: E402
@@ -548,20 +549,27 @@ PARITY_CASES = [
 
 
 def t09_the_python_rule_and_the_shell_rule_agree():
-    """The rule over the environment (performance.environment_desktop_reason, pure) and
-    bin/igorlmctl's copy give the same verdict and the same words for every case."""
+    """`igorlmctl headless` and the report give the same verdict and the same words for every
+    case: both ask igorlm/desktop_rule.py (the command had a bash copy of the rule over the
+    environment, held equal to performance.environment_desktop_reason by this case). Where
+    the system itself says whether a process has a desktop (Windows), that is the answer for
+    every case, as t09b pins for the report. The opener's switch (IGORLM_NO_OPEN=1, which
+    clean_env sets) is not part of `headless`: it asks about the session, and the installer
+    decides the report timer by it."""
     verdicts = set()
+    seen = desktop_stage.hostdesktop.session()
     for name, extra in PARITY_CASES:
-        r = subprocess.run([hosttools.bash(), CTL, "headless"], capture_output=True, text=True,
+        r = subprocess.run(ctl_fixture.argv(ROOT, "headless"), capture_output=True, text=True,
                            encoding="utf-8", timeout=60, env=clean_env(extra))
-        want = perf.environment_desktop_reason(clean_env(extra))
+        want = perf.environment_desktop_reason(clean_env(extra)) if seen is None else \
+            (None if seen else desktop_stage.hostdesktop.NO_SESSION)
         if want is None:
             assert (r.returncode, r.stdout) == (1, ""), (name, r.returncode, r.stdout)
         else:
             assert r.returncode == 0 and r.stdout == want + "\n", (name, r.returncode, r.stdout,
                                                                     want)
         verdicts.add(want is None)
-    assert verdicts == {True, False}, "the matrix must hold both verdicts"
+    assert verdicts == {True, False} or seen is not None, "the matrix must hold both verdicts"
     assert len(PARITY_CASES) >= 10
 
 
@@ -865,7 +873,10 @@ def t20_the_readme_dashboard_command_works_as_written():
     assert ctl in line, line
     home = os.path.join(SAFE, "readme-home")
     os.makedirs(home)
-    env = clean_env({"HOME": home})
+    # the home, by every variable that names it on this system (Python on Windows reads
+    # USERPROFILE)
+    env = clean_env({"HOME": home, **({"USERPROFILE": home} if "USERPROFILE" in os.environ
+                                      else {})})
     r = subprocess.run([hosttools.bash(), "-c", line], capture_output=True, text=True,
                        encoding="utf-8", timeout=300, env=env)
     assert r.returncode == 0, r.stderr[-1500:]
@@ -878,7 +889,7 @@ def t20_the_readme_dashboard_command_works_as_written():
 
 
 def t21_igorlmctl_documents_the_new_surface():
-    r = subprocess.run([hosttools.bash(), CTL, "--help"], capture_output=True, text=True,
+    r = subprocess.run(ctl_fixture.argv(ROOT, "--help"), capture_output=True, text=True,
                        encoding="utf-8", timeout=60)
     for term in ("headless", "--max-age", "--wait"):
         assert term in r.stdout, f"igorlmctl --help never mentions {term}"

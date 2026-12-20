@@ -11,8 +11,8 @@ Pinned:
     changed files. The untracked files the pull leaves alone are listed before the refusal,
     so they are never among the changed files. The
     fixtures are do_update's literal log lines with `git status --short` lines recorded from a
-    real dirty checkout; a pin checks that bin/igorlmctl still prints those lines, so the
-    parser cannot drift from the script unnoticed,
+    real dirty checkout; a pin checks that `igorlmctl update` (igorlm/ctl.py do_update) still
+    prints those lines, so the parser cannot drift from the command unnoticed,
   * the outcome table (pure): a loaded, active transient unit is running; a loaded, ended one
     is done on exit 0, refused on exit 2 with the refusal in the log, failed otherwise
     (EC-50); a collected unit (LoadState=not-found, as --collect leaves it) is judged from the
@@ -49,8 +49,10 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
+import ctl_fixture  # noqa: E402
 import test_igorlmctl_update as mctl  # noqa: E402  (its real-checkout fixtures, for RT-11)
 from igorlm import service_control as sc  # noqa: E402
+from igorlm import update_result as ur  # noqa: E402
 try:
     from igorlm import update_job as uj    # noqa: E402
 except ImportError as _exc:                # the red phase: every test fails on its own
@@ -142,17 +144,25 @@ def t93_a_rename_and_a_quoted_path_are_kept_whole():
 
 
 def t93_bin_igorlmctl_still_prints_the_lines_the_parser_reads():
-    with open(os.path.join(ROOT, "bin", "igorlmctl"), encoding="utf-8") as f:
-        script = f.read()
-    assert f'log "  {uj.REFUSAL_MARK}"' in script, "do_update's refusal line changed"
-    refusal = script.split(uj.REFUSAL_MARK, 1)
-    assert refusal[1].split("\n", 2)[1].strip() == "printf '%s\\n' \"$blockers\" | sed 's/^/    /'", \
+    """The lines parse_refusal() reads are the ones `igorlmctl update` prints: its code
+    (igorlm/ctl.py do_update) writes the refusal mark from update_result's own constant, the
+    changed-file lines after it (git status --short lines, indented four spaces), the list of
+    untracked files a pull leaves alone BEFORE it, and exits with the refusal code. The real
+    output of a real refusal is parsed in tests/test_igorlmctl_update.py (refused_files)."""
+    body = ctl_fixture.function_source("do_update")
+    mark = 'log(f"  {result.GIT_REFUSAL_MARK}")'
+    assert uj.REFUSAL_MARK is ur.GIT_REFUSAL_MARK and body.count(mark) == 1, \
+        "do_update's refusal line changed"
+    before, after = body.split(mark)
+    assert after.split("\n", 3)[1:3] == ["            for line in blockers:",
+                                         '                log("    " + line)'], \
         "the changed-file lines (git status --short format, indented four spaces) changed"
-    assert 'log "  left alone (untracked' in refusal[0][-600:], \
+    assert 'log("  left alone (untracked' in before[-600:], \
         "the untracked files a pull leaves alone are listed BEFORE the refusal, never in it"
-    assert 'log "  updated (was ' in script, "do_update's last line changed"
-    assert 'log "  already current with $up — nothing to do"' in script
-    assert "return 2" in script.split(uj.REFUSAL_MARK, 1)[1][:400], "the refusal exits 2"
+    assert 'log(f"  updated (was {previous[:7]})")' in body, "do_update's last line changed"
+    assert 'log(f"  already current with {upstream} — nothing to do")' in body
+    assert "return result.EXIT_REFUSED" in after[:500] and ur.EXIT_REFUSED == 2, \
+        "the refusal exits 2"
 
 
 # ---- the outcome table (pure) -----------------------------------------------------------------
@@ -225,8 +235,10 @@ def the_unit_name_and_the_command():
     for bad in ("igorlm.service", "igorlm-update-x; rm -rf ~", "", None, 7,
                 "igorlm-update-20261119-101500 --now"):
         assert not uj.valid_unit(bad), bad
-    assert uj.command(REPO, False) == [f"{REPO}/bin/igorlmctl", "update"]
-    assert uj.command(REPO, True) == [f"{REPO}/bin/igorlmctl", "update", "--stash"]
+    # the checkout's own launcher of the control command, as this system starts it
+    assert uj.command(REPO, False) == [ctl_fixture.launcher(REPO), "update"]
+    assert uj.command(REPO, True) == [ctl_fixture.launcher(REPO), "update", "--stash"]
+    assert os.path.basename(ctl_fixture.launcher(REPO)) in ("igorlmctl", "igorlmctl.cmd")
     assert f"RuntimeMaxSec={uj.LIMIT_S}" in uj.properties(), uj.properties()
     env = uj.environment(path="/usr/bin:/bin", home="/home/u")
     assert env == {"PATH": "/home/u/.local/bin:/usr/bin:/bin", **uj.no_prompt()}, env
@@ -334,16 +346,15 @@ def the_log_read_is_bounded():
 
 # ---- bug_update_fetch_failure: a failed fetch is a failed run (RT-7, RT-11) --------------------
 def rt7_bin_igorlmctl_stops_on_a_failed_fetch_before_reading_the_upstream():
-    with open(os.path.join(ROOT, "bin", "igorlmctl"), encoding="utf-8") as f:
-        script = f.read()
-    body = script.split("\ndo_update() {", 1)[1].split("\n}\n", 1)[0]
-    mark = f'log "  {uj.FETCH_FAIL_MARK} '
-    assert uj.FETCH_FAIL_MARK == "fetch FAILED:" and mark in body, "do_update's fetch line"
-    assert body.index(mark) < body.index("up=$(git_upstream"), \
+    body = ctl_fixture.function_source("do_update")
+    mark = 'log(f"  {result.FETCH_FAIL_MARK} '
+    assert uj.FETCH_FAIL_MARK is ur.FETCH_FAIL_MARK == "fetch FAILED:" and mark in body, \
+        "do_update's fetch line"
+    assert body.index(mark) < body.index("upstream = git_upstream(tree)"), \
         "the fetch is judged before the upstream is read"
-    block = body.split(mark, 1)[1].split("\n")[1].strip()
+    block = body.split(mark, 1)[1].split("\n")[2].strip()
     assert block == "return 1", f"exit 1 right after the fetch FAILED line, not {block!r}"
-    assert "— nothing changed, still at" in body.split(mark, 1)[1].split("\n", 1)[0]
+    assert "— nothing changed, " in body.split(mark, 1)[1].split("\n", 1)[0]
 
 
 def _real_update_output(tmp):
