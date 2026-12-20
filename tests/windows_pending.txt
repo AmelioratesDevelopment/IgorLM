@@ -26,10 +26,6 @@ test_catalog_api
 test_catalog_ctx_variant
 test_catalog_healer
 test_catalog_jobs
-test_clew_build
-test_clew_digest
-test_clew_explore
-test_clew_state
 test_context_fit
 test_context_overflow
 test_cost_scan
@@ -51,8 +47,6 @@ test_eff_classify
 test_eff_events
 test_effectiveness
 test_engine_mix
-test_evidence
-test_evidence_wiring
 test_export_public
 test_gather_directories
 test_history_scan
@@ -76,7 +70,6 @@ test_lmstudio_jobs
 test_lmstudio_launch
 test_lmstudio_owner
 test_lmstudio_power
-test_locate
 test_locate_tool
 test_model_profiles
 test_model_select
@@ -97,8 +90,6 @@ test_release_symlink_identity
 test_release_update
 test_run_tests_runner
 test_scan_cadence
-test_search_hits
-test_search_output
 test_settings_api
 test_settings_client
 test_settings_tabs

@@ -65,6 +65,9 @@ from igorlm import server  # noqa: E402
 from igorlm import answer_signals as sig  # noqa: E402
 from igorlm import evidence as ev  # noqa: E402
 from igorlm import gate_journal as gj  # noqa: E402
+from igorlm.hostos import paths as hostpaths  # noqa: E402
+
+shown = hostpaths.shown     # a path as a block prints it (the path itself on Linux)
 import test_clew_digest as clew_suite  # noqa: E402  (TM-02's stand-ins)
 
 OPEN, CLOSE = ev.OPEN, ev.CLOSE
@@ -359,6 +362,30 @@ def t20_clew_known_paths_are_its_file_fields_only():
     assert time.monotonic() - t0 < 0.5, time.monotonic() - t0
 
 
+def t20b_a_clew_file_field_may_hold_an_escaped_backslash():
+    """The Windows port: a clew that writes a path with backslashes writes them escaped in
+    its JSON (`"file": "src\\\\a.py"`). The field is read with that one escape undone, so
+    the file is quotable; any other escape still disqualifies the field, and a `"file"`
+    quoted inside a JSON string (its quotes escaped) is still never a field. End to end,
+    the cited file verifies when the system takes `src\\a.py` for a path under the root
+    (it does on Windows; on Linux that is one odd file name, which does not exist)."""
+    fed = json.dumps({"file": "src\\a.py", "path": "x/y.c", "odd": {"file": 'q"x.py'},
+                      "body": 'see "file": "hidden\\secret.py" and "path": "p.c"'})
+    assert '"file": "src\\\\a.py"' in fed, fed
+    assert server._clew_files(fed) == ["src\\a.py", "x/y.c"], server._clew_files(fed)
+    with isolated(), tempfile.TemporaryDirectory() as root:
+        os.makedirs(os.path.join(root, "src"))
+        with open(os.path.join(root, "src", "a.py"), "w", encoding="utf-8") as f:
+            f.write("one\ntwo\nthree\n")
+        pack = server._Evidence(True)
+        pack.from_clew(root, fed, "")
+        assert pack.source.known == ["src\\a.py", "x/y.c"], pack.source.known
+        block = pack.block("a.py:2 does it", "stop")
+        taken = os.path.exists(os.path.join(root, "src\\a.py"))
+        assert ("\n✓ src/a.py:1-3\n" in block) == taken, block
+        assert taken or "⚠ unverified a.py:2: " in block, block
+
+
 def rt05_only_the_four_tools_gain_the_evidence_parameter():
     """RT-05: the schema change is exactly `evidence: bool = True` on four tools."""
     tools = {t.name: t.input_schema for t in asyncio.run(server.server.list_tools())}
@@ -384,7 +411,7 @@ def tm01_digest_appends_what_the_model_was_fed_and_the_row_reads_the_body():
         with scripted(reply) as model:
             out = server.digest(paths=[src], question="where is the message built?")
         (row,) = rows(d)
-    want = block(f"✓ {src}:3-7", "3\tline 3", "4\tline 4", '5\tmsg = "IGORLM ERROR: x"',
+    want = block(f"✓ {shown(src)}:3-7", "3\tline 3", "4\tline 4", '5\tmsg = "IGORLM ERROR: x"',
                  "6\t```", "7\tline 7")
     body = sig.strip_footer(out)
     assert body == reply + want, body
@@ -443,7 +470,7 @@ def tm01_search_reads_cited_lines_from_disk_inside_its_targets():
         (row,) = rows(d)
         size = os.path.getsize(row["raw_path"])
     body = sig.strip_footer(out)
-    tail = block(f"✓ {a}:2-11", *(f"{i}\t" + ("needle_x = " if i in (4, 9) else "pad ") + str(i)
+    tail = block(f"✓ {shown(a)}:2-11", *(f"{i}\t" + ("needle_x = " if i in (4, 9) else "pad ") + str(i)
                                   for i in range(2, 12)),
                  "⚠ unverified /etc/passwd:1: not in scope",
                  "⚠ unverified pkg/secret.toml:1: not among the files the model was shown")
@@ -576,6 +603,7 @@ TESTS = [t15_gather_exposes_exactly_the_lines_it_fed,
          t19_the_prompt_sentence_only_when_evidence_is_on,
          buc_d5_digest_tells_the_model_to_copy_paths_from_the_headers,
          t20_clew_known_paths_are_its_file_fields_only,
+         t20b_a_clew_file_field_may_hold_an_escaped_backslash,
          rt05_only_the_four_tools_gain_the_evidence_parameter,
          tm01_digest_appends_what_the_model_was_fed_and_the_row_reads_the_body,
          tm01_digest_off_holdout_and_plain_are_the_shipped_output,

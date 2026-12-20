@@ -18,12 +18,18 @@ clew_explore append the cited lines themselves, read mechanically from the sourc
 pick_arm() decides per call whether evidence is on, off, or held out for the A/B the user
 decided on 2026-10-12. Nothing is kept between calls apart from that A/B's window (NFR-6).
 Stdlib only, and no server import: the suite runs on the system python3.
+
+PATHS ON THE TWO SYSTEMS. A citation is matched to a file as the system compares paths
+(igorlm.hostos.paths: either separator and any letter case on Windows, where a path may also
+start at a drive), and every path a block prints is spelled by hostos.paths.shown: the same
+relative name on both systems, an absolute one that can be pasted into a Read call.
 """
 import os
 from typing import NamedTuple
 
 from igorlm import answer_signals as sig
 from igorlm import holdout
+from igorlm.hostos import paths as hostpaths
 
 # The fence. answer_signals.FENCE_NAMES holds its grammar, and every signal strips it; these
 # literals are what tests/test_answer_signals.py T-07 finds emitted.
@@ -126,29 +132,25 @@ def _next_wanted(ranges, n):
 
 
 def _names(path, token):
-    """True when the normalized `token` names `path`: the same path, or its tail at a `/`."""
-    path = os.path.normpath(path)
-    return (path == token or path.endswith("/" + token)
-            or (os.path.isabs(token) and os.path.abspath(path) == token))
-
-
-def _rooted_tail(path, token):
-    """True when the absolute-looking `token` (`/quarry/orders.py`) is a tail of `path` at
-    a component boundary once its leading separators are dropped. A relative `path` counts
-    as rooted, so `/relay/store.py` names the known path `relay/store.py`."""
-    tail = token.lstrip("/")
-    return bool(tail) and ("/" + os.path.normpath(path)).endswith("/" + tail)
+    """True when the normalized `token` names `path`: the same path, or its tail at a
+    separator, as the system compares paths (hostpaths.names)."""
+    return (hostpaths.names(path, token)
+            or (hostpaths.absolute(token) and hostpaths.same(os.path.abspath(path), token)))
 
 
 def _naming(paths, token):
-    """The `paths` the normalized `token` names (_names). An absolute-looking token that
-    names none of them is tried once more as a rooted tail (bug_bench_unverified_citations
-    Defect A: a model wrote `/quarry/orders.py` for `<corpus>/sources/quarry/orders.py`);
-    the caller still needs exactly one match (_verdict), so a shared tail stays ambiguous."""
+    """The `paths` the normalized `token` names (_names). A token that starts at a root
+    (`/quarry/orders.py`; on Windows also `C:\\quarry\\orders.py`) and names none of them is
+    tried once more without its root, as a tail at a component boundary
+    (bug_bench_unverified_citations Defect A: a model wrote `/quarry/orders.py` for
+    `<corpus>/sources/quarry/orders.py`); a relative path counts as rooted, so
+    `/relay/store.py` names the known path `relay/store.py`. The caller still needs exactly
+    one match (_verdict), so a shared tail stays ambiguous."""
     found = [p for p in paths if _names(p, token)]
-    if found or not os.path.isabs(token):
+    tail = None if found else hostpaths.unrooted(token)
+    if not tail:
         return found
-    return [p for p in paths if _rooted_tail(p, token)]
+    return [p for p in paths if hostpaths.names(p, tail)]
 
 
 class MemoryLines:
@@ -174,8 +176,9 @@ class MemoryLines:
         return got, len(lines), ("eof", total) if total is not None else ("shown", len(lines))
 
     def display(self, key):
-        """The excerpt label: the path as the caller gave it."""
-        return key
+        """The excerpt label: the path as the caller gave it, in the one spelling IgorLM
+        prints (hostpaths.shown)."""
+        return hostpaths.shown(key)
 
 
 def _first_unshown(shown, lo, hi):
@@ -322,14 +325,18 @@ class DiskLines:
 
     def _in_scope(self, real):
         for root in self.roots:
-            rel = os.path.relpath(real, root)
-            if rel != ".." and not rel.startswith(".." + os.sep):
-                return ".git" not in rel.split(os.sep)
+            rel = hostpaths.below(real, root)
+            if rel is not None:
+                return ".git" not in hostpaths.key(rel).split(os.sep)
         return False
 
     def _candidates(self, name):
+        """The paths `name` may mean: itself when it names one place (hostpaths.absolute),
+        else joined to each root. On Windows a path that starts at a separator but at no
+        drive (`\\x`, `/x`) is joined too, which puts it on the root's drive: never on
+        whatever drive the daemon happens to stand on."""
         path = os.path.expanduser(name)
-        if os.path.isabs(path):
+        if hostpaths.absolute(path):
             return [os.path.normpath(path)]
         return [os.path.normpath(os.path.join(base, path)) for base in self.bases]
 
@@ -338,9 +345,9 @@ class DiskLines:
         if self.known is None:
             return True
         if self._known_reals is None:
-            self._known_reals = {os.path.realpath(c) for k in self.known
+            self._known_reals = {hostpaths.key(os.path.realpath(c)) for k in self.known
                                  for c in self._candidates(k)}
-        return real in self._known_reals
+        return hostpaths.key(real) in self._known_reals
 
     def _refusal(self, real):
         """None when `real` may be quoted, else why not. Scope comes first, so a path
@@ -394,13 +401,14 @@ class DiskLines:
         return got, count, limit
 
     def display(self, key):
-        """The excerpt label: the path as resolved, relative to display_base if under it."""
+        """The excerpt label: the path as resolved, relative to display_base if under it,
+        in the one spelling IgorLM prints (hostpaths.shown)."""
         shown = self.shown_as.get(key, key)
         if self.display_base:
-            rel = os.path.relpath(shown, self.display_base)
-            if rel != ".." and not rel.startswith(".." + os.sep):
-                return rel
-        return shown
+            rel = hostpaths.below(shown, self.display_base)
+            if rel is not None:
+                return hostpaths.shown(rel)
+        return hostpaths.shown(shown)
 
 
 # ---- the block ---------------------------------------------------------------------------

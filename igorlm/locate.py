@@ -23,13 +23,15 @@ evidence.BLOCK_LINES lines / BLOCK_CHARS chars; the hit the caps cut names the R
 finishes it), so a "show me the lines" question needs no follow-up Read.
 
 The server (server.locate) is the thin wire: gather or narrow, the model call, the ledger
-row, the journal's cite records. Stdlib only.
+row, the journal's cite records. A hit keeps the fed file's path as its key; what is printed
+is that path in the one spelling IgorLM prints (hostos.paths.shown). Stdlib only.
 """
 import re
 from typing import NamedTuple
 
 from igorlm import answer_signals as sig
 from igorlm import evidence
+from igorlm.hostos import paths as hostpaths
 
 PAD = 2
 WIDE_LINES = 80
@@ -174,7 +176,7 @@ def render(hits, dropped, n_files, excerpt=False):
            ": Read each with offset=START, limit=END-START+1, or call again with "
            "excerpt=True for the text")
     rows = [f"{_n(len(hits), 'range')} in {_n(files, 'file')}{how}"]
-    rows += [f"{h.path}:{h.start}-{h.end}  {h.label or '(no label)'}"
+    rows += [f"{hostpaths.shown(h.path)}:{h.start}-{h.end}  {h.label or '(no label)'}"
              + (" (wide)" if h.wide else "") for h in hits]
     return "\n".join(rows + ([f"({_dropped(dropped)})"] if dropped else []))
 
@@ -210,10 +212,11 @@ def _capped(cut, hits, max_lines, max_chars):
         return None
     i, nxt = cut
     h, rest = hits[i], len(hits) - i - 1
+    path = hostpaths.shown(h.path)
     more = f"; {_n(rest, 'more range')} not excerpted" if rest else ""
     return (f"⚠ evidence capped: the excerpt stops at {max_lines} lines / {max_chars:,} chars"
-            f" — Read {h.path} offset={nxt} limit={h.end - nxt + 1} for the rest of "
-            f"{h.path}:{h.start}-{h.end}{more}")
+            f" — Read {path} offset={nxt} limit={h.end - nxt + 1} for the rest of "
+            f"{path}:{h.start}-{h.end}{more}")
 
 
 def excerpt_block(hits, fed, max_lines=evidence.BLOCK_LINES, max_chars=evidence.BLOCK_CHARS):
@@ -227,11 +230,11 @@ def excerpt_block(hits, fed, max_lines=evidence.BLOCK_LINES, max_chars=evidence.
     lines_left, chars_left = max_lines, max_chars
     for i, h in enumerate(hits):
         body = [f"{n}\t{text}" for n, text in _lines(fed, h.path, h.start, h.end)]
-        head = f"✓ {h.path}:{h.start}-{h.end}"
+        head = f"✓ {hostpaths.shown(h.path)}:{h.start}-{h.end}"
         n = _fit(body, lines_left, chars_left - len(head) - 1)
         if n:
             last = h.start + n - 1
-            rows += [f"✓ {sig.Span(h.path, h.start, last).label}"] + body[:n]
+            rows += [f"✓ {sig.Span(hostpaths.shown(h.path), h.start, last).label}"] + body[:n]
             shown.append((h.path, h.start, last))
             lines_left -= n
             chars_left -= len(head) + 1 + sum(len(r) + 1 for r in body[:n])

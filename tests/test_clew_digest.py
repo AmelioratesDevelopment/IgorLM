@@ -69,6 +69,9 @@ def _write(text):
 os.environ["IGORLM_BACKENDS"] = _write(LOCAL_ONLY_CONFIG)
 from igorlm import answer_signals, server  # noqa: E402
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import unenclosed  # noqa: E402  (a temp directory that lies in no repository)
+
 # A program that exists on every system and that this user may start: it only marks clew as
 # "detected", it is never run as clew. (/bin/sh while IgorLM was Linux-only.)
 AN_EXECUTABLE = sys.executable
@@ -258,8 +261,9 @@ def ungrounded_paths_helper_basics():
 # scripted-`_clew_call` double only: the real `_clew_status` and `clew_state` run.
 
 def tm01_unindexed_root_is_refused_before_any_spawn():
-    """TM-01 (FR-1, FR-3): no status, refresh or query call may reach clew-mcp."""
-    with _Ctx([]) as ctx, tempfile.TemporaryDirectory() as unindexed:
+    """TM-01 (FR-1, FR-3): no status, refresh or query call may reach clew-mcp. The
+    unindexed root lies in no repository (tests/unenclosed.py): it is its own root."""
+    with _Ctx([]) as ctx, unenclosed.tempdir() as unindexed:
         spawned, fresh_calls = [], []
         server._clew_call = lambda root, calls, timeout=120: spawned.append(calls) or []
         server._clew_ensure_fresh = lambda root, wait: fresh_calls.append(root) or ""
@@ -284,7 +288,7 @@ def tm01_unindexed_root_is_refused_before_any_spawn():
 
 def tm02_enrich_never_spawns_for_an_unindexed_root():
     """TM-02 (FR-2): _clew_enrich swallows everything, so only a recorder can prove it."""
-    with _Ctx([]), tempfile.TemporaryDirectory() as unindexed:
+    with _Ctx([]), unenclosed.tempdir() as unindexed:
         spawned = []
         server._clew_call = lambda root, calls, timeout=120: spawned.append(calls) or []
         server._clew_ensure_fresh = CLEW_ENSURE_FRESH          # the REAL one: it spawns

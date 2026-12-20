@@ -16,6 +16,10 @@ Claude reads. Pinned (feature_igorlm_share_boost Phase A):
   feature_offset_gaps_round2 Phase 1: T-1.4 verification, padding and range chars over
         keyword windows (WindowLines), T-1.6 the verbatim excerpt and its caps.
 
+  T-W1  (the Windows port) a range names the fed file as it was given, as IgorLM prints it,
+        or by its name; the hit keeps the fed path (the journal's key) and every printed
+        line carries the one printed spelling, which parses and verifies again.
+
 Real files and literal model answers as input data. Nothing is mocked.
 
 Run: python3 tests/test_locate.py
@@ -30,6 +34,7 @@ sys.path.insert(0, ROOT)
 from igorlm import answer_signals as sig  # noqa: E402
 from igorlm import evidence  # noqa: E402
 from igorlm import locate  # noqa: E402
+from igorlm.hostos import paths as hostpaths  # noqa: E402
 
 LINE_RE = re.compile(r"^/\S+:\d+-\d+  \S.*$")
 
@@ -219,7 +224,32 @@ def t_1_6c_excerpt_off_says_how_to_get_the_text():
     assert none.hits == [] and none.excerpted == [] and "── evidence" not in none.text
 
 
-TESTS = [t_a10_render_is_a_header_and_range_lines_only, t_a11_parse_labels_separators_and_code,
+def t_w1_a_range_names_the_fed_file_in_any_spelling_and_prints_one():
+    """T-W1: on Windows the fed path is `C:\\dir\\app.py` and the printed one `C:/dir/app.py`;
+    on Linux both are the path itself. The same assertions hold on both."""
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(os.path.realpath(d), "src", "app.py")
+        shown = hostpaths.shown(path)
+        fed = fed_of({path: source_lines(40)})
+        text = (f"{path}:10-12 — as given\n{shown}:20-22 — as printed\n"
+                "app.py:30-31 by name\nsrc/app.py:38 by its tail")
+        got = locate.answer(text, fed, max_hits=8, excerpt=True)
+        assert [h.path for h in got.hits] == [path] * 4, "a hit keeps the fed path"
+        rows = got.text.split("\n")
+        assert rows[1:5] == [f"{shown}:8-14  as given", f"{shown}:18-24  as printed",
+                             f"{shown}:28-33  by name", f"{shown}:36-40  by its tail"], rows[:6]
+        assert f"\n✓ {shown}:8-14\n8\tline 8 of the file\n" in got.text, got.text
+        assert got.excerpted[0] == (path, 8, 14), got.excerpted
+        kept, dropped = locate.verify(locate.parse("\n".join(rows[1:5])),
+                                      evidence.MemoryLines(fed))
+        assert dropped == 0 and [(k.path, k.start, k.end) for k in kept] == \
+            [(path, 8, 14), (path, 18, 24), (path, 28, 33), (path, 36, 40)], kept
+        capped = locate.excerpt_block(got.hits, fed, max_lines=3)[0]
+        assert f"— Read {shown} offset=11 limit=4 for the rest of {shown}:8-14" in capped, capped
+
+
+TESTS = [t_w1_a_range_names_the_fed_file_in_any_spelling_and_prints_one,
+         t_a10_render_is_a_header_and_range_lines_only, t_a11_parse_labels_separators_and_code,
          t_1_4d_sparse_answer_verifies_each_span_and_pads_inside_its_window,
          t_1_6b_excerpt_is_verbatim_capped_and_names_the_read,
          t_1_6c_excerpt_off_says_how_to_get_the_text,

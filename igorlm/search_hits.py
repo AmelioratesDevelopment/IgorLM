@@ -21,10 +21,20 @@ FULL raw output (not the model's capped window), under a short model synthesis:
 render() is a pure function of its arguments when given `caps` (else it reads
 IGORLM_SEARCH_BLOCK_CHARS); a cited path is resolved like any path, against HOME and the
 working directory. Stdlib only, and no server import: the suite runs on the system python3.
+
+PATHS ON THE TWO SYSTEMS. The raw output names every path with `/` as its separator on both
+(on Windows search hands the engine `C:/dir`, and the engine joins what it walks with `/`:
+igorlm.hostos.tools.slashed), and parse() reads it that way. A file is one entry however its
+path is spelled, and a cited path is matched to a file as the system compares paths
+(igorlm.hostos.paths.key and names: either separator and any letter case on Windows). Every
+path the block prints is spelled by hostos.paths.shown, so a relative name reads the same on
+both systems (`src/a.py`) and an absolute one can be pasted into a Read call (`C:/repo/a.py`).
 """
 import os
 import re
 from typing import NamedTuple
+
+from igorlm.hostos import paths as hostpaths
 
 CLOSE = "── end hits ──"
 LISTING_ENV = "IGORLM_SEARCH_LISTING"          # 0/false/off/no: search answers as before (FR-11)
@@ -164,9 +174,11 @@ def _is_kind(entry, kind):
 
 def _listing(head):
     """(file names, subdirectory names) of directory `head`, from one scandir; None when it
-    cannot be read."""
+    cannot be read. `head` is what stands before a `/` in a raw line, so it is listed as
+    `head/`: before the first `/` of `C:/x` stands `C:`, which alone would name that drive's
+    current directory, not its top."""
     try:
-        with os.scandir(head or ".") as it:
+        with os.scandir((head if head.endswith("/") else head + "/") if head else ".") as it:
             entries = list(it)
     except OSError:
         return None
@@ -303,6 +315,7 @@ class _Reader:
 
     def __init__(self):
         self.files, self.unparsed, self._names = {}, 0, _Files()
+        self._keys, self._same = {}, {}     # a raw path's file key; one key per file
 
     def read(self, f, cap):
         """Parse the whole lines of binary file `f` within `cap` bytes; the bytes read."""
@@ -322,24 +335,33 @@ class _Reader:
             self.unparsed += 1
             return
         path, is_hit, n, text = got
-        key = os.path.normpath(path)
+        key = self._keys.get(path)
+        if key is None:
+            key = self._keys[path] = self._key(path)
         fh = self.files.get(key)
         if fh is None:
             fh = self.files[key] = FileHits(path)
         fh.add(is_hit, n, _clean(text))
+
+    def _key(self, path):
+        """The key of the file a raw line names: its normalized path, and for a file already
+        seen under another spelling the system takes for the same path (overlapping targets
+        that differ in letter case on Windows), that first one."""
+        key = os.path.normpath(path)
+        return self._same.setdefault(hostpaths.key(key), key)
 
 
 def _zero_targets(targets, files):
     """The targets with no hit file equal to or under them, in the order given (FR-5)."""
     covered = set()
     for key in files:
-        path = os.path.abspath(key)
+        path = hostpaths.key(os.path.abspath(key))
         while path not in covered:
             covered.add(path)
             path, last = os.path.dirname(path), path
             if path == last:
                 break
-    return [t for t in targets if os.path.abspath(t) not in covered]
+    return [t for t in targets if hostpaths.key(os.path.abspath(t)) not in covered]
 
 
 def parse(raw_path, targets=(), cap=None, keep_raw=BLOCK_CHARS, raw_truncated=False):
@@ -380,12 +402,29 @@ class _Cites(NamedTuple):
     ok: int                 # citations that named a hit or a context line
 
 
-def _matching(files, token):
+class _Index:
+    """The files with hits as the system compares paths (hostpaths.key: either separator
+    and any letter case on Windows), made once for all the citations of a block."""
+
+    def __init__(self, files):
+        self.keys = [(k, hostpaths.key(k)) for k in files]     # [(file key, compared path)]
+        self._full = None
+
+    def full(self):
+        """[(file key, its absolute path as compared)], for a citation of an absolute path."""
+        if self._full is None:
+            self._full = [(k, path if hostpaths.absolute(k)
+                           else hostpaths.key(os.path.abspath(k))) for k, path in self.keys]
+        return self._full
+
+
+def _matching(index, token):
     """The keys of the files with hits that a cited path names: the same path, else the
-    files whose path ends with it at a `/`."""
-    want = os.path.normpath(os.path.expanduser(token))
-    same = [k for k in files if k == want or (os.path.isabs(want) and os.path.abspath(k) == want)]
-    return same or [k for k in files if k.endswith("/" + want)]
+    files whose path ends with it at a separator."""
+    want = hostpaths.key(os.path.expanduser(token))
+    same = [k for k, path in (index.full() if hostpaths.absolute(want) else index.keys)
+            if path == want]
+    return same or [k for k, path in index.keys if path.endswith(os.sep + want)]
 
 
 def _nearest(hits, n, context):
@@ -406,10 +445,10 @@ def _cited_hits(fh, span, context):
     return got
 
 
-def _judge(files, span, context):
+def _judge(files, index, span, context):
     """(file key, cited hit lines, why not) for one citation: the lines when the hits
     confirm it, else the reason; the reason is None when it names no file with hits."""
-    keys = _matching(files, span.path)
+    keys = _matching(index, span.path)
     if len(keys) > 1:
         return None, set(), f"ambiguous ({len(keys)} files with hits match)"
     if not keys:
@@ -421,8 +460,9 @@ def _judge(files, span, context):
 def _cite(files, spans, context, mark_foreign):
     """The citations checked against the hit set (FR-8): membership, not existence."""
     cited, bad, foreign, ok = {}, [], [], 0
+    index = _Index(files if spans else ())
     for span in spans:
-        key, got, why = _judge(files, span, context)
+        key, got, why = _judge(files, index, span, context)
         if got:
             cited.setdefault(key, set()).update(got)
             ok += 1
@@ -476,26 +516,34 @@ def _clip_left(text, limit):
 
 
 def _name(path, base):
-    """A path as listed: relative to `base` when under it, printable, its tail kept."""
+    """A path as listed: relative to `base` when under it, in the one spelling IgorLM prints
+    (hostpaths.shown: `/` between its parts on both systems), printable, its tail kept."""
     if base and path.startswith(base + os.sep):
         path = path[len(base) + 1:]
-    return _clip_left(_printable(path), NAME_CHARS)
+    elif base and hostpaths.absolute(path):       # under it in another spelling (Windows)
+        rel = hostpaths.below(path, base)
+        path = rel if rel and rel != os.curdir else path
+    return _clip_left(_printable(hostpaths.shown(path)), NAME_CHARS)
 
 
 def _base(keys):
     """The directory all the paths share, when they are all absolute (the usual case: Claude
-    passes absolute paths); else "", and the paths are shown whole."""
-    if not keys or not all(os.path.isabs(k) for k in keys):
+    passes absolute paths) and share more than a root; else "", and the paths are shown
+    whole (also for files on two drives, which share no directory)."""
+    if not keys or not all(hostpaths.absolute(k) for k in keys):
         return ""
-    base = os.path.commonpath([os.path.dirname(k) for k in keys])
-    return "" if base == os.sep else base
+    try:
+        base = os.path.commonpath([os.path.dirname(k) for k in keys])
+    except ValueError:
+        return ""
+    return "" if os.path.dirname(base) == base else base
 
 
 def _is_log(name):
-    """A log-like file (FR-4), judged on its listed name, so a search inside a `logs/`
-    directory still lists its files' lines."""
+    """A log-like file (FR-4), judged on its listed name (_name: `/` between its parts), so
+    a search inside a `logs/` directory still lists its files' lines."""
     return (name.lower().endswith(LOG_SUFFIXES)
-            or not LOG_DIRS.isdisjoint(os.path.dirname(name).split(os.sep)))
+            or not LOG_DIRS.isdisjoint(name.split("/")[:-1]))
 
 
 def _order(files, cited):
@@ -602,7 +650,7 @@ def _section(fh, name, nums, marks, view):
 
 def _open(hits, base, mode):
     n = len(hits.files)
-    where = f" under {_printable(base)}" if base else ""
+    where = f" under {_printable(hostpaths.shown(base))}" if base else ""
     words = "".join(f" · {w}" for w in mode)
     return f"── hits: {hits.total:,} in {n:,} file{'' if n == 1 else 's'}{where}{words} ──"
 

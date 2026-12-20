@@ -28,6 +28,30 @@ Program version. Windows program files carry a version resource; its FileVersion
 answer. Linux program files state no version, so the answer there is always None and callers
 read the version from wherever that program keeps it.
 
+A path as text. Linux has one separator and compares names byte for byte. Windows takes
+`\\` and `/` alike, ignores letter case, and starts a path at a drive (`C:\\x`) or a share
+(`\\\\server\\share\\x`): there `\\x`, `/x` (the current drive's) and `C:x` depend on where the
+process happens to stand. These functions read the text only; no file is touched, so links and
+short names are not resolved (os.path.realpath first, where they matter):
+
+  key(path)              `path` as this system compares paths: `.`, `..` and doubled separators
+                         folded; on Windows also one separator and one letter case. Two
+                         spellings the system takes for one path have one key.
+  same(a, b)             whether the two spellings name one path (key(a) == key(b))
+  names(path, token)     whether `token` names `path`: the same path, or its last components at
+                         a separator (`sub/a.py` names `/repo/sub/a.py`, never `/repo/xsub/a.py`)
+  absolute(path)         whether `path` names one place wherever the process stands: `/x` on
+                         Linux; `C:\\x`, `C:/x` and a share on Windows. `~` is not expanded.
+  unrooted(path)         `path` without the root it starts at (`/`, `\\`, `C:\\`, `C:`), or None
+                         when it starts at none; `//a/b` is `a/b` on both systems
+  below(path, root)      `path` relative to the directory `root` when it is `root` (".") or
+                         lies below it, else None (also for a path on another drive)
+  shown(path)            the ONE spelling IgorLM prints for a path in an answer: the path as it
+                         is on Linux, and with forward slashes on Windows (`C:/dir/a.py`).
+                         Windows and its programs take that spelling, Claude Code's Read tool
+                         included, so an answer reads the same on both systems and a relative
+                         path in it is the same text on both.
+
 Stdlib only (ctypes on Windows). Nothing is written.
 """
 import os
@@ -177,3 +201,62 @@ else:
     def program_version(path):
         """None: a Linux program file states no version."""
         return None
+
+
+# ---- a path as text -------------------------------------------------------------------------
+_SEPS = os.sep + (os.altsep or "")
+
+
+def key(path):
+    """`path` as this system compares paths (see the module docstring). Text only."""
+    return os.path.normcase(os.path.normpath(path))
+
+
+def same(a, b):
+    """Whether the spellings `a` and `b` name one path on this system."""
+    return key(a) == key(b)
+
+
+def names(path, token):
+    """Whether `token` names `path`: the same path, or its last components at a separator."""
+    path, token = key(path), key(token)
+    return path == token or path.endswith(os.sep + token)
+
+
+def absolute(path):
+    """Whether `path` names one place wherever the process stands (and, on Windows, whatever
+    its current drive is)."""
+    drive, rest = os.path.splitdrive(path)
+    return rest[:1] != "" and rest[0] in _SEPS and (bool(drive) or not WINDOWS)
+
+
+def unrooted(path):
+    """`path` without the root it starts at (leading separators, a drive letter, or both), or
+    None when it starts at none: what is left can be looked for below any directory. Only
+    the text is read, so `//a/b` is `a/b` on both systems (on Windows it could also name a
+    share: its server and share names stay in what is left)."""
+    drive, rest = os.path.splitdrive(path)
+    if drive[1:2] != ":":                   # no drive letter: nothing, or a share's names
+        drive, rest = "", path
+    tail = rest.lstrip(_SEPS)
+    return tail if drive or tail != rest else None
+
+
+def below(path, root):
+    """`path` relative to the directory `root` when it is `root` itself (".") or lies below
+    it, else None. Never raises: a path on another drive is simply not below."""
+    try:
+        rel = os.path.relpath(path, root)
+    except ValueError:
+        return None
+    return None if rel == os.pardir or rel.startswith(os.pardir + os.sep) else rel
+
+
+if WINDOWS:
+    def shown(path):
+        """`path` as IgorLM prints it in an answer: with forward slashes."""
+        return path.replace("\\", "/")
+else:
+    def shown(path):
+        """`path` as IgorLM prints it in an answer: as it is."""
+        return path
