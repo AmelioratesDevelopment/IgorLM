@@ -75,6 +75,8 @@ HOW_TO_GET_A_VENV = (f"set {VENV_ENV}=<venv dir>, or build one: "
                      "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt")
 PENDING_FILE = "windows_pending.txt"     # beside this file: suites not yet passing on Windows
 PENDING_TIMEOUT = 300                    # --pending: a listed suite that hangs still fails
+ACTIONS_ENV = "GITHUB_ACTIONS"           # "true" on a GitHub Actions machine
+ANNOTATION_LINES = 6                     # failing cases named per suite in an annotation
 
 
 class VenvError(Exception):
@@ -200,6 +202,33 @@ def pending_suites(tests_dir: Path, system: str, suites: list[str]) -> frozenset
     return frozenset(names)
 
 
+def annotation(suite: str, output: str, code: int) -> str:
+    """The GitHub Actions error annotation for a failed suite: its first failing cases (the
+    lines starting FAIL or ERROR), else the end of its output. A run's log needs a signed-in
+    reader; its annotations do not, so this is how a failure is read from outside."""
+    lines = [ln.strip() for ln in output.splitlines()]
+    cases = [ln for ln in lines if ln.startswith(("FAIL", "ERROR"))] or [ln for ln in lines if ln]
+    shown = cases[:ANNOTATION_LINES] if cases[:1] and cases[0].startswith(("FAIL", "ERROR")) \
+        else cases[-ANNOTATION_LINES:]
+    text = "\n".join(ln[:300] for ln in shown) or f"exit {code}, no output"
+    escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    return f"::error title={suite} failed (exit {code})::{escaped}"
+
+
+def run_one(python: str, suite: Path, env: dict[str, str]) -> int:
+    """Run one suite and return its exit code. On GitHub Actions its output is also read, so
+    that a failure can be annotated; everywhere else the suite writes straight through."""
+    if env.get(ACTIONS_ENV) != "true":
+        return subprocess.run([python, str(suite)], env=env).returncode
+    p = subprocess.run([python, str(suite)], env=env, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT)
+    output = p.stdout.decode("utf-8", "replace")
+    sys.stdout.write(output)
+    if p.returncode != 0:
+        print(annotation(suite.stem, output, p.returncode))
+    return p.returncode
+
+
 class Tally(NamedTuple):
     """How a run went: how many suites ran, which failed, which venv suites could not run,
     and how many were left out as pending on Windows."""
@@ -229,7 +258,7 @@ def run_suites(suites: list[Path], venv: Venv | None, env: dict[str, str],
             python = str(venv.python)
         print(f"── {name} ({python})")
         ran += 1
-        if subprocess.run([python, str(suite)], env=env).returncode != 0:
+        if run_one(python, suite, env) != 0:
             failed.append(name)
     return Tally(ran, failed, not_run, left_out)
 

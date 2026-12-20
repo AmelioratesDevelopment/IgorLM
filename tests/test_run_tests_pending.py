@@ -129,7 +129,43 @@ def t08_the_shipped_list_names_only_real_suites_and_never_the_host_layers():
         assert must_pass not in pending, f"{must_pass} must pass on Windows"
 
 
-TESTS = [t01_the_list_is_read_on_windows_only, t02_no_list_means_nothing_is_pending,
+def t09_a_failed_suite_is_annotated_on_github_actions_only():
+    """A run's log needs a signed-in reader, its annotations do not: on GitHub Actions a
+    failed suite prints one error annotation naming its failing cases; elsewhere, and for a
+    suite that passes, nothing is added."""
+    body = ('import sys\nprint("PASS a")\nprint("FAIL b: AssertionError: 50% of x")\n'
+            'print("FAIL c: boom")\nsys.exit(1)\n')
+    with tempfile.TemporaryDirectory() as d:
+        _tests, suites = _tree(d, {"test_bad": body, "test_good": PASSING,
+                                   "test_quiet_bad": "import sys\nsys.exit(1)\n"})
+        bad, good, quiet_bad = suites
+        on = dict(os.environ, GITHUB_ACTIONS="true")
+        off = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTIONS"}
+        code, text = _quiet(run_all.run_one, sys.executable, bad, on)
+        assert code == 1, text
+        note = [ln for ln in text.splitlines() if ln.startswith("::error ")]
+        assert note == ["::error title=test_bad failed (exit 1)::"
+                        "FAIL b: AssertionError: 50%25 of x%0AFAIL c: boom"], text
+        assert "PASS a" in text, "the suite's own output is still shown"
+        code, text = _quiet(run_all.run_one, sys.executable, good, on)
+        assert code == 0 and "::error" not in text, text
+        # Off GitHub Actions the suite writes straight to the terminal, so a quiet one is used.
+        code, text = _quiet(run_all.run_one, sys.executable, quiet_bad, off)
+        assert code == 1 and text == "", text
+
+
+def t10_an_annotation_without_failing_cases_shows_the_end_of_the_output():
+    out = "\n".join(f"line {i}" for i in range(20)) + "\nTraceback (most recent call last):\nKeyError: 'x'\n"
+    note = run_all.annotation("test_crash", out, 2)
+    assert note.startswith("::error title=test_crash failed (exit 2)::"), note
+    assert note.endswith("Traceback (most recent call last):%0AKeyError: 'x'"), note
+    assert "line 3%0A" not in note, "only the end is shown"
+    assert run_all.annotation("test_silent", "", 3).endswith("::exit 3, no output")
+
+
+TESTS = [t09_a_failed_suite_is_annotated_on_github_actions_only,
+         t10_an_annotation_without_failing_cases_shows_the_end_of_the_output,
+         t01_the_list_is_read_on_windows_only, t02_no_list_means_nothing_is_pending,
          t03_a_listed_name_that_is_no_suite_is_a_configuration_error,
          t04_a_pending_suite_is_not_run_and_the_verdict_counts_it,
          t05_a_suite_that_is_not_listed_and_fails_still_fails_the_run,
