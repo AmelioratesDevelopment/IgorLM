@@ -864,6 +864,36 @@ def tm01_a_running_engine_is_served_when_a_start_would_be_refused():
             _stop(proc)
 
 
+def fr_the_engine_and_the_weights_are_read_from_the_home_lmstudio_is_found_in():
+    """The own engine's runtimes and weights come from LM Studio's home as lmstudio_locate
+    finds it, not from a literal ~/.lmstudio. Measured 2026-12-20 (Windows 11, LM Studio
+    0.4.32, home named by IGORLM_LMSTUDIO_HOME): the literal read "no llama-server backend
+    installed" and "no local model weights on disk" with both on disk. A models folder moved
+    in LM Studio's own settings is followed too."""
+    with isolated_state() as state, temp_home() as home, tempfile.TemporaryDirectory() as far:
+        rec = os.path.join(state, "rec")
+        os.makedirs(rec)
+        assert server._backend_candidates() == [], "an empty home has no runtime"
+        saved = os.environ.get("IGORLM_LMSTUDIO_HOME")
+        os.environ["IGORLM_LMSTUDIO_HOME"] = os.path.join(far, ".lmstudio")
+        try:
+            binp = _fake_backend(far, "llama.cpp-linux-x86_64-avx2-9.9.8", rec, "usage\n")
+            assert [c.binp for c in server._backend_candidates()] == [binp]
+            assert server._vision_models_dir() == os.path.join(far, ".lmstudio", "models")
+            moved = os.path.join(far, "moved-models")
+            os.makedirs(moved)
+            with open(os.path.join(far, ".lmstudio", "settings.json"), "w",
+                      encoding="utf-8") as f:
+                json.dump({"downloadsFolder": moved}, f)
+            assert server._vision_models_dir() == moved
+        finally:
+            if saved is None:
+                os.environ.pop("IGORLM_LMSTUDIO_HOME", None)
+            else:
+                os.environ["IGORLM_LMSTUDIO_HOME"] = saved
+        assert not os.listdir(home), "nothing was read from or written to the user's home"
+
+
 TESTS = [rt01_argv_gets_the_cpu_hold_flags_the_binary_lists,
          rt02_a_flag_the_binary_does_not_list_is_never_passed,
          rt03_env_hides_cuda_and_vulkan_and_leaves_the_caller_alone,
@@ -893,7 +923,8 @@ TESTS = [rt01_argv_gets_the_cpu_hold_flags_the_binary_lists,
          it04_the_tool_text_for_a_refusal_and_for_any_other_failure,
          it05_doctor_shows_the_host_ram_line,
          rt03_the_stale_size_claim_is_gone,
-         tm01_a_running_engine_is_served_when_a_start_would_be_refused]
+         tm01_a_running_engine_is_served_when_a_start_would_be_refused,
+         fr_the_engine_and_the_weights_are_read_from_the_home_lmstudio_is_found_in]
 
 if __name__ == "__main__":
     failed = 0
