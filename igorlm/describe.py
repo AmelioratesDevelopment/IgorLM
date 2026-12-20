@@ -9,7 +9,8 @@ Usage:
   igorlm-describe <image.png> [question ...]
   igorlm-describe --capture [-w|--window] [-o OUT.png] [question ...]
 
---capture uses gnome-screenshot (-w: the focused window; default: full screen).
+--capture uses gnome-screenshot (-w: the focused window; default: full screen); where that
+tool does not exist (another desktop, Windows) take the screenshot yourself and pass the file.
 Exit: 0 described, 1 failure (loud), 2 usage.
 Created: 2026-09-01
 
@@ -114,7 +115,9 @@ def _capture(out, window):
     if not which("gnome-screenshot"):
         return ("igorlm-describe: gnome-screenshot not installed — "
                 "sudo apt install gnome-screenshot (GNOME's own tool; the only "
-                "non-interactive capture path the Shell trusts on Wayland)")
+                "non-interactive capture path the Shell trusts on Wayland). Where there is "
+                "no gnome-screenshot (another desktop, Windows), take the screenshot with "
+                "the system's own tool and pass the file: igorlm-describe <image.png>")
     r = subprocess.run(_capture_cmd(out, window), capture_output=True, text=True, timeout=30)
     if r.returncode != 0 or not (os.path.isfile(out) and os.path.getsize(out)):
         return (f"igorlm-describe: capture failed (rc={r.returncode}) "

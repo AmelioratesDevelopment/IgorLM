@@ -28,7 +28,7 @@ Whether there is a desktop.
   Linux    the system keeps no such fact for a process: what there is, is the environment
            (DISPLAY, WAYLAND_DISPLAY, the ssh variables, XDG_SESSION_TYPE). session() is
            None there, and the caller's rule over those variables decides
-           (igorlm/performance.py no_desktop_reason, which bin/igorlmctl keeps a copy of).
+           (igorlm/desktop_rule.py, the one rule the report and `igorlmctl` both ask).
   Windows  has none of those variables, so that rule always answered "no display" and no
            report or dashboard was ever opened. The system does keep the fact, and
            hostos.session.desktop() is the host layer's one reading of it: the process is
