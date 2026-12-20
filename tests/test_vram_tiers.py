@@ -26,6 +26,7 @@ sys.path.insert(0, ROOT)
 from igorlm import context_fit  # noqa: E402
 from igorlm import model_profiles  # noqa: E402
 from igorlm import vram_tiers as vt  # noqa: E402
+from igorlm.hostos import shell as hostshell  # noqa: E402
 
 CAP_KEYS = {"tier_gb", "floor_mib", "allowance_mib", "budget_mib", "footprint_peak_mib",
             "headroom_mib", "verdict", "method"}
@@ -145,7 +146,7 @@ def t23_the_stdlib_modules_import_without_site_packages():
             "from igorlm import vram_tiers, context_fit, catalog, model_profiles; "
             "assert vram_tiers.budget_mib(12) == 10649; "
             "assert vram_tiers.coverage(32768)['window_chars'] == 62000")
-    r = subprocess.run(["python3", "-I", "-S", "-c", code, ROOT], capture_output=True,
+    r = subprocess.run([hostshell.PYTHON, "-I", "-S", "-c", code, ROOT], capture_output=True,
                        text=True, timeout=60)
     assert r.returncode == 0, r.stderr
 

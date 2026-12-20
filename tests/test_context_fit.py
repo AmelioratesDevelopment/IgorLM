@@ -192,11 +192,23 @@ COMPAT_FILES = tuple(os.path.join(ROOT, p) for p in (
 
 
 def older_pythons():
-    """Interpreters of 3.11 or 3.12 found on this host (PATH, then uv's managed ones)."""
+    """Interpreters of 3.11 or 3.12 found on this host (PATH, then uv's managed ones) that
+    really start. A name on PATH is not always one: a package manager's launcher for a
+    Python that has since been removed is found by name and runs nothing (seen on a Windows
+    machine, 2026-12-20: "Cannot find file at ...python.exe")."""
     found = [shutil.which(n) for n in ("python3.11", "python3.12")]
     uv = os.path.expanduser("~/.local/share/uv/python")
     found += glob.glob(os.path.join(uv, "cpython-3.1[12]*", "bin", "python3.1[12]"))
-    return sorted({os.path.realpath(p) for p in found if p})
+    return sorted(p for p in {os.path.realpath(p) for p in found if p} if _starts(p))
+
+
+def _starts(python):
+    """Whether `python` runs a program at all."""
+    try:
+        return subprocess.run([python, "-c", "pass"], capture_output=True,
+                              timeout=60).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 OLDER_CHECK = """
