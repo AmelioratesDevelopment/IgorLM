@@ -59,6 +59,7 @@ from igorlm.hostos import procs  # noqa: E402
 from igorlm.hostos import tools  # noqa: E402
 
 WAIT_S = 20
+START_S = 5                     # how long _starts() watches a program it started
 SLEEP_CODE = "import time; time.sleep(120)"
 SLEEP = [sys.executable, "-c", SLEEP_CODE]
 # An expression that starts a sleeping process holding none of its starter's pipes.
@@ -143,9 +144,12 @@ def a_file_that_cannot_be_started_is_no_program():
 
 def _starts(path):
     """Whether the system starts `path` as a program (the process is created; what it then
-    does is not judged)."""
+    does is not judged: one that is still running after a moment was started all the same.
+    A bare Python 3.13 on a hosted Windows runner sat at its prompt for the whole wait)."""
     try:
-        subprocess.run([path], stdin=subprocess.DEVNULL, capture_output=True, timeout=WAIT_S)
+        subprocess.run([path], stdin=subprocess.DEVNULL, capture_output=True, timeout=START_S)
+    except subprocess.TimeoutExpired:
+        return True
     except OSError:
         return False
     return True

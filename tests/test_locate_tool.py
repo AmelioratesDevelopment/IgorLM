@@ -435,7 +435,10 @@ def rtm_01_locate_and_digest_answer_over_a_directory():
     cited line of a file below the directory. No clew is on PATH (clew stays optional)."""
     with tempfile.TemporaryDirectory() as bare, isolated(IGORLM_EVIDENCE_HOLDOUT="0",
                                                           PATH=bare) as home:
-        d = os.path.join(home, "repo")
+        # One spelling of the directory for the tool and for the paths compared with what it
+        # fed: write_lines gives the real path, and a hosted Windows runner's temp folder is
+        # spelled by its short name (C:\Users\RUNNER~1), which the real path is not.
+        d = os.path.join(os.path.realpath(home), "repo")
         write_lines(os.path.join(d, "a.py"), ["def alpha():", "    return 1"])
         b = write_lines(os.path.join(d, "sub", "b.py"), ["def beta():", "    return 2"])
         with scripted(f"{b}:1-2 beta") as model:
