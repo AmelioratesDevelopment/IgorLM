@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Tests for igorlm/service_control.py, the one place that knows systemd (feature_dashboard
-NFR-5): unit_facts(), managed_self(), restart_self() and start().
+NFR-5) and the one interface to IgorLM's services on Linux (systemd) and on Windows (Task
+Scheduler, through igorlm/hostos/services.py): unit_facts(), managed_self(), restart_self(),
+start(), stop_self(), start at login, run_transient().
 
 Pinned:
 
-  * T-24: managed_self() for a process systemd did not start (this test process) is False with
-    a reason; off Linux every function answers "unsupported" and runs nothing,
+  * T-24: managed_self() for a process its service manager did not start (this test process)
+    is False with a reason; on a platform that is not this host's, or that has no service
+    manager IgorLM drives, every function answers "unsupported" and runs nothing,
   * unit_facts() on a unit that does not exist reads as not loaded and not active, and with no
     `systemctl` on PATH it says so instead of raising,
   * parse_show() reads `systemctl show`'s properties: the states that count as active, the
@@ -31,6 +34,28 @@ Pinned:
     and transient_status() of a unit that does not exist (as --collect leaves an ended one)
     reads as not loaded.
 
+On Windows the systemd cases that need the `sh` stand-ins below are skipped, saying why, and
+the SAME interface is run against the real Task Scheduler (WS-1..WS-6, on Linux skipped,
+saying why; tests/service_fixture.py makes and removes the throwaway units, all named
+IgorLM-test-...; tests/test_hostos_services.py covers the supervisor's own promises):
+
+  * WS-1 start at login: start_at_login() is on when both units' tasks have an enabled logon
+    trigger; set_start_at_login() switches both, and a change that fails on the second unit
+    changes the first one back (EC-32),
+  * WS-2 start() runs both units; unit_facts() says loaded, active, the command, the main
+    pid and the start time; managed_self() is True for the unit's main process ASKED FROM
+    INSIDE IT, False for a child of it and for this test process,
+  * WS-3 restart_self() is queued and replaces the main process with its whole tree,
+  * WS-4 stop_self() called from INSIDE the daemon unit stops the balancer unit and then
+    its own, with every process either started (the Windows twin of RT-2 in
+    tests/test_stop_self_systemd.py),
+  * WS-5 run_transient() called from INSIDE the daemon unit: the run outlives a restart and
+    a stop of that unit, transient_status() says active (with or without `.service`), its
+    environment and log are the ones asked for, stop_units() ends it and it then reads
+    "not-found"; a run over RuntimeMaxSec is ended; a property that cannot be kept is
+    refused,
+  * WS-6 manager_environment() is the logon environment.
+
 HERMETIC: the only real `systemctl` calls are the read-only `systemctl --user show` and
 `systemctl --user is-enabled` of a unit name that does not exist (STAGED). No unit is started,
 stopped, restarted, enabled or disabled: the "no systemctl" cases run with PATH set to an empty
@@ -45,7 +70,8 @@ stops; tests/test_stop_self_systemd.py (RT-2, opt-in) covers that on real system
 call exits 0. TM-9, APPROVED by the user 2026-11-19 (feature_dashboard Phase 9 addendum): a fake
 `systemd-run`, an `sh` script first on PATH, that only records its argv and exits 0; the real
 one would start a unit that runs `igorlmctl update`, which the hard rules forbid in tests.
-Nothing else is doubled.
+Nothing else is doubled. The Windows cases double nothing: Task Scheduler, schtasks.exe, the
+supervisor and every process are the real ones.
 
 Run: python3 tests/test_service_control.py
 """
@@ -54,12 +80,30 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bench_fixture as fx  # noqa: E402
+import service_fixture as sf  # noqa: E402
 from igorlm import service_control as sc  # noqa: E402
+from igorlm.hostos import WINDOWS  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
 
 STAGED = "igorlm-test-no-such-unit-sc.service"
 HAVE_SYSTEMCTL = shutil.which("systemctl") is not None
+# A manager that answers here: systemd's systemctl, or Task Scheduler on Windows.
+HAVE_MANAGER = HAVE_SYSTEMCTL or WINDOWS
+# Platforms whose service manager is not this host's: nothing may run for them.
+FOREIGN = ("darwin",) if WINDOWS else ("win32", "darwin")
+NO_SH = ("this case drives the systemd calls with an `sh` script standing in for systemctl "
+         "or systemd-run, found by name on PATH; Windows runs no such script, and its own "
+         "manager is Task Scheduler (the WS cases)")
+
+
+def _needs_sh():
+    if WINDOWS:
+        raise fx.Skip(NO_SH)
 BALANCER_SHOW = """\
 MainPID=4242
 LoadState=loaded
@@ -86,6 +130,7 @@ exit 0
 def rtm1_systemctl(dies_on):
     """RTM-1 first on PATH for the duration; yields a function returning the logged argvs."""
     old_path = os.environ.get("PATH", "")
+    _needs_sh()
     with tempfile.TemporaryDirectory(prefix="igorlm-sc-rtm1-") as d:
         fake, log = os.path.join(d, "systemctl"), os.path.join(d, "argv.log")
         with open(fake, "w") as f:
@@ -141,12 +186,20 @@ def t24_managed_self_is_false_for_a_process_systemd_did_not_start():
     m = sc.managed_self(pid=os.getpid(), unit=STAGED)
     assert m.managed is False, m
     assert m.reason, m
-    if HAVE_SYSTEMCTL:
+    if HAVE_MANAGER:
         assert "not started by " + STAGED in m.reason, m.reason
 
 
+def the_manager_is_this_hosts_or_none():
+    assert sc.manager("linux") == "systemd", "whether or not systemctl answers right now"
+    assert sc.manager("darwin") is None
+    assert sc.manager("win32") == ("task-scheduler" if WINDOWS else None), \
+        "Windows named from another host has no manager this code can drive"
+    assert sc.manager() == ("task-scheduler" if WINDOWS else sc.manager(sys.platform))
+
+
 def t24_off_linux_everything_is_unsupported_and_runs_nothing():
-    for platform in ("win32", "darwin"):
+    for platform in FOREIGN:
         assert sc.unsupported_reason(platform).startswith("unsupported"), platform
         m = sc.managed_self(pid=os.getpid(), unit=STAGED, platform=platform)
         assert m.managed is False and m.reason.startswith("unsupported"), m
@@ -159,7 +212,7 @@ def t24_off_linux_everything_is_unsupported_and_runs_nothing():
 
 
 def unit_facts_of_a_unit_that_does_not_exist():
-    if not HAVE_SYSTEMCTL:
+    if not HAVE_MANAGER:
         print("  (no systemctl on this host: the not-found read is not exercised)")
         return
     f = sc.unit_facts(STAGED)
@@ -256,7 +309,7 @@ def t64_parse_is_enabled_reads_the_state_whatever_the_exit_code():
 
 
 def t64_off_linux_and_without_systemctl_nothing_runs():
-    for platform in ("win32", "darwin"):
+    for platform in FOREIGN:
         e = sc.is_enabled(STAGED, platform=platform)
         assert e.error.startswith("unsupported") and e.enabled is False, e
         o = sc.set_enabled(STAGED, True, platform=platform)
@@ -274,7 +327,7 @@ def t64_off_linux_and_without_systemctl_nothing_runs():
 
 def t64_is_enabled_of_a_unit_that_does_not_exist():
     """The one real call: read-only `is-enabled` of a staged name no unit has."""
-    if not HAVE_SYSTEMCTL:
+    if not HAVE_MANAGER:
         print("  (no systemctl on this host: the not-found read is not exercised)")
         return
     e = sc.is_enabled(STAGED)
@@ -347,6 +400,7 @@ DESCRIPTION = "IgorLM update (Home's Update button)"
 def tm9_systemd_run():
     """TM-9 first on PATH for the duration; yields a function returning the logged argvs."""
     old_path = os.environ.get("PATH", "")
+    _needs_sh()
     with tempfile.TemporaryDirectory(prefix="igorlm-sc-tm9-") as d:
         fake, log = os.path.join(d, "systemd-run"), os.path.join(d, "argv.log")
         with open(fake, "w") as f:
@@ -391,15 +445,22 @@ def tm9_run_transient_runs_exactly_that_argv():
     assert out.ok is True and out.argv == tuple(want), out
 
 
+def _foreign_transients_are_unsupported():
+    for platform in FOREIGN:
+        out = sc.run_transient(UPDATE_UNIT, COMMAND, log_path=LOG, description=DESCRIPTION,
+                               platform=platform)
+        assert out.ok is False and out.message.startswith("unsupported"), out
+        st = sc.transient_status(UPDATE_UNIT + ".service", platform=platform)
+        assert st.error.startswith("unsupported") and not st.loaded, st
+
+
 def t91_off_linux_or_without_systemd_run_nothing_runs():
-    with tm9_systemd_run() as logged:
-        for platform in ("win32", "darwin"):
-            out = sc.run_transient(UPDATE_UNIT, COMMAND, log_path=LOG, description=DESCRIPTION,
-                                   platform=platform)
-            assert out.ok is False and out.message.startswith("unsupported"), out
-            st = sc.transient_status(UPDATE_UNIT + ".service", platform=platform)
-            assert st.error.startswith("unsupported") and not st.loaded, st
-        assert logged() == [], "nothing ran"
+    if WINDOWS:                         # no `sh` stand-in to see a call that must not come
+        _foreign_transients_are_unsupported()
+    else:
+        with tm9_systemd_run() as logged:
+            _foreign_transients_are_unsupported()
+            assert logged() == [], "nothing ran"
     with no_systemctl_on_path():
         out = sc.run_transient(UPDATE_UNIT, COMMAND, log_path=LOG, description=DESCRIPTION,
                                platform="linux")
@@ -426,7 +487,7 @@ def t91_parse_transient_show_reads_the_outcome():
 
 
 def t91_transient_status_of_a_unit_that_does_not_exist():
-    if not HAVE_SYSTEMCTL:
+    if not HAVE_MANAGER:
         print("  (no systemctl on this host: the not-found read is not exercised)")
         return
     st = sc.transient_status("igorlm-update-00000000-000000-no-such-sc.service")
@@ -457,7 +518,7 @@ def the_manager_environment_is_parsed_from_show_environment():
 
 
 def the_manager_environment_off_linux_or_without_systemctl_is_a_reason():
-    env, why = sc.manager_environment(platform="win32")
+    env, why = sc.manager_environment(platform=FOREIGN[0])
     assert env == {} and why.startswith("unsupported"), (env, why)
     with no_systemctl_on_path():
         env, why = sc.manager_environment(platform="linux")
@@ -467,7 +528,208 @@ def the_manager_environment_off_linux_or_without_systemctl_is_a_reason():
         assert (why is None and isinstance(env, dict)) or (env == {} and why), (env, why)
 
 
+# ---- Windows: the same interface against the real Task Scheduler --------------------------------
+STAGE = None                    # the throwaway services (sf.Stage), made at the first WS case
+
+
+def _stage():
+    global STAGE
+    if not WINDOWS:
+        raise fx.Skip(sf.NOT_HERE)
+    if STAGE is None:
+        STAGE = sf.Stage()
+    return STAGE
+
+
+def _close_stage():
+    if STAGE is not None:
+        STAGE.close()
+
+
+def _gone(pids, seconds=10):
+    return sf.wait_for(lambda: not any(hostprocs.alive(p) for p in pids), seconds)
+
+
+def _down(*units, seconds=10):
+    """Wait until none of `units` is active (and no supervisor of one is left)."""
+    return sf.wait_for(lambda: not any(sc.unit_facts(u).active or STAGE.state(u).live
+                                       for u in units), seconds)
+
+
+def ws1_start_at_login_is_the_tasks_logon_trigger():
+    st = _stage()
+    bal, dmn = st.register("ws1-bal", "sleep"), st.register("ws1-dmn", "sleep")
+    with env(IGORLM_DAEMON_UNIT=dmn, IGORLM_BALANCER_UNIT=bal):
+        at = sc.start_at_login()
+        assert at.enabled and at.error is None, at
+        assert [(u.unit, u.state) for u in at.units] == [(bal, "enabled"), (dmn, "enabled")], at
+        off = sc.set_start_at_login(False)
+        assert off.ok, off
+        at = sc.start_at_login()
+        assert not at.enabled and [u.state for u in at.units] == ["disabled"] * 2, at
+        assert sc.set_enabled(bal, True).ok
+        assert not sc.start_at_login().enabled, "on only when every unit is enabled"
+        assert sc.set_start_at_login(True).ok and sc.start_at_login().enabled
+        assert not sc.unit_facts(bal).active, "enable never starts a unit (never --now)"
+    # EC-32: the second unit cannot be changed (its task is not installed), so the first,
+    # already switched on, is switched back
+    lone = st.register("ws1-lone", "sleep", at_logon=False)
+    with env(IGORLM_DAEMON_UNIT=st.unit("ws1-absent"), IGORLM_BALANCER_UNIT=lone):
+        current = sc.start_at_login()
+        assert [u.state for u in current.units] == ["disabled", "not-found"], current
+        out = sc.set_start_at_login(True, current)
+        assert out.ok is False and "the units are as they were" in out.message, out
+        assert sc.is_enabled(lone).state == "disabled", "changed back"
+
+
+def ws2_start_facts_and_who_is_the_main_process():
+    st = _stage()
+    bal = st.register("ws2-bal", "sleep")
+    dmn = st.unit("ws2-dmn")
+    made = sf.hostservices.register(sf.hostservices.ServiceSpec(
+        unit=dmn, argv=st.command("ws2-dmn", "managed", dmn), restart_sec=1.0,
+        description="IgorLM test service ws2-dmn (safe to delete)"), service_dir=st.services)
+    assert made.ok, made
+    for unit in (bal, dmn):
+        facts = sc.unit_facts(unit)
+        assert facts.loaded and not facts.active and facts.error is None, facts
+    before = time.time()
+    for unit in (bal, dmn):                 # launch's order: the balancer first
+        out = sc.start(unit)
+        assert out.ok, out
+    facts = sc.unit_facts(dmn)
+    assert facts.loaded and facts.active and facts.state == "active", facts
+    assert facts.exec_argv == st.command("ws2-dmn", "managed", dmn), facts.exec_argv
+    assert before - 1 <= facts.started <= time.time(), facts
+    inside = st.started("ws2-dmn")[0]
+    assert facts.main_pid == inside["pid"], (facts, inside)
+    assert inside["managed"] is True and inside["reason"] is None, \
+        f"the unit's main process, asked from inside: {inside}"
+    child = st.started("ws2-dmn-sub")[0]
+    assert child["managed"] is False and f"not started by {dmn}" in child["reason"], \
+        f"a child of the main process is not the main process: {child}"
+    assert sc.managed_self(pid=facts.main_pid, unit=dmn) == sc.Managed(True, None)
+    mine = sc.managed_self(unit=dmn)
+    assert mine.managed is False and f"(pid {os.getpid()}) was not started by {dmn}" in \
+        mine.reason, mine
+    assert sc.managed_self(pid=facts.main_pid, unit=bal).managed is False, "another unit's"
+    assert sc.start(dmn).ok and sc.unit_facts(dmn).main_pid == inside["pid"], "start: a no-op"
+    assert sc.stop_units([dmn, bal]).ok and _down(dmn, bal)
+    assert sc.managed_self(pid=inside["pid"], unit=dmn).managed is False
+
+
+def ws3_restart_self_is_queued_and_replaces_the_whole_tree():
+    st = _stage()
+    dmn = st.register("ws3", "tree")
+    assert sc.start(dmn).ok
+    first = st.started("ws3")[0]
+    st.started("ws3-sub"), st.started("ws3-loose")
+    with env(IGORLM_DAEMON_UNIT=dmn):
+        began = time.monotonic()
+        out = sc.restart_self()
+        assert out.ok and time.monotonic() - began < 2.0, "queued: it returns at once"
+    second = st.started("ws3", 2)[1]
+    assert _gone([first["pid"], first["child"], first["loose"]]), "the old tree is gone"
+    assert sf.wait_for(lambda: sc.unit_facts(dmn).main_pid == second["pid"], 5)
+    assert sc.unit_facts(dmn).started >= second["at"] - 2
+    assert sc.stop_units([dmn]).ok and _down(dmn)
+    assert _gone([second["pid"], second["child"], second["loose"]])
+
+
+def ws4_stop_self_from_inside_the_daemon_unit_stops_the_balancer_too():
+    st = _stage()
+    bal = st.register("ws4-bal", "tree")
+    dmn = st.unit("ws4-dmn")
+    made = sf.hostservices.register(sf.hostservices.ServiceSpec(
+        unit=dmn, argv=st.command("ws4-dmn", "selfstop", dmn, bal), restart_sec=1.0,
+        description="IgorLM test service ws4-dmn (safe to delete)"), service_dir=st.services)
+    assert made.ok and sc.start(bal).ok
+    tree = st.started("ws4-bal")[0]
+    st.started("ws4-bal-sub"), st.started("ws4-bal-loose")
+    began = time.monotonic()
+    sc.start(dmn)                           # it stops both units as soon as it runs
+    inside = st.started("ws4-dmn")[0]
+    assert _down(dmn, bal, seconds=6), (sc.unit_facts(bal), sc.unit_facts(dmn))
+    took = time.monotonic() - began
+    assert _gone([inside["pid"], tree["pid"], tree["child"], tree["loose"]]), "every process"
+    said = st.events("ws4-dmn", "stopping")
+    if said:                                # it may be ended before it can write this
+        assert said[0]["ok"] is True, said
+        assert said[0]["argv"] == ["igorlm-supervise", "stop", dmn[:-len(".service")]], \
+            f"the last call is the own unit's: {said}"
+    time.sleep(1.5)
+    assert len(st.events("ws4-dmn", "start")) == 1, "a stopped unit is not restarted"
+    print(f"  both units inactive {took:.1f} s after the daemon unit started")
+
+
+def ws5_a_transient_run_outlives_the_unit_that_started_it():
+    st = _stage()
+    run = st.unit("ws5-run")[:-len(".service")]
+    log = os.path.join(st.dir, "ws5-run.log")
+    dmn = st.unit("ws5-dmn")
+    made = sf.hostservices.register(sf.hostservices.ServiceSpec(
+        unit=dmn, argv=st.command("ws5-dmn", "transient", run, log), restart_sec=60.0,
+        description="IgorLM test service ws5-dmn (safe to delete)"), service_dir=st.services)
+    assert made.ok and sc.start(dmn).ok
+    caller = st.started("ws5-dmn")[0]
+    assert caller["ok"] is True and "Running as unit" in caller["message"], caller
+    assert "inside the caller's job" not in caller["message"], \
+        f"the run left the daemon unit's job: {caller}"
+    inner = st.started("ws5-dmn-run")[0]
+    assert inner["extra"] == "from-the-caller", "env= reaches the run"
+    for name in (run, run + ".service"):
+        status = sc.transient_status(name)
+        assert status.loaded and status.active and status.state == "active", status
+        assert status.error is None and status.unit == name, status
+    again = sc.run_transient(run, ["x"], log_path=log, description="twice")
+    assert again.ok is False and "already runs" in again.message, again
+    # a restart of the caller's unit, then its stop: the run is still there
+    with env(IGORLM_DAEMON_UNIT=dmn):
+        assert sc.restart_self().ok
+    assert _gone([caller["pid"]]), "the daemon unit's own process was replaced"
+    assert sc.stop_units([dmn]).ok and _down(dmn)
+    assert hostprocs.alive(inner["pid"]) and sc.transient_status(run).active, \
+        "the transient run is outside the unit that started it"
+    with open(log, encoding="utf-8") as f:
+        assert "standin ws5-dmn-run sleep says hello" in f.read(), "its output is in log_path"
+    assert sc.stop_units([run]).ok
+    assert _gone([inner["pid"]]) and sf.wait_for(lambda: not sc.transient_status(run).loaded)
+    gone = sc.transient_status(run + ".service")
+    assert (gone.loaded, gone.load_state, gone.active, gone.error) == \
+        (False, "not-found", False, None), gone
+    # from this process: a run that ends by itself; one that RuntimeMaxSec ends; a refusal
+    short, short_log = st.unit("ws5-short")[:-8], os.path.join(st.dir, "ws5-short.log")
+    out = sc.run_transient(short, [sys.executable, "-c", "print('short run done')"],
+                           log_path=short_log, description="IgorLM test run")
+    assert out.ok, out
+    assert sf.wait_for(lambda: not sc.transient_status(short).loaded), sc.transient_status(short)
+    with open(short_log, encoding="utf-8") as f:
+        assert f.read().strip() == "short run done", "only the command writes to its log"
+    late = st.unit("ws5-late")[:-8]
+    began = time.monotonic()
+    out = sc.run_transient(late, st.command("ws5-late", "sleep"), log_path=short_log,
+                           description="IgorLM test run", properties=("RuntimeMaxSec=1",))
+    assert out.ok and sc.transient_status(late).active, out
+    pid = st.started("ws5-late")[0]["pid"]
+    assert _gone([pid], 8) and sf.wait_for(lambda: not sc.transient_status(late).loaded)
+    assert time.monotonic() - began >= 1.0, "not before its limit"
+    bad = sc.run_transient(st.unit("ws5-bad")[:-8], ["x"], log_path=short_log, description="",
+                           properties=("MemoryMax=1G",))
+    assert bad.ok is False and "MemoryMax=1G" in bad.message, bad
+    missing = sc.run_transient(st.unit("ws5-none")[:-8], [os.path.join(st.dir, "no.exe")],
+                               log_path=short_log, description="")
+    assert missing.ok is False and "could not start" in missing.message, missing
+
+
+def ws6_the_manager_environment_is_the_logon_environment():
+    _stage()
+    got, why = sc.manager_environment()
+    assert why is None and {"SYSTEMROOT", "USERPROFILE"} <= {k.upper() for k in got}, why
+    assert sc.unsupported_reason() is None
+
+
 TESTS = [t24_managed_self_is_false_for_a_process_systemd_did_not_start,
+         the_manager_is_this_hosts_or_none,
          t24_off_linux_everything_is_unsupported_and_runs_nothing,
          unit_facts_of_a_unit_that_does_not_exist,
          no_systemctl_on_path_is_a_reason_not_an_exception,
@@ -488,16 +750,13 @@ TESTS = [t24_managed_self_is_false_for_a_process_systemd_did_not_start,
          t91_parse_transient_show_reads_the_outcome,
          t91_transient_status_of_a_unit_that_does_not_exist,
          the_manager_environment_is_parsed_from_show_environment,
-         the_manager_environment_off_linux_or_without_systemctl_is_a_reason]
+         the_manager_environment_off_linux_or_without_systemctl_is_a_reason,
+         ws1_start_at_login_is_the_tasks_logon_trigger,
+         ws2_start_facts_and_who_is_the_main_process,
+         ws3_restart_self_is_queued_and_replaces_the_whole_tree,
+         ws4_stop_self_from_inside_the_daemon_unit_stops_the_balancer_too,
+         ws5_a_transient_run_outlives_the_unit_that_started_it,
+         ws6_the_manager_environment_is_the_logon_environment]
 
 if __name__ == "__main__":
-    failed = 0
-    for t in TESTS:
-        try:
-            t()
-            print(f"PASS {t.__name__}")
-        except Exception as e:                                       # report and go on
-            failed += 1
-            print(f"FAIL {t.__name__}: {type(e).__name__}: {e}")
-    print(f"{len(TESTS) - failed}/{len(TESTS)} passed")
-    sys.exit(1 if failed else 0)
+    fx.run(TESTS, cleanup=[_close_stage])
