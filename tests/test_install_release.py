@@ -383,10 +383,11 @@ def rt2_check_from_a_checkout_is_unchanged():
 # something already answers on :1235 (a running IgorLM, as RT-2's scratch HOME holds no balancer
 # unit). Its ending said "every tool except describe_image will fail" and now says which calls
 # fail; tests/test_install_check.py pins the new wording against the server's call graph.
-# Three more since. With the installer's move to Python: jq is no prerequisite any more (Python reads
-# LM Studio's listings itself), and when LM Studio is missing the line that says so is
-# followed by where to get it and what to run (catalog.install_guidance(), the text `igorlmctl
-# setup` shows; the installer never installs LM Studio, so it has to say this exactly).
+# Three more since. With the installer's move to Python: jq is no prerequisite any more
+# (Python reads LM Studio's listings itself), and when LM Studio is missing the line that says
+# so is followed by where to get it and what to run (catalog.install_guidance(), the text
+# `igorlmctl setup` shows; the installer never installs LM Studio, so it has to say this
+# exactly).
 CHANGED_ON_PURPOSE: tuple[re.Pattern[str], ...] = (
     re.compile(r"port conflict: something already answers on :1235"),
     re.compile(r"✓\x1b\[0m jq$"),
