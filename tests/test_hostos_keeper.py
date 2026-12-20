@@ -218,8 +218,9 @@ def t06_opened_owner_is_the_owner_of_the_file_that_was_opened():
 
 def t07_the_runtime_directory():
     if WINDOWS:
-        assert paths.runtime_dir("S-1-5-21-1-2-3-1001", {"USERPROFILE": r"C:\Users\someone"}) \
-            == r"C:\Users\someone\.local\state"
+        profile = {"USERPROFILE": r"D:\profiles\someone"}
+        assert paths.runtime_dir("S-1-5-21-1-2-3-1001", profile) == \
+            r"D:\profiles\someone\.local\state"
         assert paths.runtime_dir(procs.me(), {}) == os.path.join(
             os.path.expanduser("~"), ".local", "state"), "no profile given: this process's home"
     else:
