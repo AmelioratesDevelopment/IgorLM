@@ -28,6 +28,12 @@ asserts the same thing on both. Pinned:
   * both modules, and igorlm/gates/launch.py which states the hooks' commands from them,
     parse as Python 3.11 and import nothing but the stdlib and the host layer.
 
+  launch (igorlm/gates/launch.py, the hooks' commands stated once)
+  * every hook's settings.json entry is its argv: `command` is argv[0], `args` the rest and
+    present only in exec form; the argv starts the hook's own script, in any checkout; where
+    a script starts by its path the Read hook is the registered shim, read_gate.sh,
+  * the plugin's command is one text for every system, with the placeholder in double quotes.
+
 Nothing is mocked. The bash is hostos.tools.bash() (Git for Windows' on Windows).
 
 Run: python3 tests/test_hostos_shell.py
@@ -44,6 +50,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import gate_stubs  # noqa: E402  (bash_spelling, free_port)
+from igorlm.gates import launch  # noqa: E402
 from igorlm.hostos import net  # noqa: E402
 from igorlm.hostos import ports  # noqa: E402
 from igorlm.hostos import shell  # noqa: E402
@@ -212,6 +219,33 @@ def the_hook_side_modules_are_stdlib_only_and_parse_as_3_11():
         assert not foreign, f"{rel} imports {foreign}"
 
 
+def the_registered_commands_are_stated_once():
+    other = os.path.join(os.path.abspath(os.sep), "elsewhere", "IgorLM")
+    for gate, name in launch.GATES.items():
+        script = launch.script(gate)
+        assert os.path.isfile(script) and os.path.basename(script) == name, script
+        argv, fields = launch.argv(gate), launch.settings_fields(gate)
+        assert fields["command"] == argv[0] and fields.get("args", []) == argv[1:], fields
+        assert ("args" in fields) == (len(argv) > 1), "no args key means shell form"
+        by_path = len(shell.script_argv(script)) == 1      # this system starts a script itself
+        started = argv[-1]
+        if by_path and gate in launch.SHIMS:
+            assert started == os.path.join(launch.gates_dir(), launch.SHIMS[gate]), argv
+            assert os.path.isfile(started), started
+        else:
+            assert started == script, argv
+        assert launch.argv(gate, other)[-1].startswith(os.path.join(other, "igorlm", "gates"))
+    for hook in list(launch.GATES) + ["session-start"]:
+        command = launch.plugin_command(hook)
+        assert command.endswith('"${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py" ' + hook), command
+        assert "python3" in command and "python;" in command, command
+    r = subprocess.run(gate_stubs.shell_form_argv(
+        launch.PLUGIN_COMMAND.replace('"' + launch.PLUGIN_LAUNCHER + '" ', '-c "print(40 + 2)"'),
+        ROOT), capture_output=True, text=True, timeout=60)
+    assert (r.returncode, r.stdout.strip()) == (0, "42"), \
+        f"the command's interpreter choice must start a Python here: {r.stdout!r} {r.stderr!r}"
+
+
 TESTS = [script_argv_starts_a_python_script,
          python_is_the_systems_python_on_path,
          native_path_names_the_file_the_shell_names,
@@ -220,7 +254,8 @@ TESTS = [script_argv_starts_a_python_script,
          an_ipv6_only_listener_is_not_open_on_ipv4_loopback,
          a_closed_port_answers_at_a_hooks_speed,
          importing_the_probe_loads_nothing_heavy,
-         the_hook_side_modules_are_stdlib_only_and_parse_as_3_11]
+         the_hook_side_modules_are_stdlib_only_and_parse_as_3_11,
+         the_registered_commands_are_stated_once]
 
 if __name__ == "__main__":
     failed = 0
