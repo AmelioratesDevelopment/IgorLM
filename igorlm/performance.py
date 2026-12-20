@@ -40,6 +40,8 @@ from igorlm import perf_progress as pp  # noqa: E402
 from igorlm import perf_render as pr  # noqa: E402
 from igorlm import statefile as sf  # noqa: E402
 from igorlm import transcripts as tx  # noqa: E402
+from igorlm.hostos import desktop as hostdesktop  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
 
 fig = pr.fig
 DAILY_DAYS = 60
@@ -78,9 +80,11 @@ def full_rebuild_reason(probe, fingerprint, forced=False):
 
 # ---- refresh (Task 3.2) -----------------------------------------------------------------
 def peak_rss_mb():
-    """This process's peak resident memory so far, in MB (Linux reports KB)."""
-    import resource
-    return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
+    """This process's peak resident memory so far, in MB: the high-water mark the system
+    keeps for it (hostprocs.status: VmHWM on Linux, the peak working set on Windows). 0.0
+    when the system does not say, which the report prints as it prints a missing figure."""
+    peak_kb = hostprocs.meminfo_kb(hostprocs.status(os.getpid())).get("VmHWM")
+    return round(peak_kb / 1024, 1) if peak_kb else 0.0
 
 
 def _entry(mode, reason, status, t0, stats, warnings):
@@ -533,6 +537,25 @@ def _eta(full):
 # ---- the headless rule (feature_headless_report_refresh Task 1.1) -----------------------------
 def no_desktop_reason(env: dict | None = None) -> str | None:
     """Why this process is not on the desktop (so no browser is opened), or None when it is.
+
+    IGORLM_NO_OPEN=1 in `env` comes first: nothing may be opened, whatever the desktop
+    (hostdesktop.switched_off; every test run sets it). Then, where the system itself knows
+    whether this process has a desktop (Windows: its window station, hostdesktop.session),
+    that is the answer and the variables of the environment rule are not read: they do not
+    exist there, and reading them said "no display" on every Windows desktop. Where the
+    system does not know (Linux), the environment decides: environment_desktop_reason()."""
+    forbidden = hostdesktop.switched_off(env)
+    if forbidden:
+        return forbidden
+    on_desktop = hostdesktop.session()
+    if on_desktop is None:
+        return environment_desktop_reason(env)
+    return None if on_desktop else hostdesktop.NO_SESSION
+
+
+def environment_desktop_reason(env: dict | None = None) -> str | None:
+    """The desktop rule over the environment `env` alone (pure): why a process with these
+    variables is not on the desktop, or None when it is.
 
     The same branches and words as `no_desktop_reason` in bin/igorlmctl, which `igorlmctl
     headless` exposes and the installer asks; tests pin the two against each other. An ssh

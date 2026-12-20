@@ -31,6 +31,8 @@ SETTINGS = os.path.join(tempfile.mkdtemp(prefix="igorlm-test-"), "settings.json"
 with open(SETTINGS, "w") as _f:
     json.dump({"cleanupPeriodDays": 30}, _f)
 os.environ["IGORLM_CLAUDE_SETTINGS"] = SETTINGS
+# Nothing this suite runs may open a real browser (the one opener obeys this).
+os.environ["IGORLM_NO_OPEN"] = "1"
 atexit.register(shutil.rmtree, os.path.dirname(SETTINGS), True)
 from igorlm import cost
 

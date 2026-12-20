@@ -9,9 +9,12 @@ the same answers from the Windows IP Helper API.
                        every interface, or None when they could not be read
   port_open(port)      whether something accepts a connection on this machine's loopback
                        `port`, answered within a bounded time on both systems
-  port_closed(port)    whether NOTHING accepts one: "is it down", as fast as each system can
-                       say it (Windows: at once from the listener table when no socket
-                       listens on the port, without waiting out the refused connect)
+  loopback_port(url)   (host, port) when `url` names a port of this machine's loopback,
+                       else None
+  loopback_down(url)   "is the local service this URL names down": True when `url` names a
+                       loopback port that accepts no connection; False for every other
+                       address (not probed)
+  refusal()            the error a request to such a port ends in, for a caller to raise
 
 Interfaces. `networks` are the interface's own IP networks ("172.17.0.0/16", "fd00::/64"): a
 server can only listen on an address of this machine, so a listening address lies in the
@@ -44,18 +47,30 @@ of its own, which the Claude Code hooks can afford to import on every firing): a
 attempt on Linux, the table of listening sockets on Windows, so "is it up" costs about a
 millisecond on both and never more than PROBE_TIMEOUT_S.
 
+One answer to "is it down". port_open(port, host) is the probe, and "down" is its "no": there
+is no second probe with another mechanism. A request to a local service that may be down (LM
+Studio, the balancer, the daemon) has a URL, so it asks loopback_down(url) first and, when
+it is, raises refusal() instead of waiting for the system's own: the same
+ConnectionRefusedError, with the same words on both systems, that the caller already
+handles. A service that is up answers the request as before, with the caller's own timeout;
+an address that is not this machine's loopback is never probed.
+
 Stdlib only (ctypes and winreg on Windows). Nothing is written and no command runs.
 """
+import errno
 import ipaddress
 import os
 import socket
 import struct
 import sys
+import urllib.parse
 
 from igorlm.hostos import WINDOWS
 from igorlm.hostos import ports
 from igorlm.hostos.ports import LOOPBACK, PROBE_TIMEOUT_S, port_open  # noqa: F401  (this module's API)
 
+REFUSED = "Connection refused"
+_DEFAULT_PORTS = {"http": 80, "https": 443}
 PROC_TCP = ("/proc/net/tcp", "/proc/net/tcp6")
 SYS_NET = "/sys/class/net"
 PROC_NET = "/proc/net"
@@ -68,17 +83,35 @@ _ROUTE_FIELDS = 8                 # Iface Destination Gateway Flags RefCnt Use M
 _INET6_FIELDS = 6                 # address ifindex prefix scope flags name
 
 
-def port_closed(port, host=LOOPBACK, timeout=PROBE_TIMEOUT_S):
-    """Whether nothing accepts a TCP connection on this machine's `port` (`host`: the
-    loopback name or address a caller's URL carries). The answer a poll needs when a local
-    service is DOWN, at the same small cost on both systems: on Linux the refused connect is
-    the answer in a tenth of a millisecond; on Windows it would be PROBE_TIMEOUT_S, so there
-    the listener table is read first (half a millisecond) and a port no socket listens on is
-    closed at once. A port with a listener, or a table that could not be read, is asked by
-    port_open(), so "closed" is never a guess."""
-    if WINDOWS and listeners(port) == []:
-        return True
+def loopback_port(url):
+    """(host, port) when `url` names a port on this machine's loopback (ports.is_loopback:
+    127.0.0.0/8, ::1, localhost; the scheme's own port when the URL gives none), else None:
+    another host, or text that names no host and port."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host = parts.hostname
+        port = parts.port or _DEFAULT_PORTS.get(parts.scheme)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return (host, port) if port and ports.is_loopback(host) else None
+
+
+def loopback_down(url, timeout=PROBE_TIMEOUT_S):
+    """Whether `url` names a loopback port (loopback_port) that accepts no connection:
+    `not port_open()` for the address in a URL, at port_open()'s cost (about a millisecond,
+    never more than `timeout`). False for any other address: those are not probed, and the
+    request itself gives their answer."""
+    where = loopback_port(url)
+    if where is None:
+        return False
+    host, port = where
     return not port_open(port, host, timeout)
+
+
+def refusal():
+    """The error of a connection nothing accepted: ConnectionRefusedError with this
+    system's ECONNREFUSED number and the words REFUSED, as Linux words its own."""
+    return ConnectionRefusedError(errno.ECONNREFUSED, REFUSED)
 
 
 def _listen_text(address, port):

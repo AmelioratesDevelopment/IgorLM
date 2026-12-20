@@ -2,35 +2,37 @@
 NFR-10): release-state.json, release-channel.json and release-token.
 
 A write goes to a unique temporary file in the same directory (created with the final mode, so a
-private file is never briefly readable), is fsynced, then replaces the target with `os.replace`.
-A reader sees the old file or the new one, never a mix. A read that cannot parse is "unknown"
-(None), never a guess.
+private file is never briefly readable), is fsynced, then replaces the target. A reader sees the
+old file or the new one, never a mix. A read that cannot parse is "unknown" (None), never a guess.
 
-igorlm/statefile.py has the same write discipline but imports fcntl, so it cannot load on
-Windows; the release client is one implementation for every OS (D-A2). Stdlib only.
+The two steps that differ by system go through igorlm/hostos/files.py: the temporary file
+(create_temp: a directory that refuses it is an error at once, where tempfile.mkstemp hangs on
+Windows), the permission bits (private) and the replace (replace: on Windows a reader that holds
+the target open for a moment is waited out instead of failing the write). The release client is
+one implementation for every OS (D-A2). Stdlib only.
 """
 from __future__ import annotations
 
 import contextlib
 import json
 import os
-import tempfile
 from typing import Any
+
+from igorlm.hostos import files as hostfiles
 
 
 def write_bytes(path: str, data: bytes, mode: int = 0o600) -> None:
     """Replace `path` with `data` atomically; the file has permission bits `mode` (POSIX)."""
     directory = os.path.dirname(path) or "."
     os.makedirs(directory, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp", dir=directory)
+    fd, tmp = hostfiles.create_temp(directory, prefix=os.path.basename(path) + ".", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as f:
-            if hasattr(os, "fchmod"):
-                os.fchmod(f.fileno(), mode)
+            hostfiles.private(f.fileno(), mode)
             f.write(data)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        hostfiles.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)

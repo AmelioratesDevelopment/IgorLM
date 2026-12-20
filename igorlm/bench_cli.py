@@ -110,6 +110,7 @@ from igorlm import settings_client  # noqa: E402
 from igorlm import tier_approval  # noqa: E402
 from igorlm import tier_report  # noqa: E402
 from igorlm import vram_tiers  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
 
 VERBS = ("run", "score", "report", "list", "compare", "regrade", "corpus", "judge", "session",
          "approval", "pass-record", "tiers")
@@ -437,15 +438,19 @@ def _sampler(footprint: bench_probe.FootprintReader) -> bench_probe.Sampler:
 
 @contextlib.contextmanager
 def _interruptible():
-    """SIGTERM and SIGHUP (a closed terminal) raise KeyboardInterrupt for the block, so the
-    stage's teardown runs and no balancer or vision engine is left behind (M1). After the
-    first one, both are ignored until the block ends, so a second signal cannot cut the
-    teardown short (N1)."""
+    """The system's stop signals (hostprocs.stop_signals: SIGTERM and SIGHUP, a closed
+    terminal, on Linux; SIGTERM and Ctrl-Break on Windows) raise KeyboardInterrupt for the
+    block, so the stage's teardown runs and no balancer or vision engine is left behind (M1).
+    After the first one, all are ignored until the block ends, so a second signal cannot cut
+    the teardown short (N1). A Windows console that is closed sends no signal a program can
+    catch: there only the next run's sweep of stale stages cleans up after it."""
+    signals = hostprocs.stop_signals()
+
     def stop(_signum, _frame):
-        for sig in (signal.SIGTERM, signal.SIGHUP):
+        for sig in signals:
             signal.signal(sig, signal.SIG_IGN)
         raise KeyboardInterrupt
-    saved = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGHUP)}
+    saved = {sig: signal.signal(sig, stop) for sig in signals}
     try:
         yield
     finally:
@@ -1127,5 +1132,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_REFUSED
 
 
+def _utf8_when_redirected() -> None:
+    """A report holds characters a legacy code page lacks (an arrow, a comparison sign), and
+    Python encodes a redirected stdout in the system's code page on Windows, where printing
+    one of them raises. So output that goes to a file or a pipe is UTF-8 on every system; a
+    terminal is left alone (Python writes to it in Unicode), and so is a stream that is
+    UTF-8 already (every Linux locale IgorLM is run in)."""
+    for stream in (sys.stdout, sys.stderr):
+        encoding = (getattr(stream, "encoding", None) or "").lower().replace("-", "")
+        if hasattr(stream, "reconfigure") and not stream.isatty() and encoding != "utf8":
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 if __name__ == "__main__":
+    _utf8_when_redirected()
     sys.exit(main())

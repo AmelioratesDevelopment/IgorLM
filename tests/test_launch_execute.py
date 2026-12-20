@@ -87,6 +87,7 @@ FAKE_DIR = tempfile.mkdtemp(prefix="igorlm-launch-execute-fake-")
 FAKE_BIN = os.path.join(FAKE_DIR, "bin")
 FAKE_SYSTEMCTL = os.path.join(FAKE_BIN, "systemctl")
 os.environ.update({"PATH": FAKE_BIN + os.pathsep + os.environ.get("PATH", ""),
+                   "IGORLM_NO_OPEN": "1",   # the opener is injected; the real one stays shut
                    "FAKE_SYSTEMCTL_DIR": FAKE_DIR, "FAKE_REPO": ROOT,
                    "FAKE_DAEMON_UNIT": DAEMON_UNIT})
 

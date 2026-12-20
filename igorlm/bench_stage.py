@@ -14,7 +14,8 @@ killed run left (older than STALE_STAGE_S, no process of it alive) is swept by t
 The parent's own os.environ is never changed, so the run file is written to the real state dir
 by the parent, which never moved HOME.
 
-  * HOME, XDG_STATE_HOME/CONFIG_HOME/CACHE_HOME/DATA_HOME and CLEW_STATE_HOME point inside;
+  * HOME (and USERPROFILE, which is what `~` reads on Windows, when the user's environment
+    has one), XDG_STATE_HOME/CONFIG_HOME/CACHE_HOME/DATA_HOME and CLEW_STATE_HOME point inside;
     IGORLM_BACKENDS, IGORLM_MODELS_FILE and IGORLM_MODE_FILE are files inside;
     IGORLM_DAEMON_PORT is a closed port. Every server.py path is computed from these at
     import time (server.LEDGER_DIR, cost.DEFAULT_*, routing_mode.STATE_FILE) or at call time
@@ -30,9 +31,14 @@ by the parent, which never moved HOME.
     off, bench_run.ServerPort).
   * The corpus is copied into the stage; the runner resolves task paths under the copy.
   * LM Studio is the system under test, not IgorLM state: its home is linked into the
-    staged HOME as ~/.lmstudio (server.py reads ~/.lmstudio/models for the vision weights),
-    and IGORLM_LMS / IGORLM_CLEW_MCP name the user's real binaries, resolved before HOME
-    moves. Claude Code's ~/.claude is never linked.
+    staged HOME as ~/.lmstudio (server.py reads ~/.lmstudio/models for the vision weights;
+    hostos.links: a symlink, a junction on Windows), and IGORLM_LMS / IGORLM_CLEW_MCP name
+    the user's real binaries, resolved before HOME moves. Claude Code's ~/.claude is never
+    linked. Teardown removes that link itself before it deletes the stage, so deleting the
+    stage can never reach LM Studio's files.
+  * The corpus scripts call `python3`. Where the user's PATH has none (Windows names it
+    `python`, and its Store alias only offers to install one), <stage>/bin gets a `python3`
+    that runs this bench's own interpreter, and leads the child's PATH (script_python()).
   * live: IGORLM_BALANCER is the live balancer, read from the real environment; the real
     backends.toml, models.json and mode file are copied in (read, never written), so budgets
     and routing match the daemon's. Vision reuses the daemon's own engine port; the worker
@@ -56,6 +62,11 @@ by the parent, which never moved HOME.
     a tool's child started in its own session), except LM Studio's own daemon or app (the
     exact install executables), and removes the directory.
 
+Processes are read and stopped through igorlm.hostos.procs (their environment, program and
+command line; terminate, then kill), so the stage finds and ends its own on Linux and on
+Windows alike. Windows has no polite stop for a process without a window: there the first
+of the two stops is already final.
+
 isolation_problems() is the child's own proof, run by every bench worker right after it
 imports the server: each state path the server and its modules resolved must be inside the
 stage, or the worker refuses to run a single task.
@@ -69,12 +80,12 @@ import contextlib
 import dataclasses
 import json
 import os
+import shlex
 import shutil
-import signal
 import socket
+import stat
 import subprocess
 import sys
-import tempfile
 import time
 import tomllib
 import urllib.request
@@ -83,6 +94,11 @@ from typing import Any
 
 from igorlm import lmstudio_locate
 from igorlm import lmstudio_owner
+from igorlm.hostos import files as hostfiles
+from igorlm.hostos import links as hostlinks
+from igorlm.hostos import net as hostnet
+from igorlm.hostos import procs as hostprocs
+from igorlm.hostos import tools as hosttools
 
 STAGE_ENV = "IGORLM_BENCH_STAGE"            # the stage root, as the child sees it
 VISION_MODE_ENV = "IGORLM_BENCH_VISION"     # "reuse" (live) | "own" (staged)
@@ -99,9 +115,14 @@ READ_ONLY_KNOBS = frozenset({"IGORLM_NVIDIA_SMI", "IGORLM_CATALOG_FILE",
 DROP_PREFIXES = ("CLEW_", "XDG_", "CLAUDE", "ANTHROPIC_", "DBUS_", "GIT_")
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 BALANCER_START_TIMEOUT_S = 30.0
+BALANCER_STATUS_MIN_S = 2.0       # the least one /status read of the starting balancer gets
 STOP_TIMEOUT_S = 10.0
 STAGE_REL = os.path.join(STATE_REL, "bench", "stage")              # OD-5: on disk, not /tmp
 STAGE_PREFIX = "igorlm-bench-"
+LMSTUDIO_LINK = ".lmstudio"       # in the staged home: a link to LM Studio's real home
+PYTHON3 = "python3"               # what the corpus scripts call the interpreter
+TOOLS_REL = "bin"                 # in the stage: script_python()'s folder
+_STORE_ALIASES = os.sep + "windowsapps" + os.sep     # a Store alias is an offer, not a program
 STALE_STAGE_S = 24 * 3600.0       # a stage this old with no process of it alive was abandoned
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -161,7 +182,13 @@ def free_port() -> int:
 
 def _names_a_place(value: str) -> bool:
     v = value.strip()
-    return v.startswith(("/", "~")) or "://" in v
+    return v.startswith(("/", "~")) or "://" in v or os.path.isabs(v)
+
+
+def user_home(real_env: Mapping[str, str]) -> str:
+    """The user's home as `real_env` names it: HOME, else USERPROFILE (what Windows sets),
+    else this process's own (the order lmstudio_locate and clew_state read it in)."""
+    return real_env.get("HOME") or real_env.get("USERPROFILE") or os.path.expanduser("~")
 
 
 def clean_env(real_env: Mapping[str, str]) -> tuple[dict[str, str], list[str]]:
@@ -178,7 +205,8 @@ def clean_env(real_env: Mapping[str, str]) -> tuple[dict[str, str], list[str]]:
 
 
 def _inside(path: str, root: str) -> bool:
-    real, base = os.path.realpath(path), os.path.realpath(root)
+    real = os.path.normcase(os.path.realpath(path))
+    base = os.path.normcase(os.path.realpath(root))
     return real == base or real.startswith(base + os.sep)
 
 
@@ -206,8 +234,7 @@ def _clew_mcp(real_env: Mapping[str, str], real_home: str) -> str | None:
     if override:
         return override
     found = shutil.which(CLEW_MCP_NAME, path=real_env.get("PATH") or "")
-    default = os.path.join(real_home, ".local", "bin", CLEW_MCP_NAME)
-    return found or (default if os.access(default, os.X_OK) else None)
+    return found or hosttools.program(os.path.join(real_home, ".local", "bin"), CLEW_MCP_NAME)
 
 
 def _copy_if_present(src: str, dst: str) -> None:
@@ -252,7 +279,7 @@ def configured_chat_model(real_env: Mapping[str, str] | None = None) -> str | No
     probe looks for in `lms ps` (bug_bench_profile_probe_identity D4). None when the config
     cannot be read or names no local engine model; never raises."""
     real_env = os.environ if real_env is None else real_env
-    real_home = real_env.get("HOME") or os.path.expanduser("~")
+    real_home = user_home(real_env)
     try:
         table = _local_table(_real_paths(real_env, real_home)["backends"])
     except (OSError, tomllib.TOMLDecodeError):
@@ -317,18 +344,25 @@ def _start_balancer(st: Stage, python: str) -> None:
         st.balancer_proc = subprocess.Popen(
             [python, os.path.join(REPO_ROOT, "igorlm", "balancer.py"), "--port", str(port)],
             env=st.env, cwd=st.root, stdout=log, stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL, start_new_session=True)
+            stdin=subprocess.DEVNULL, **hostprocs.group_kwargs())
     st.balancer_url = f"http://127.0.0.1:{port}/v1"
     st.env["IGORLM_BALANCER"] = st.balancer_url
     deadline = time.monotonic() + BALANCER_START_TIMEOUT_S
     while time.monotonic() < deadline:
         if st.balancer_proc.poll() is not None:
             break
-        try:
-            with _OPENER.open(f"http://127.0.0.1:{port}/status", timeout=2):
-                return
-        except OSError:
-            time.sleep(0.2)
+        # Its port first (hostnet.port_open: a closed loopback port costs two seconds to
+        # refuse on Windows), then its /status with the time that is left: a balancer whose
+        # engine is down takes that long to say so there, and is up all the same.
+        if hostnet.port_open(port):
+            try:
+                with _OPENER.open(f"http://127.0.0.1:{port}/status",
+                                  timeout=max(BALANCER_STATUS_MIN_S,
+                                              deadline - time.monotonic())):
+                    return
+            except OSError:
+                pass
+        time.sleep(0.2)
     _stop_proc(st.balancer_proc)
     with open(os.path.join(st.root, "balancer.log")) as f:
         tail = f.read()[-800:]
@@ -350,10 +384,12 @@ def _lmstudio_programs(lm: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(sorted({os.path.realpath(i["path"]) for i in installs if i.get("path")}))
 
 
-def _base_env(root: str, home: str, real_env: Mapping[str, str],
-              real_home: str) -> tuple[dict[str, str], list[str], tuple[str, ...]]:
+def _base_env(root: str, home: str, real_env: Mapping[str, str], real_home: str,
+              python: str = sys.executable) -> tuple[dict[str, str], list[str], tuple[str, ...]]:
     env, dropped = clean_env(real_env)
     lm = _lmstudio(real_env, real_home)
+    if "USERPROFILE" in env:                  # Windows: what `~` reads there, not HOME
+        env["USERPROFILE"] = home
     env.update({
         "HOME": home, STAGE_ENV: root,
         "XDG_STATE_HOME": os.path.join(home, ".local", "state"),
@@ -374,8 +410,36 @@ def _base_env(root: str, home: str, real_env: Mapping[str, str],
         "PYTHONDONTWRITEBYTECODE": "1",
     })
     if lm["home"] and os.path.isdir(lm["home"]):
-        os.symlink(lm["home"], os.path.join(home, ".lmstudio"))
+        hostlinks.directory(lm["home"], os.path.join(home, LMSTUDIO_LINK))
+    tools = script_python(os.path.join(root, TOOLS_REL), real_env.get(_path_key(real_env)),
+                          python)
+    if tools:
+        key = _path_key(env)
+        env[key] = tools + (os.pathsep + env[key] if env.get(key) else "")
     return env, dropped, _lmstudio_programs(lm)
+
+
+def _path_key(env: Mapping[str, str]) -> str:
+    """The name PATH has in `env` (some Windows environments spell it Path)."""
+    return "PATH" if "PATH" in env else next((k for k in env if k.upper() == "PATH"), "PATH")
+
+
+def script_python(folder: str, path: str | None, python: str = sys.executable) -> str | None:
+    """Make sure a bash script finds the `python3` the corpus scripts call. When `path` (a
+    PATH value) already leads to one, nothing is made and None is returned. Otherwise
+    `folder` is created with a `python3` in it, a two-line sh script that runs `python`
+    (default: this interpreter) with the same arguments, and `folder` is returned for the
+    front of PATH. A `python3` under Windows' Store aliases counts as none: without a Store
+    Python it only prints an offer to install one."""
+    found = shutil.which(PYTHON3, path=path or "")
+    if found and _STORE_ALIASES not in os.path.normcase(found):
+        return None
+    os.makedirs(folder, exist_ok=True)
+    shim = os.path.join(folder, PYTHON3)
+    with open(shim, "w", encoding="utf-8", newline="\n") as f:
+        f.write(f"#!/bin/sh\nexec {shlex.quote(hosttools.slashed(python))} \"$@\"\n")
+    os.chmod(shim, 0o755)
+    return folder
 
 
 def _stage_chat(env: dict[str, str], chat_model: ChatModel) -> None:
@@ -389,13 +453,13 @@ def _stage_chat(env: dict[str, str], chat_model: ChatModel) -> None:
 
 def _build(target: str, root: str, real_env: Mapping[str, str], corpus_root: str,
            python: str, chat_model: ChatModel | None = None) -> Stage:
-    real_home = real_env.get("HOME") or os.path.expanduser("~")
+    real_home = user_home(real_env)
     home = os.path.join(root, "home")
     os.makedirs(home)
     corpus, work = os.path.join(root, "corpus"), os.path.join(root, "work")
     shutil.copytree(corpus_root, corpus)
     os.makedirs(work)
-    env, dropped, protect = _base_env(root, home, real_env, real_home)
+    env, dropped, protect = _base_env(root, home, real_env, real_home, python)
     if chat_model is not None:
         _stage_chat(env, chat_model)
     real = _real_paths(real_env, real_home)
@@ -410,7 +474,7 @@ def _build(target: str, root: str, real_env: Mapping[str, str], corpus_root: str
         _copy_if_present(real["mode"], env["IGORLM_MODE_FILE"])
         st.vision_port = int(real_env.get("IGORLM_VISION_PORT") or LIVE_VISION_PORT_DEFAULT)
     else:
-        with open(env["IGORLM_BACKENDS"], "w") as f:
+        with open(env["IGORLM_BACKENDS"], "w", encoding="utf-8") as f:
             f.write(local_engine_toml(real["backends"], chat_model))
         st.vision_port = free_port()
         _start_balancer(st, python)
@@ -440,52 +504,44 @@ def own_vision_pid(st: Stage) -> int | None:
     try:
         with open(pidfile) as f:
             pid = int(f.read().strip())
-        with open(f"/proc/{pid}/cmdline", "rb") as f:
-            argv = f.read().split(b"\0")
     except (OSError, ValueError):
         return None
-    return pid if str(st.vision_port).encode() in argv else None
+    return pid if str(st.vision_port) in (hostprocs.cmdline(pid) or ()) else None
 
 
 def _stop_own_vision(st: Stage) -> None:
-    """SIGTERM the stage's own CPU vision engine (own_vision_pid)."""
+    """Ask the stage's own CPU vision engine (own_vision_pid) to stop."""
     pid = own_vision_pid(st)
     if pid is not None:
         with contextlib.suppress(OSError):
-            os.kill(pid, signal.SIGTERM)
+            hostprocs.terminate(pid)
 
 
-def _protected(pid: str, protect: tuple[str, ...]) -> bool:
+def _protected(pid: int, protect: tuple[str, ...]) -> bool:
     """True when the process runs exactly one of the `protect` executables."""
-    return os.path.realpath(f"/proc/{pid}/exe") in protect
+    exe = hostprocs.exe(pid)
+    return any(hostprocs.same_exe(exe, program) for program in protect)
 
 
 def _stage_pids(root: str, protect: tuple[str, ...] = ()) -> list[int]:
     """Every process (but this one) whose environment carries IGORLM_BENCH_STAGE=<root>:
     each child of the stage inherits it. Processes of other users are unreadable, and a
     process running one of the `protect` executables (LM Studio's) is never listed."""
-    mark = f"{STAGE_ENV}={root}".encode()
-    pids = []
-    for name in os.listdir("/proc"):
-        if not name.isdigit() or int(name) == os.getpid():
-            continue
-        try:
-            with open(f"/proc/{name}/environ", "rb") as f:
-                marked = mark in f.read().split(b"\0")
-        except OSError:
-            continue
-        if marked and not _protected(name, protect):
-            pids.append(int(name))
-    return pids
+    return [pid for pid in hostprocs.started_with(STAGE_ENV, root)
+            if not _protected(pid, protect)]
 
 
 def _stop_stage_processes(root: str, protect: tuple[str, ...] = ()) -> None:
-    """SIGTERM every process left from this stage, then SIGKILL what is still there."""
-    for sig in (signal.SIGTERM, signal.SIGKILL):
+    """Ask every process left from this stage to stop, then stop at once what is still
+    there (hostprocs.terminate, then kill)."""
+    for now in (False, True):
         pids = _stage_pids(root, protect)
         for pid in pids:
             with contextlib.suppress(OSError):
-                os.kill(pid, sig)
+                if now:
+                    hostprocs.kill(pid)
+                else:
+                    hostprocs.terminate(pid)
         deadline = time.monotonic() + STOP_TIMEOUT_S / 2
         while pids and _stage_pids(root, protect) and time.monotonic() < deadline:
             time.sleep(0.1)
@@ -494,7 +550,7 @@ def _stop_stage_processes(root: str, protect: tuple[str, ...] = ()) -> None:
 def stage_parent(real_env: Mapping[str, str]) -> str:
     """Where stages are made (OD-5): <HOME>/.local/state/igorlm/bench/stage/ of `real_env`
     (briefing_log.state_dir()'s layout; the user's own HOME when it names none)."""
-    return os.path.join(real_env.get("HOME") or os.path.expanduser("~"), STAGE_REL)
+    return os.path.join(user_home(real_env), STAGE_REL)
 
 
 def _made_dirs(path: str) -> list[str]:
@@ -522,7 +578,31 @@ def _sweep_stale(parent: str, now: float) -> None:
             continue
         if name.startswith(STAGE_PREFIX) and old and os.path.isdir(root) \
                 and not _stage_pids(root):
-            shutil.rmtree(root, ignore_errors=True)
+            _remove_stage(root)
+
+
+def remove_tree(path: str) -> None:
+    """Delete the directory `path` and what is in it. A stage holds git repositories, and git
+    marks its object files read-only, which is enough for Windows to refuse deleting them:
+    each read-only file is made writable first. Never raises; what cannot be deleted stays.
+    A link inside is removed as a link and what it names is never touched (shutil.rmtree
+    does not enter one, and no link's target is made writable)."""
+    for base, dirs, files in os.walk(path):
+        dirs[:] = [d for d in dirs if not hostlinks.is_link(os.path.join(base, d))]
+        for name in files:
+            file = os.path.join(base, name)
+            if not os.path.islink(file) and not os.access(file, os.W_OK):
+                with contextlib.suppress(OSError):
+                    os.chmod(file, stat.S_IREAD | stat.S_IWRITE)
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def _remove_stage(root: str) -> None:
+    """Delete the stage directory `root`: first the link to LM Studio's home itself (so no
+    deletion ever walks into it), then the tree (remove_tree)."""
+    with contextlib.suppress(OSError):
+        hostlinks.remove(os.path.join(root, "home", LMSTUDIO_LINK))
+    remove_tree(root)
 
 
 def _teardown(st: Stage | None, root: str, keep: bool, made: tuple[str, ...] = ()) -> None:
@@ -531,7 +611,7 @@ def _teardown(st: Stage | None, root: str, keep: bool, made: tuple[str, ...] = (
         _stop_own_vision(st)
     _stop_stage_processes(root, st.protect if st is not None else ())
     if not keep:
-        shutil.rmtree(root, ignore_errors=True)
+        _remove_stage(root)
         for folder in made:                     # deepest first; one still in use stays
             try:
                 os.rmdir(folder)
@@ -561,10 +641,10 @@ def stage(target: str, *, corpus_root: str, real_env: Mapping[str, str] | None =
     made = tuple(_made_dirs(parent))
     _sweep_stale(parent, time.time())
     try:
-        root = tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=parent)
+        root = hostfiles.create_temp_dir(parent, prefix=STAGE_PREFIX)
     except FileNotFoundError:                   # another run's teardown removed the empty parent
         os.makedirs(parent, mode=0o700, exist_ok=True)
-        root = tempfile.mkdtemp(prefix=STAGE_PREFIX, dir=parent)
+        root = hostfiles.create_temp_dir(parent, prefix=STAGE_PREFIX)
     holder: dict[str, Stage | None] = {"st": None}
 
     def at_exit() -> None:

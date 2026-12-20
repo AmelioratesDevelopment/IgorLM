@@ -19,12 +19,12 @@ from __future__ import annotations
 
 import os
 import shutil
-import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from igorlm import integration
 from igorlm import update_result as ur
+from igorlm.hostos import files as hostfiles
 from igorlm.release import layout as lo
 from igorlm.release import service_ops as so
 from igorlm.release import state, tree, venv
@@ -69,7 +69,7 @@ def _copy_version(source: str, lay: lo.Layout, version: str) -> str:
     vdir = lay.version_dir(version)
     os.makedirs(lay.staging, exist_ok=True)
     os.makedirs(lay.versions, exist_ok=True)
-    work = tempfile.mkdtemp(prefix=f"adopt-{version}-", dir=lay.staging)
+    work = hostfiles.create_temp_dir(lay.staging, prefix=f"adopt-{version}-")
     try:
         copy = os.path.join(work, "tree")
         shutil.copytree(source, copy, symlinks=True, ignore=shutil.ignore_patterns(*COPY_IGNORE))
@@ -78,7 +78,7 @@ def _copy_version(source: str, lay: lo.Layout, version: str) -> str:
             if lo.is_link(vdir):
                 raise MigrateError("layout", f"{vdir} is a link, not a version directory")
             shutil.rmtree(vdir)
-        os.replace(copy, vdir)
+        hostfiles.replace(copy, vdir)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return vdir
