@@ -76,7 +76,6 @@ test_lmstudio_power
 test_locate
 test_locate_tool
 test_model_profiles
-test_model_select   # passes where the checkout has no .venv; with one, t4_4 runs bin/igorlmctl
 test_model_selection
 test_performance   # one case left: t28 runs bin/igorlmctl, which calls python3
 test_performance_refresh   # one case left: t20 runs bin/igorlmctl, which calls python3
