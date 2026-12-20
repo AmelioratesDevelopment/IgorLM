@@ -39,7 +39,11 @@ if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 from tools.release.archive import EXEC_MODE, FILE_MODE, TreeFile, zip_bytes  # noqa: E402
 SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin"
-HOOK_GATES = ("read_gate.sh", "bash_gate.py", "clew_gate.py", "subagent_brief.py")
+# Every hook an install registers. register_hooks() below writes an OLDER install's file (no
+# PowerShell gate, which came with Windows support), so the suites that start from it also
+# show that a refresh or a migration adds the row an older install lacks.
+HOOK_GATES = ("read_gate.sh", "bash_gate.py", "powershell_gate.py", "clew_gate.py",
+              "subagent_brief.py")
 
 
 def shipped_paths() -> list[str]:
@@ -221,8 +225,9 @@ def settings_hooks(home: str) -> list[str]:
 
 
 def register_hooks(home: str, root: str, other: dict | None = None) -> dict:
-    """A settings.json holding `root`'s four IgorLM hooks (as lib/hooks.sh writes them) plus
-    `other` keys and a foreign hook; returns the document written."""
+    """A settings.json holding the four IgorLM hooks an install made before the PowerShell
+    gate registered for `root` (as lib/hooks.sh writes them) plus `other` keys and a foreign
+    hook; returns the document written."""
     gates = os.path.join(root, "igorlm", "gates")
     pre = [{"matcher": m, "hooks": [{"type": "command", "command": os.path.join(gates, g),
                                      "timeout": 10, "statusMessage": "igorlm"}]}
