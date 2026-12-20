@@ -55,17 +55,36 @@ MOCKING (RULE 5), all APPROVED by the user 2026-11-19 (the plan's Phase 7 addend
   * TM-7: a fake `lms` (IGORLM_LMS) replaying the recorded `ps --json` rows of
     tests/fixtures/lms_ps_unload_mixed.json (two local rows plus an LM Link peer row) and
     recording `unload` / `daemon down` argv; an unload the test marks fails with rc 1,
-  * TM-8: a stand-in LM Studio: a copy of the harmless `sleep` binary at a staged path named
+  * TM-8: a stand-in LM Studio: a harmless program that only sleeps, at a staged path named
     like the app's executable (and like llmster's), started by this test, which the staged
-    install-location files name. A second copy at another path is the lookalike that must
-    survive. FR-34 adds a third copy at the staged LM Studio home's extensions/backends/
-    path: the stand-in engine, which the stand-in app starts as its own child (the shell that
-    starts it backgrounds the engine, then execs the app in its own place), and a second
+    install-location files name (tests/exe_standin.py: a copy of this interpreter's program
+    file, the same on Linux and on Windows; it was a copy of the `sleep` binary, which Windows
+    does not have and which exits at once under another name where `sleep` is a multi-call
+    binary). A second copy at another path is the lookalike that must survive. FR-34 adds a
+    third copy at the staged LM Studio home's extensions/backends/ path: the stand-in engine,
+    which the stand-in app starts as its own child before it says it is ready, and a second
     process of it started directly by this test as IgorLM's own engine, which must survive.
 Nothing else is doubled: the daemon is igorlm/server.py's own app, the routes, the guard,
 service_control, lmstudio_power, server's gated _lms and its ports are the real code. The test
 checks that PATH resolves `systemctl` to the fake and that the daemon's lms is the fake before
 anything runs.
+
+The two systems. Everything about LM Studio (Unload, Quit, the stand-ins, the fake lms) runs
+the same on both. Two things differ, and each says so where it is skipped:
+
+  * The service manager. On Windows nothing stands in for it (tests/unit_fixture.py): the
+    daemon app this process runs was started by no unit, which is what the "not unit-managed"
+    cases need, and the cases that need a unit-managed daemon have a twin (`...w`) that runs
+    the real igorlm/server.py under a real supervisor, beside a balancer unit that only
+    sleeps, and reads what the supervisors were asked. "A stop that fails" has no twin: a
+    request to a supervisor has no failure a test can stage, and the mark it clears is
+    Dashboard._run_queued's, one piece of code for both.
+  * The request to stop. Linux asks (SIGTERM) and then forces (SIGKILL), and a program may
+    ignore the first. Windows has one way to stop a process, which no program can ignore
+    (igorlm.hostos.procs: terminate() and kill() are the same call there), so "an app that
+    ignores the request" does not exist: those cases run on Linux only. The path Windows does
+    take is the other one, which runs on both: the app ends at once and its engine outlives
+    it until the wait is over (T-111).
 
 HERMETIC, as tests/test_dashboard_autostart.py: balancer_stage.stage() points HOME and the
 config files into a throwaway directory before anything is imported; LM Studio's API, the
@@ -91,30 +110,37 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
+import bench_fixture as fx  # noqa: E402
+import exe_standin  # noqa: E402
+import standin  # noqa: E402
 
 FILES = st.stage("igorlm-dash-power-")
 ENGINE_TOML = st.toml_engine("local", st.closed_url(), "test-local-model")
 FILES.write_toml(ENGINE_TOML)
-DAEMON_UNIT = "igorlm-test-tm6.service"
-BALANCER_UNIT = "igorlm-test-tm6-balancer.service"
+import unit_fixture as uf  # noqa: E402  (after stage(): the units are made in the staged home)
+from igorlm.hostos import WINDOWS  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
+
+UNITS_W = uf.Units("tm6") if uf.TASKS else None    # Windows: real units of this suite's own
+DAEMON_UNIT = UNITS_W.daemon_unit if UNITS_W else "igorlm-test-tm6.service"
+BALANCER_UNIT = UNITS_W.balancer_unit if UNITS_W else "igorlm-test-tm6-balancer.service"
 _NOWHERE = os.path.join(tempfile.gettempdir(), "no-such-dir-igorlm-dash-power")
 FAKE_DIR = tempfile.mkdtemp(prefix="igorlm-dash-power-fake-")
 FAKE_BIN = os.path.join(FAKE_DIR, "bin")
 FAKE_SYSTEMCTL = os.path.join(FAKE_BIN, "systemctl")
-FAKE_LMS = os.path.join(FAKE_BIN, "lms")
+os.makedirs(FAKE_BIN)
 SYSTEMCTL_LOG = os.path.join(FAKE_DIR, "systemctl.log")
 LMS_LOG = os.path.join(FAKE_DIR, "lms.log")
 PS_FIXTURE = os.path.join(ROOT, "tests", "fixtures", "lms_ps_unload_mixed.json")
 LMS_HOME = tempfile.mkdtemp(prefix="igorlm-dash-power-lms-home-")
 INTERNAL = os.path.join(LMS_HOME, ".internal")
 STANDINS = tempfile.mkdtemp(prefix="igorlm-dash-power-standins-")
-APP = os.path.join(STANDINS, "LM-Studio", "lm-studio")
-LOOKALIKE = os.path.join(STANDINS, "Other-LM-Studio", "lm-studio")
-LLMSTER = os.path.join(STANDINS, "llmster", "llmster")
-ENGINE = os.path.join(LMS_HOME, "extensions", "backends", "llama.cpp-test-runtime",
-                      "llama-server")
+APP = exe_standin.path(os.path.join(STANDINS, "LM-Studio", "lm-studio"))
+LOOKALIKE = exe_standin.path(os.path.join(STANDINS, "Other-LM-Studio", "lm-studio"))
+LLMSTER = exe_standin.path(os.path.join(STANDINS, "llmster", "llmster"))
+ENGINE = exe_standin.path(os.path.join(LMS_HOME, "extensions", "backends",
+                                       "llama.cpp-test-runtime", "llama-server"))
 os.environ.update({
-    "IGORLM_LMS": FAKE_LMS,
     "IGORLM_NVIDIA_SMI": os.path.join(_NOWHERE, "nvidia-smi"),
     "IGORLM_CLEW_MCP": os.path.join(_NOWHERE, "clew-mcp"),
     "IGORLM_LMSTUDIO": st.closed_url() + "/v1",
@@ -171,12 +197,12 @@ else:
 
 # TM-7's fake lms. It replays the recorded `ps --json` rows, records every argv, and never runs
 # the real lms.
-FAKE_LMS_SOURCE = r'''#!{python}
+FAKE_LMS_SOURCE = r'''
 import json, os, sys, time
 D = os.environ["FAKE_DIR"]
 args = sys.argv[1:]
 with open(os.path.join(D, "lms.log"), "a") as f:
-    f.write(json.dumps({{"t": time.time(), "argv": args}}) + "\n")
+    f.write(json.dumps({"t": time.time(), "argv": args}) + "\n")
 if args == ["ps", "--json"]:
     with open(os.environ["FAKE_PS"]) as f:
         print(json.dumps(json.load(f)["rows"]))
@@ -193,23 +219,29 @@ else:
 '''
 
 
+# The fake lms is a stand-in program this system starts by its path (tests/standin.py), put in
+# place before the daemon's environment names it.
+FAKE_LMS = standin.program(FAKE_BIN, "lms", FAKE_LMS_SOURCE)
+os.environ["IGORLM_LMS"] = FAKE_LMS
+
+
 def install_fakes():
-    os.makedirs(FAKE_BIN, exist_ok=True)
-    for path, source in ((FAKE_SYSTEMCTL, FAKE_SYSTEMCTL_SOURCE), (FAKE_LMS, FAKE_LMS_SOURCE)):
-        with open(path, "w") as f:
-            f.write(source.format(python=sys.executable))
-        os.chmod(path, os.stat(path).st_mode | stat.S_IXUSR)
+    """TM-6's fake systemctl, where the units are systemd's (nothing stands in for the
+    service manager on Windows: UNITS_W)."""
+    if not uf.SYSTEMD:
+        return
+    with open(FAKE_SYSTEMCTL, "w") as f:
+        f.write(FAKE_SYSTEMCTL_SOURCE.format(python=sys.executable))
+    os.chmod(FAKE_SYSTEMCTL, os.stat(FAKE_SYSTEMCTL).st_mode | stat.S_IXUSR)
     assert shutil.which("systemctl") == FAKE_SYSTEMCTL, shutil.which("systemctl")
 
 
 def stage_standins():
-    """TM-8: copies of `sleep` at the staged app, lookalike and llmster paths, and the app's
-    install-location file (LM Studio's own format) naming the staged app."""
-    sleep = os.path.realpath(shutil.which("sleep"))
+    """TM-8: a stand-in program at the staged app, lookalike, llmster and engine paths
+    (tests/exe_standin.py), and the app's install-location file (LM Studio's own format)
+    naming the staged app."""
     for path in (APP, LOOKALIKE, LLMSTER, ENGINE):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        shutil.copy(sleep, path)
-        os.chmod(path, 0o755)
+        assert exe_standin.install(path) == path, path
     os.makedirs(INTERNAL, exist_ok=True)
     write_location("app-install-location.json", APP)
 
@@ -265,6 +297,65 @@ def stage(*, mainpid=None, fail_stop=False):
     for log in (SYSTEMCTL_LOG, LMS_LOG):
         with open(log, "w"):
             pass
+    TARGET.update(port=DAEMON.port, host=HOST)     # the daemon app this process runs
+
+
+# ---- a unit-managed daemon, and one no unit started -----------------------------------------------
+W_PORT = int(st.closed_url().rsplit(":", 1)[1])
+_W = {}
+
+
+def managed(**staged):
+    """The requests that follow go to a daemon its unit started. Linux: the app this process
+    runs, which TM-6's fake names as the daemon unit's MainPID. Windows: the real
+    igorlm/server.py as the main process of the daemon unit's real supervisor, beside the
+    balancer's unit running a stand-in that only sleeps (started when they are down)."""
+    stage(**staged)
+    if not UNITS_W:
+        return
+    if not (UNITS_W.active(DAEMON_UNIT) and UNITS_W.active(BALANCER_UNIT)):
+        UNITS_W.stop()
+        _W["balancer"] = UNITS_W.sleeper(BALANCER_UNIT)
+        _W["daemon"] = UNITS_W.daemon(W_PORT)
+    TARGET.update(port=W_PORT, host=f"127.0.0.1:{W_PORT}")
+    deadline = time.monotonic() + 60
+    while True:
+        try:
+            if request("GET", "/settings/api/home")[0] == 200:
+                return
+        except OSError:
+            pass
+        assert time.monotonic() < deadline and UNITS_W.active(DAEMON_UNIT), \
+            f"the unit's daemon does not answer:\n{UNITS_W.log(DAEMON_UNIT)}"
+        time.sleep(0.2)
+
+
+def unmanaged():
+    """The requests that follow go to a daemon no unit started: the app this process runs.
+    Linux: the fake names another MainPID for the daemon unit. Windows: nothing to stage."""
+    stage(mainpid=os.getpid() + 100000)
+
+
+def no_stop_was_asked():
+    """No unit was asked to stop. Linux: the fake recorded no `stop`. Windows: neither real
+    supervisor was asked anything, and each still runs the process it ran."""
+    if not UNITS_W:
+        assert stops() == [], stops()
+        return
+    for unit, pid in ((BALANCER_UNIT, _W.get("balancer")), (DAEMON_UNIT, _W.get("daemon"))):
+        assert UNITS_W.asked(unit) == [], UNITS_W.notes(unit)
+        if UNITS_W.active(unit):
+            assert UNITS_W.main_pid(unit) == pid, UNITS_W.notes(unit)
+
+
+def needs_systemd():
+    if not uf.SYSTEMD:
+        raise fx.Skip(uf.NOT_SYSTEMD)
+
+
+def needs_tasks():
+    if not uf.TASKS:
+        raise fx.Skip(uf.NOT_HERE)
 
 
 def logged(path):
@@ -283,52 +374,66 @@ def lms_calls():
     return [c["argv"] for c in logged(LMS_LOG)]
 
 
+# The stand-in app that starts a stand-in engine as its own child before it says it is ready
+# (sys.argv[1]: the engine's program; sys.argv[2]: "ignore" to ignore SIGTERM first, which
+# the engine then inherits, as a child of a shell with `trap '' TERM` did).
+APP_WITH_ENGINE = (
+    "import signal, subprocess, sys, time\n"
+    "if sys.argv[2] == 'ignore':\n"
+    "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+    "subprocess.Popen([sys.argv[1], '-c', 'import time; time.sleep(600)'],\n"
+    "                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,\n"
+    "                 stderr=subprocess.DEVNULL)\n"
+    f"print({exe_standin.READY!r}, flush=True)\n"
+    "time.sleep(600)\n")
+NO_REQUEST_TO_IGNORE = (
+    "this case needs a program that ignores the request to stop (SIGTERM) and is then "
+    "forced; Windows has one way to stop a process, which no program can ignore "
+    "(igorlm.hostos.procs: terminate() is kill() there), so that path does not exist. The "
+    "path Windows takes, the app gone at once and its engine ended after the wait, is "
+    "t111_quit_unloads_before_the_sigterm_and_the_engine_that_outlived_the_app_is_gone")
+
+
+def needs_a_request_a_program_can_ignore():
+    if WINDOWS:
+        raise fx.Skip(NO_REQUEST_TO_IGNORE)
+
+
+def asked_to_stop(returncode):
+    """Whether a stand-in ended by the request to stop and not by force: SIGTERM, not
+    SIGKILL. Where the system has one way to stop a process, that one."""
+    return hostprocs.killed(returncode) if WINDOWS else returncode == -signal.SIGTERM
+
+
 def start(path, ignore_term=False):
-    """A stand-in from `path` (TM-8), running once /proc says its exe is `path`."""
-    if ignore_term:     # SIG_IGN survives exec: the staged binary itself ignores SIGTERM
-        argv = ["/bin/sh", "-c", "trap '' TERM; exec \"$0\" 600", path]
-    else:
-        argv = [path, "600"]
-    p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL)
+    """A stand-in from `path` (TM-8), running once the system says its program is `path` and
+    (with `ignore_term`) it ignores SIGTERM."""
+    p = exe_standin.start(path, exe_standin.IGNORES_TERM if ignore_term else exe_standin.SLEEP)
     _children.append(p)
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        try:
-            if os.readlink(f"/proc/{p.pid}/exe") == os.path.realpath(path):
-                return p
-        except OSError:
-            pass
-        time.sleep(0.02)
-    raise AssertionError(f"the stand-in {path} did not start")
+    return p
 
 
 def runs(pid, path):
-    """`pid` is alive and its /proc exe is the staged `path` (a zombie's exe is unreadable)."""
-    try:
-        return os.readlink(f"/proc/{pid}/exe") == os.path.realpath(path)
-    except OSError:
-        return False
+    """`pid` is alive and the program the system says it runs is the staged `path` (a
+    zombie's is unreadable)."""
+    return exe_standin.runs(pid, path)
 
 
 def _child_of(ppid, path):
     """The pid of `ppid`'s child whose exe is the staged `path`, or None (read only)."""
-    want = os.path.realpath(path)
-    return next((p.pid for p in lp.read_procs() if p.ppid == ppid and p.exe == want), None)
+    return next((p.pid for p in lp.read_procs()
+                 if p.ppid == ppid and hostprocs.same_exe(p.exe, path)), None)
 
 
 def start_with_engine(ignore_term=False):
     """TM-8 (FR-34): the stand-in app with a stand-in engine as its own child, from the staged
-    backends/ path: (the app's Popen, the engine's pid). The shell backgrounds the engine, then
-    execs the app in its own place, so the engine's parent is the app's pid."""
-    trap = "trap '' TERM; " if ignore_term else ""
-    p = subprocess.Popen(["/bin/sh", "-c", trap + '"$1" 600 & exec "$0" 600', APP, ENGINE],
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL)
+    backends/ path: (the app's Popen, the engine's pid). The app starts the engine itself,
+    so the engine's parent is the app's pid."""
+    p = exe_standin.start(APP, APP_WITH_ENGINE, ENGINE, "ignore" if ignore_term else "ask")
     _children.append(p)
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
-        engine = _child_of(p.pid, ENGINE) if runs(p.pid, APP) else None
+        engine = _child_of(p.pid, ENGINE)
         if engine:
             _engines.append(engine)
             return p, engine
@@ -353,12 +458,15 @@ def end_children():
             p.wait(5)
     for pid in _engines:
         if runs(pid, ENGINE):
-            os.kill(pid, signal.SIGKILL)
+            hostprocs.kill(pid)
 
 
 # ---- requests -----------------------------------------------------------------------------------
-def request(method, path, host=HOST, **kw):
-    return sd.request(DAEMON.port, method, path, host, **kw)
+TARGET = {"port": DAEMON.port, "host": HOST}       # the daemon the requests below go to
+
+
+def request(method, path, host=None, **kw):
+    return sd.request(TARGET["port"], method, path, host or TARGET["host"], **kw)
 
 
 def token():
@@ -369,8 +477,9 @@ def token():
     return m.group(1).decode()
 
 
-def post(path, tok=None, host=HOST, origin=None, ctype="application/json", headers=None,
+def post(path, tok=None, host=None, origin=None, ctype="application/json", headers=None,
          raw=b"{}"):
+    host = host or TARGET["host"]
     return request("POST", path, host=host, origin=origin or f"http://{host}", ctype=ctype,
                    token=token() if tok is None else tok, body=raw, headers=headers,
                    timeout=60)
@@ -400,7 +509,8 @@ def wait_for(predicate, timeout=5.0):
 
 # ---- the tests ----------------------------------------------------------------------------------
 def tm6_tm7_the_fakes_are_the_systemctl_and_the_lms_the_daemon_runs():
-    assert shutil.which("systemctl") == FAKE_SYSTEMCTL, shutil.which("systemctl")
+    if uf.SYSTEMD:                    # elsewhere nothing stands in for the service manager
+        assert shutil.which("systemctl") == FAKE_SYSTEMCTL, shutil.which("systemctl")
     assert server.LMS_BIN == FAKE_LMS, server.LMS_BIN
     assert lp.GATE_RC == server.LMS_GATE_RC
 
@@ -412,7 +522,7 @@ def t70_the_routes_are_guarded_posts_in_routes_and_in_the_client():
 
 
 def t79_the_guard_refuses_each_new_route_and_nothing_runs():
-    stage()
+    managed()
     app = start(APP)
     tok = token()
     for path in NEW_ROUTES:
@@ -431,7 +541,8 @@ def t79_the_guard_refuses_each_new_route_and_nothing_runs():
             says_token = "token" in json.loads(resp)["error"].lower()
             assert says_token == (label in ("no token", "wrong token")), (path, label, resp)
     time.sleep(lp_delay() + 0.3)
-    assert stops() == [] and lms_calls() == [], (stops(), lms_calls())
+    no_stop_was_asked()
+    assert lms_calls() == [], lms_calls()
     assert app.poll() is None, "a refused request signalled nothing"
     app.kill()
     app.wait(5)
@@ -442,13 +553,13 @@ def lp_delay():
 
 
 def home_shows_the_power_block_with_its_reasons():
-    stage(mainpid=os.getpid() + 100000)
+    unmanaged()
     power = home()["power"]
     assert set(power) == {"stop", "lmstudio"}, power
     assert power["stop"]["available"] is False and "not started by" in power["stop"]["reason"]
     assert power["lmstudio"] == {"available": False, "reason": lp.NOT_RUNNING,
                                  "kind": "desktop-app", "running": False}, power
-    stage()
+    managed()
     app = start(APP)
     power = home()["power"]
     assert power["stop"]["available"] is True and power["stop"]["reason"] is None, power
@@ -460,14 +571,14 @@ def home_shows_the_power_block_with_its_reasons():
 
 
 def t70_an_unmanaged_daemon_refuses_stop_and_stop_all_and_signals_nothing():
-    stage(mainpid=os.getpid() + 100000)
+    unmanaged()
     app = start(APP)
     for path in (STOP, STOP_ALL):
         status, doc = answer(path)
         assert status == 409, (path, status, doc)
         assert f"pid {os.getpid()}" in doc["error"] and DAEMON_UNIT in doc["error"], doc
     time.sleep(lp_delay() + 0.3)
-    assert stops() == [], stops()
+    no_stop_was_asked()
     assert app.poll() is None, "Stop everything quit nothing when it could not stop IgorLM"
     app.kill()
     app.wait(5)
@@ -525,7 +636,7 @@ def t76_quit_sigterms_the_app_and_the_lookalike_survives():
     status, doc = answer(QUIT)
     assert status == 200, (status, doc)
     assert doc["state"] == "quit", doc
-    assert ended(app) == -signal.SIGTERM, "the app got SIGTERM, not SIGKILL"
+    assert asked_to_stop(ended(app)), "the app got SIGTERM, not SIGKILL"
     assert str(app.pid) in doc["text"] and "SIGTERM" in doc["text"], doc
     assert other.poll() is None, "the lookalike from another path is never signalled"
     assert lms_calls() == QUIT_LMS, lms_calls()
@@ -546,6 +657,7 @@ def ec41_quit_with_nothing_running_signals_nothing():
 
 
 def ec42_an_app_that_ignores_sigterm_is_killed_and_the_answer_says_so():
+    needs_a_request_a_program_can_ignore()
     stage()
     stubborn, other = start(APP, ignore_term=True), start(LOOKALIKE)
     power = lp.Power(server._power_ports(), quit_wait_s=1.0)   # the real ports, a short wait
@@ -563,7 +675,11 @@ def ec42_an_app_that_ignores_sigterm_is_killed_and_the_answer_says_so():
 
 
 def a_second_lmstudio_action_while_one_runs_is_503_busy():
+    """The quit that holds the lock for its whole wait: an app that ignores SIGTERM where a
+    program can; where none can (Windows), an app whose engine outlives it."""
     stage()
+    if WINDOWS:
+        return _busy_while_an_engine_outlives_the_app()
     stubborn = start(APP, ignore_term=True)
     power = lp.Power(server._power_ports(), quit_wait_s=1.5)   # the real ports, a short wait
     first = {}
@@ -575,6 +691,21 @@ def a_second_lmstudio_action_while_one_runs_is_503_busy():
     worker.join(10)
     assert first["answer"][1]["state"] == "killed", first
     assert ended(stubborn) == -signal.SIGKILL
+    assert lms_calls() == QUIT_LMS, "only the quit's own unload ran lms"
+
+
+def _busy_while_an_engine_outlives_the_app():
+    app, engine = start_with_engine()
+    power = lp.Power(server._power_ports(), quit_wait_s=1.5)   # the real ports, a short wait
+    first = {}
+    worker = threading.Thread(target=lambda: first.update(answer=power.quit()))
+    worker.start()
+    assert wait_for(lambda: power._lock.locked(), 2.0), "the quit is running"
+    assert power.unload() == (503, {"error": lp.BUSY})
+    assert power.quit() == (503, {"error": lp.BUSY})
+    worker.join(10)
+    assert first["answer"][1]["state"] == "quit", first
+    assert asked_to_stop(ended(app)) and wait_for(lambda: not runs(engine, ENGINE)), first
     assert lms_calls() == QUIT_LMS, "only the quit's own unload ran lms"
 
 
@@ -595,7 +726,7 @@ def t111_quit_unloads_before_the_sigterm_and_the_engine_that_outlived_the_app_is
     assert status == 200, (status, doc)
     calls = logged(LMS_LOG)
     assert [c["argv"] for c in calls] == QUIT_LMS, calls
-    assert app.returncode == -signal.SIGTERM, "the app itself got SIGTERM, not SIGKILL"
+    assert asked_to_stop(app.returncode), "the app itself got SIGTERM, not SIGKILL"
     assert all(c["t"] < exit_at["t"] for c in calls), ("every unload ran before the SIGTERM",
                                                       calls, exit_at)
     assert wait_for(lambda: not runs(engine, ENGINE)), "the engine that outlived the app is gone"
@@ -609,6 +740,7 @@ def t111_quit_unloads_before_the_sigterm_and_the_engine_that_outlived_the_app_is
 
 
 def t111_an_app_that_ignores_sigterm_is_killed_with_its_engine():
+    needs_a_request_a_program_can_ignore()
     stage()
     app, engine = start_with_engine(ignore_term=True)
     own = start(ENGINE)
@@ -630,15 +762,17 @@ def t111_an_engine_is_ours_only_with_its_own_start_time_and_backends_dir():
     engine = start(ENGINE)
     backends = lp.backends_dir(LMS_HOME)
     started = lp._started(engine.pid)
+    me = hostprocs.me()               # a number on Linux, an account's identifier on Windows
+    someone_else = me + 1 if isinstance(me, int) else f"{me}-not-me"
     assert started is not None
-    assert lp._still_engine(engine.pid, started, backends, os.getuid())
-    assert not lp._still_engine(engine.pid, started + 1, backends, os.getuid()), "another start"
-    assert not lp._still_engine(engine.pid, None, backends, os.getuid()), "start time unknown"
-    assert not lp._still_engine(engine.pid, started, backends + "-old", os.getuid())
-    assert not lp._still_engine(engine.pid, started, backends, os.getuid() + 1), "another uid"
+    assert lp._still_engine(engine.pid, started, backends, me)
+    assert not lp._still_engine(engine.pid, started + 1, backends, me), "another start"
+    assert not lp._still_engine(engine.pid, None, backends, me), "start time unknown"
+    assert not lp._still_engine(engine.pid, started, backends + "-old", me)
+    assert not lp._still_engine(engine.pid, started, backends, someone_else), "another uid"
     engine.kill()
     engine.wait(5)
-    assert not lp._still_engine(engine.pid, started, backends, os.getuid()), "it is gone"
+    assert not lp._still_engine(engine.pid, started, backends, me), "it is gone"
 
 
 # ---- bug_stop_everything_relaunch_race Phase E: unload, then force-quit after ~3 s (Q-5) --------
@@ -663,6 +797,7 @@ def rte2_quit_lmstudio_unloads_then_force_quits_an_app_that_ignores_sigterm_in_a
     SIGTERM as LM Studio 0.4.x does. FR-34's unload still runs first, the app is SIGKILLed
     after QUIT_WAIT_S, not 15 s, and the answer names the wait as the normal close it now is
     (follow-up M2: "LM Studio closed: force-quit 3 s after SIGTERM ...")."""
+    needs_a_request_a_program_can_ignore()
     stage()
     stubborn = start(APP, ignore_term=True)
     began = time.monotonic()
@@ -733,6 +868,13 @@ def quit_on_a_view_only_host_is_409_and_signals_nothing():
 
 
 def t71_a_failed_stop_is_shown_and_clears_the_pending_mark():
+    if not uf.SYSTEMD:
+        raise fx.Skip("a stop that fails needs the stand-in for systemctl to refuse it; a "
+                      "request to a real supervisor has no failure a test can stage. What "
+                      "the failure does (the pending mark cleared, the error on Home) is "
+                      "Dashboard._run_queued's, one piece of code for both managers, which "
+                      "this case pins where the manager is the stand-in; the 202 before "
+                      "the stop is t71w's here")
     stage(fail_stop=True)
     old = home()["boot_id"]
     status, doc = answer(STOP)
@@ -750,6 +892,7 @@ def t71_a_failed_stop_is_shown_and_clears_the_pending_mark():
 
 
 def t78_stop_everything_quits_lmstudio_first_then_queues_the_stop():
+    needs_systemd()
     stage()
     app = start(APP)
     old = home()["boot_id"]
@@ -766,6 +909,7 @@ def t78_stop_everything_quits_lmstudio_first_then_queues_the_stop():
 
 
 def t71_a_pending_stop_refuses_stop_restart_and_stop_everything():
+    needs_systemd()
     stage()
     for path in (STOP, "/settings/api/restart", STOP_ALL):
         status, doc = answer(path)
@@ -774,6 +918,49 @@ def t71_a_pending_stop_refuses_stop_restart_and_stop_everything():
     assert stop["available"] is False and "stopping" in stop["reason"], stop
     time.sleep(lp_delay() + 0.3)
     assert stops() == [], stops()
+
+
+# ---- the same rules on real units (Windows) ----------------------------------------------------
+def t78w_stop_everything_quits_lmstudio_first_then_stops_both_units():
+    needs_tasks()
+    managed()
+    app = start(APP)
+    old = home()["boot_id"]
+    status, doc = answer(STOP_ALL)
+    asked_at_the_202 = [UNITS_W.asked(u) for u in (BALANCER_UNIT, DAEMON_UNIT)]
+    assert status == 202, (status, doc)
+    assert set(doc) == {"lmstudio", "boot_id", "text"} and doc["boot_id"] == old, doc
+    assert doc["lmstudio"]["state"] == "quit", doc
+    assert asked_to_stop(app.poll()), "LM Studio ended before the 202"
+    assert asked_at_the_202 == [[], []], "the stop comes after"
+    assert UNITS_W.down(BALANCER_UNIT, DAEMON_UNIT), \
+        (UNITS_W.notes(BALANCER_UNIT), UNITS_W.notes(DAEMON_UNIT))
+    assert UNITS_W.asked(BALANCER_UNIT) == ["stop"] == UNITS_W.asked(DAEMON_UNIT), \
+        (UNITS_W.notes(BALANCER_UNIT), UNITS_W.notes(DAEMON_UNIT))
+    assert UNITS_W.gone(_W["balancer"], _W["daemon"]), "every process of both units ended"
+    assert lms_calls() == QUIT_LMS, lms_calls()          # FR-34: its quit unloads first
+
+
+def t71w_stop_answers_first_and_a_pending_stop_refuses_stop_restart_and_stop_everything():
+    """T-71 on real units: 202 {"boot_id"} before anything is asked of a unit; while that
+    stop is pending Stop, Restart and Stop everything are 409; then each unit's supervisor
+    was asked for its one stop and for nothing else. (Home's block while a stop is pending:
+    tests/test_dashboard_stop_pending.py.)"""
+    needs_tasks()
+    managed()
+    tok, old = token(), home()["boot_id"]
+    status, _h, body = post(STOP, tok=tok)
+    asked_at_the_202 = [UNITS_W.asked(u) for u in (BALANCER_UNIT, DAEMON_UNIT)]
+    assert status == 202 and json.loads(body) == {"boot_id": old}, (status, body[:300])
+    assert asked_at_the_202 == [[], []], "202 first, the stop about RESTART_DELAY_S later"
+    for path in (STOP, "/settings/api/restart", STOP_ALL):
+        status, _h, body = post(path, tok=tok)
+        assert status == 409 and "stopping" in json.loads(body)["error"], (path, status, body)
+    assert UNITS_W.down(BALANCER_UNIT, DAEMON_UNIT), \
+        (UNITS_W.notes(BALANCER_UNIT), UNITS_W.notes(DAEMON_UNIT))
+    assert UNITS_W.asked(BALANCER_UNIT) == ["stop"] == UNITS_W.asked(DAEMON_UNIT), \
+        (UNITS_W.notes(BALANCER_UNIT), UNITS_W.notes(DAEMON_UNIT))
+    assert lms_calls() == [], "a refused Stop everything quit nothing"
 
 
 TESTS = [tm6_tm7_the_fakes_are_the_systemctl_and_the_lms_the_daemon_runs,
@@ -798,7 +985,20 @@ TESTS = [tm6_tm7_the_fakes_are_the_systemctl_and_the_lms_the_daemon_runs,
          t71_a_failed_stop_is_shown_and_clears_the_pending_mark,
          # these two run last: a successful stop stays pending in this process for good
          t78_stop_everything_quits_lmstudio_first_then_queues_the_stop,
-         t71_a_pending_stop_refuses_stop_restart_and_stop_everything]
+         t71_a_pending_stop_refuses_stop_restart_and_stop_everything,
+         t78w_stop_everything_quits_lmstudio_first_then_stops_both_units,
+         t71w_stop_answers_first_and_a_pending_stop_refuses_stop_restart_and_stop_everything]
+
+
+def stop_everything():
+    end_children()
+    DAEMON.stop()
+    BAL_SRV.shutdown()
+    if UNITS_W:
+        UNITS_W.close()
+    for folder in (FAKE_DIR, STANDINS, LMS_HOME):
+        shutil.rmtree(folder, ignore_errors=True)
+
 
 if __name__ == "__main__":
-    st.run(TESTS, cleanup=(end_children, DAEMON.stop, BAL_SRV.shutdown))
+    fx.run(TESTS, cleanup=(stop_everything,))
