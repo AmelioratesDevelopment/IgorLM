@@ -36,6 +36,8 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bench_fixture as fx  # noqa: E402
 
 ENTRY = "entry-x"
 GATED = {"/settings/api/selection": {"version": 0, "selection": {}},
@@ -55,6 +57,8 @@ import json, os, sys, time
 sys.path.insert(0, sys.argv[1]); sys.path.insert(0, os.path.join(sys.argv[1], "tests"))
 import balancer_stage as st
 files = st.stage("igorlm-benchgate-")
+if "USERPROFILE" in os.environ:        # Windows: `~` reads this; stage() moved HOME
+    os.environ["USERPROFILE"] = os.environ["HOME"]
 closed = st.closed_url()
 files.write_toml(st.toml_engine("local", closed, "box-test-local", budget=65536))
 nowhere = os.path.join(os.environ["HOME"], "nowhere")
@@ -106,6 +110,7 @@ def _hermetic_env(home):
     os.makedirs(runtime, mode=0o700)
     os.makedirs(empty_bin)
     keep = {k: v for k, v in os.environ.items() if k in ("LANG", "LC_ALL", "TZ")}
+    keep.update(fx.system_env(home, temp=home))      # what a Windows process needs to start
     return dict(keep, HOME=home, PATH=empty_bin, XDG_RUNTIME_DIR=runtime, TMPDIR=home,
                 XDG_CONFIG_HOME=os.path.join(home, ".config"),
                 XDG_STATE_HOME=os.path.join(home, ".local", "state"),

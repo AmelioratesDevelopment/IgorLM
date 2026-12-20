@@ -69,6 +69,8 @@ import time
 _RUNNER_HOME = os.path.expanduser("~")
 _HOME = tempfile.mkdtemp(prefix="igorlm-bench-shared-home-")
 os.environ["HOME"] = _HOME
+if "USERPROFILE" in os.environ:              # Windows: `~` reads this one, not HOME
+    os.environ["USERPROFILE"] = _HOME
 for _var, _rel in (("XDG_STATE_HOME", ".local/state"), ("XDG_CONFIG_HOME", ".config"),
                    ("XDG_DATA_HOME", ".local/share"), ("XDG_CACHE_HOME", ".cache")):
     os.environ[_var] = os.path.join(_HOME, _rel)
@@ -85,6 +87,7 @@ from igorlm import bench_session as bs  # noqa: E402
 from igorlm import catalog  # noqa: E402
 from igorlm import lmstudio_settings  # noqa: E402
 from igorlm import server  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
 
 stubbed = ot.stubbed
 CHAT = "owner-test-chat"                     # test_lmstudio_owner's [engine.local] model
@@ -205,9 +208,10 @@ def tm_k11_a_deferring_partner_lets_begin_through_but_protection_still_refuses()
     rec = ot.Recorder(lambda argv: (0, "active\n") if "is-active" in argv else (0, ""))
     with tempfile.TemporaryDirectory() as tmp:
         ack, lease = os.path.join(tmp, "ack.json"), os.path.join(tmp, "lease.json")
+        # json.dumps writes a path as a TOML string too (a Windows path's "\" escaped)
         table = (f'{ot.SYSTEM_OWNER}\nconflicting_units = ["{PIN_TIMER}"]\n\n'
-                 f'[lmstudio.lease]\nack_file = "{ack}"\npartners = ["{PIN_TIMER}"]\n'
-                 f'file = "{lease}"\n')
+                 f'[lmstudio.lease]\nack_file = {json.dumps(ack)}\npartners = ["{PIN_TIMER}"]\n'
+                 f'file = {json.dumps(lease)}\n')
         with ot.host(table, alive=True) as _h, fake_lms({"ps": [[row(CHAT)]]}) as fake, \
                 stubbed(LMS_BIN=fake.exe, _url_ok=lambda url, timeout=3: True,
                         _launcher_cmd=rec._launch):
@@ -239,9 +243,8 @@ def t_k26_engine_models_read_a_real_process_cmdline():
     try:
         deadline = time.time() + 10
         while time.time() < deadline:            # the cmdline is set once the exec happened
-            with open(f"/proc/{child.pid}/cmdline", "rb") as f:
-                if b"--model" in f.read():
-                    break
+            if "--model" in (hostprocs.cmdline(child.pid) or ()):
+                break
             time.sleep(0.02)
         reading = bench_probe.ComputeApps((
             bench_probe.GpuProcess(child.pid, "/opt/lm/backends/llama.cpp-x/llama-server", 900),

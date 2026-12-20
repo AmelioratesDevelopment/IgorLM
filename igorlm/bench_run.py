@@ -16,8 +16,9 @@ interrupted run can resume. This module is that orchestration, in two halves:
     events on its original stdout; everything the server prints goes to stderr.
   * The RUNNER (Runner.run, in the parent) reads those events with a deadline per phase. A
     task whose answer does not arrive within TIMEOUT_FACTOR x its tool's own budget is a
-    timeout (EC-6): the worker is killed (its process group, so the in-flight call is
-    abandoned) and a fresh worker takes the remaining tasks. Each answer is graded by
+    timeout (EC-6): the worker is killed (with the processes it started: hostprocs.stop_tree,
+    its process group on Linux, its whole tree on Windows; the in-flight call is abandoned)
+    and a fresh worker takes the remaining tasks. Each answer is graded by
     bench_grade.grade() and appended to the run file, which RunStore writes atomically after
     every task; --resume never re-runs a finished task (EC-12). A run whose chat stack is
     dead stops (bug_bench_host_ram_and_dead_session FR-1): DEAD_STACK_AFTER stack-death
@@ -38,8 +39,11 @@ LM Studio is only ever READ by a worker: server._lms, the one site every lms cal
 through, runs only `ps`, `ls` and `version` there (ServerPort._lms_read_only).
 
 Run files hold no absolute paths: answers are stored with the staged corpus root written as
-{corpus} and the stage root as {stage}, and only the ledger row fields the score reads are
-kept. Stdlib only (NFR-5); the worker half imports server.py and needs the venv.
+{corpus} and the stage root as {stage}, with forward slashes after them on every system, so a
+run file reads the same wherever it was made (relativize()). A script is given the corpus root
+as bash takes a path (hosttools.slashed), and the grader reads an answer's stage paths in that
+spelling too. Only the ledger row fields the score reads are kept. Stdlib only (NFR-5); the
+worker half imports server.py and needs the venv.
 """
 from __future__ import annotations
 
@@ -51,7 +55,6 @@ import queue
 import re
 import secrets
 import shutil
-import signal
 import subprocess
 import sys
 import threading
@@ -65,6 +68,8 @@ from igorlm import bench_stage  # noqa: E402
 from igorlm import bench_validity  # noqa: E402
 from igorlm import statefile  # noqa: E402
 from igorlm import vram_tiers  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
 
 SCHEMA = 1
 # The task format's owner is bench_corpus (Phase 1); these mirror its PATH_ARGS, OUT_ARGS and
@@ -73,6 +78,10 @@ PATH_ARGS = ("paths", "path", "context_paths", "target")
 OUT_ARGS = ("out_path",)
 SCRIPT_TOKEN = "{corpus}"
 STAGE_TOKEN = "{stage}"
+# What follows a root in a path: components in either separator, up to a character no file
+# name holds on Windows (relativize() respells them; on Linux they are kept as they are).
+_DRIVE = re.compile(r"([A-Za-z]):/")
+_PATH_TAIL = r'''((?:[\\/][^\\/\s:*?"<>|']+)*)'''
 TIMEOUT_FACTOR = 1.5              # a task times out at 1.5 x its tool's own budget (§ Metrics)
 STARTUP_TIMEOUT_S = 180.0         # the worker imports the server and proves its isolation
 SETUP_TIMEOUT_S = 1800.0          # a tool's one-off setup: a clew index build, a vision start
@@ -348,7 +357,7 @@ def _commit_repo(task: Mapping, ws: Workspace) -> str:
     setup = task.get("setup") or {}
     repo = os.path.join(ws.work, task["id"], "repo")
     if os.path.isdir(repo):
-        shutil.rmtree(repo)
+        bench_stage.remove_tree(repo)
     if setup.get("base"):
         shutil.copytree(_under(ws.corpus, setup["base"], "setup.base"), repo)
     else:
@@ -390,7 +399,7 @@ def ensure_clew_repo(target: str | None, corpus: str | None) -> str | None:
         _git(target, "add", "-A")
         _git(target, "commit", "-q", "-m", "corpus")
     except (CorpusTaskError, OSError, subprocess.TimeoutExpired) as e:
-        shutil.rmtree(os.path.join(target, ".git"), ignore_errors=True)
+        bench_stage.remove_tree(os.path.join(target, ".git"))
         missing = isinstance(e, FileNotFoundError)
         return f"{why}: " + ("git is not installed" if missing else str(e))
     return None
@@ -414,15 +423,53 @@ def prepare_task(task: Mapping, ws: Workspace) -> dict:
             os.makedirs(os.path.dirname(kwargs[key]), exist_ok=True)
     for key, value in kwargs.items():
         if isinstance(value, str) and SCRIPT_TOKEN in value:
-            kwargs[key] = value.replace(SCRIPT_TOKEN, ws.corpus)
+            # a script is bash's to read: the corpus root with forward slashes on Windows,
+            # where bash would take a backslash for an escape
+            kwargs[key] = value.replace(SCRIPT_TOKEN, hosttools.slashed(ws.corpus))
     if task["tool"] == "commit_message":
         kwargs.update(repo_path=_commit_repo(task, ws), staged=True)
     return kwargs
 
 
 def relativize(text: str, ws: Workspace) -> str:
-    """`text` with the staged corpus root as {corpus} and the stage root as {stage}."""
-    return text.replace(ws.corpus, SCRIPT_TOKEN).replace(ws.root, STAGE_TOKEN)
+    """`text` with the staged corpus root as {corpus} and the stage root as {stage}, and what
+    follows a root written with forward slashes ({corpus}/sources/notes.py), so a run file
+    reads the same whichever system made it. A root is found in either spelling: as the
+    system writes the path, and as a script was given it (hosttools.slashed)."""
+    for path, token in ((ws.corpus, SCRIPT_TOKEN), (ws.root, STAGE_TOKEN)):
+        text = _respell(text, path, token)
+    return text
+
+
+def _respell(text: str, root: str, new_root: str) -> str:
+    """`text` with every path under `root` (in either spelling) written as `new_root` plus
+    its tail with forward slashes."""
+    for spelling in _spellings(root):
+        text = re.sub(re.escape(spelling) + _PATH_TAIL,
+                      lambda m: new_root + hosttools.slashed(m.group(1)), text)
+    return text
+
+
+def _spellings(path: str) -> list[str]:
+    """The ways `path` is written in an answer: as the system writes it, as a script was
+    given it (hosttools.slashed), and, for a path with a drive letter, as Git for Windows'
+    bash prints it (`pwd` says /c/Users/me for C:/Users/me)."""
+    slashed = hosttools.slashed(path)
+    found = [path, slashed]
+    drive = _DRIVE.match(slashed)
+    if drive:
+        found.append(f"/{drive.group(1).lower()}/{slashed[drive.end():]}")
+    return list(dict.fromkeys(found))
+
+
+def _as_graded(answer: str, ws: Workspace) -> str:
+    """The answer as the grader reads it: the stage's paths with forward slashes, the way
+    they are stored and regraded. The grader finds a citation's file by its path
+    (answer_signals.cited_spans), and that reader keeps only the last component of a path
+    written with backslashes. On Linux this is the answer itself."""
+    for root in (ws.corpus, ws.root):
+        answer = _respell(answer, root, hosttools.slashed(root))
+    return answer
 
 
 # ---- the worker -----------------------------------------------------------------------------
@@ -642,7 +689,8 @@ def worker_main() -> int:
 
 
 class SubprocessLauncher:
-    """Starts workers in the stage's environment, one process group each."""
+    """Starts workers in the stage's environment, each one a process tree of its own
+    (hostprocs.start_tree) that kill() ends whole."""
 
     def __init__(self, st: bench_stage.Stage, python: str = sys.executable) -> None:
         self.st, self.python, self.launched = st, python, 0
@@ -666,9 +714,9 @@ class SubprocessWorker:
                  cwd: str) -> None:
         self.log = log
         with open(log, "w") as err:
-            self.proc = subprocess.Popen(argv, env=dict(env), cwd=cwd,
-                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         stderr=err, text=True, start_new_session=True)
+            self.proc = hostprocs.start_tree(argv, env=dict(env), cwd=cwd,
+                                             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                             stderr=err, text=True)
         self.q: queue.Queue = queue.Queue()
         threading.Thread(target=self._read, daemon=True).start()
         try:
@@ -701,11 +749,10 @@ class SubprocessWorker:
         return ev
 
     def kill(self) -> None:
+        """Stop the worker now with what it started (hostprocs.stop_tree: its process group
+        on Linux; on Windows every process of its tree)."""
         if self.proc.poll() is None:
-            try:
-                os.killpg(self.proc.pid, signal.SIGKILL)
-            except OSError:
-                self.proc.kill()
+            hostprocs.stop_tree(self.proc)
             self.proc.wait()
 
 
@@ -965,7 +1012,7 @@ def result_record(task: Mapping, ev: Mapping, grade: Grader, ws: Workspace,
     ledger = {k: row[k] for k in SIGNAL_FIELDS if k in row}
     signals = {"timeout": timeout, "error": error, "output_text": ev.get("output_text"),
                **ledger}
-    graded = grade(task, answer, signals)
+    graded = grade(task, _as_graded(answer, ws), signals)
     stored = relativize(answer, ws)
     rec = {**base, "ok": bool(row.get("ok")) and not timeout, "timeout": timeout,
            "error": error, "ms": None if timeout else row.get("ms", ev.get("wall_ms")),

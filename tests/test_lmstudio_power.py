@@ -419,8 +419,12 @@ SYSTEMCTL_SITES = {("lmstudio.py", "unit_show"), ("server.py", "_ensure_balancer
 # timed-out script with its whole tree (_run_to_file; until then only its bash was killed)
 # and a search engine past its timeout (_kill_engine; a kill through the host layer so its
 # return code reads as a kill on both systems).
+# The bench's lost-lease stop (_interrupt_main) signals this process itself through
+# hostprocs.signal_self, which is where that os.kill now is (Windows raises the signal in the
+# process instead: os.kill there would end it on the spot).
 KILL_SITES = {("hostos/procs.py", "terminate"), ("hostos/procs.py", "kill"),
               ("hostos/procs.py", "kill_group"), ("hostos/procs.py", "end_group"),
+              ("hostos/procs.py", "signal_self"),
               ("lmstudio_power.py", "_signal"), ("server.py", "_stop_own"),
               ("server.py", "_reap_orphans"), ("server.py", "_signal_process"),
               ("server.py", "_run_to_file"), ("server.py", "_kill_engine"),
@@ -434,8 +438,9 @@ KILL_SITES = {("hostos/procs.py", "terminate"), ("hostos/procs.py", "kill"),
 
 
 SIGNAL_CALLS = {"kill", "killpg", "send_signal", "pthread_kill"}
-# igorlm.hostos.procs, imported as hostprocs: every function of it that ends a process
-HOST_STOPS = {"terminate", "kill", "kill_group", "end_group", "stop_tree"}
+# igorlm.hostos.procs, imported as hostprocs: every function of it that ends a process, and
+# the one that signals this process itself (signal_self)
+HOST_STOPS = {"terminate", "kill", "kill_group", "end_group", "stop_tree", "signal_self"}
 
 
 def _is_systemctl(node):
