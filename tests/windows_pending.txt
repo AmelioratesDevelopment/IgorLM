@@ -75,7 +75,7 @@ test_launch
 test_launch_entry
 test_launch_execute
 test_ledger_stats
-test_ledger_telemetry
+test_ledger_telemetry   # passes since run_and_digest and search work here, but 1 run of 6 was 29/30
 test_lmstudio_api
 test_lmstudio_app
 test_lmstudio_jobs
