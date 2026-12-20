@@ -179,7 +179,7 @@ def t46_dashboard_and_settings_print_their_url_headless():
             assert "no desktop here to open it" in r.stdout, r.stdout
             port = first.split(":")[2].split("/")[0]
             assert f"ssh -L {port}:127.0.0.1:{port} <this host>" in r.stdout, r.stdout
-            assert "igorlmctl models" in r.stdout and "igorlmctl tui" not in r.stdout, r.stdout
+            assert "igorlmctl status" in r.stdout and "igorlmctl tui" not in r.stdout, r.stdout
         r = ctl(home, "dashboard", "nosuchpanel")
         assert r.returncode != 0, r.stdout
         r, reason = headless(home, "headless")

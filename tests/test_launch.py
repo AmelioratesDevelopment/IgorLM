@@ -458,7 +458,7 @@ def t45_headless_failure_opens_nothing():
     text = out.getvalue()
     assert code == 1 and opened == [], (code, opened)
     assert launch.headless_hint(base) in text and "did not answer" in text, text
-    assert f"ssh -L {base.rsplit(':', 1)[1]}:127.0.0.1:" in text and "igorlmctl models" in text
+    assert f"ssh -L {base.rsplit(':', 1)[1]}:127.0.0.1:" in text and "igorlmctl status" in text
     assert "no display here" in text, text
 
 

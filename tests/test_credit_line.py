@@ -101,7 +101,8 @@ def run_status(tmp, with_credit=True):
     """`igorlmctl status` from a temp tree holding the real command (and, unless `with_credit`
     is False, igorlm/credit.py, which status reads), isolated as the docstring says. Every
     program do_status would start (systemctl or schtasks, claude, git) is absent from the
-    sealed PATH, and the modules it asks (model_select, capacity) are not in the tree."""
+    sealed PATH, and the modules it asks for the dashboard's address and the footer are not
+    in the tree."""
     work = os.path.join(tmp, "work")
     ctl_fixture.deploy(work)
     if not with_credit:

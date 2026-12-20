@@ -269,6 +269,7 @@ HELP_WORDS = ("-h", "--help")
 ENTRY_START = "  igorlmctl "
 NOT_FOUND, INTERRUPTED = 127, 130       # a shell's exit codes: no such command, Ctrl-C
 USAGE = 2
+CAUTION = "\u26a0"                      # the warning sign
 
 # The verbs whose own program parses the arguments (argparse, or the installer's flag loop):
 # they print their own help for -h/--help anywhere, so the help guard leaves them alone.
@@ -288,6 +289,14 @@ def log(text=""):
     """One line on stdout, written out at once: a child's own output must land after it."""
     sys.stdout.write(text + "\n")
     sys.stdout.flush()
+
+
+def caution(text):
+    """`text` behind the warning sign, as this command marks a line that wants the user's
+    attention. These are a terminal's lines, never answer text (igorlm/answer_signals.py,
+    which lists the warnings an answer may carry, names this module as one that builds its
+    own)."""
+    return f"{CAUTION} {text}"
 
 
 def warn(text):
@@ -938,7 +947,7 @@ def doctrine_warn(tree):
         return
     code, advice = _claude_config(config, "doctrine-advice", state, doc)
     if code == 0 and advice:
-        log(f"  ⚠ {advice}")
+        log("  " + caution(advice))
 
 
 def restart_units():
@@ -981,7 +990,8 @@ def do_update(tree, words):
         log(f"  no upstream for {branch} — set one: git -C {tree.repo} branch -u origin/main")
         return 1
     if branch != "main":
-        log(f"  ⚠ on '{branch}', not main — following {upstream} (git checkout main to go back)")
+        log("  " + caution(f"on '{branch}', not main — following {upstream} (git checkout "
+                            "main to go back)"))
     behind = git_word(tree, "rev-list", "--count", f"HEAD..{upstream}") or "0"
     install = installer_name(tree)
 
@@ -999,8 +1009,8 @@ def do_update(tree, words):
             log(f"  would then run {install} --no-doctrine (without it if the doctrine block "
                 "is stale and managed), restart the units, and check doctor")
         if update_changes(tree, upstream)[0]:
-            log("  ⚠ local changes a pull could clobber — the real run would REFUSE without "
-                "--stash")
+            log("  " + caution("local changes a pull could clobber — the real run would "
+                                "REFUSE without --stash"))
         return 0
     if behind == "0":
         log(f"  already current with {upstream} — nothing to do")
@@ -1090,7 +1100,8 @@ def do_update(tree, words):
     if stashed:
         log("  restoring your stashed changes")
         if git_passed(tree, "stash", "pop", "-q"):
-            log(f"  ⚠ stash pop conflicted — your work is safe in: git -C {tree.repo} stash list")
+            log("  " + caution("stash pop conflicted — your work is safe in: git -C "
+                                f"{tree.repo} stash list"))
     log(f"  updated (was {previous[:7]})")
     return 0
 
@@ -1169,7 +1180,7 @@ def do_contribute(tree, words):
             return 1
         log("  tests green")
     else:
-        log(f"  ⚠ no {TEST_RUNNER} here — pushing without a test gate")
+        log("  " + caution(f"no {TEST_RUNNER} here — pushing without a test gate"))
 
     if not message:
         log("  need a message: igorlmctl contribute -m 'what changed'")
@@ -1334,9 +1345,9 @@ def uninstall_hooks(tree):
         table = claude_config.hook_table(tree.repo)
         scripts = ",".join(os.path.basename(hook.argv[-1]) for hook in table)
     except Exception as e:      # a partial tree: the import, or a table that cannot be built
-        log(f"⚠ igorlm/claude_config.py could not be used ({type(e).__name__}), so "
-            f"settings.json was not edited: remove the hooks running {gates}/{{{scripts}}} "
-            f"from {settings} by hand (/hooks)")
+        log(caution(f"igorlm/claude_config.py could not be used ({type(e).__name__}), so "
+                    "settings.json was not edited: remove the hooks running "
+                    f"{gates}/{{{scripts}}} from {settings} by hand (/hooks)"))
         return
     by_hand = (f"remove the hooks running {gates}/{{{scripts}}} from {settings} by hand "
                "(/hooks)")
@@ -1350,14 +1361,14 @@ def uninstall_hooks(tree):
         copy = claude_config.backup(settings, os.path.join(tree.home, ".local", "state",
                                                            "igorlm", "backups"))
     except OSError:
-        log(f"⚠ could not back up {settings}, so it was not edited: {by_hand}")
+        log(caution(f"could not back up {settings}, so it was not edited: {by_hand}"))
         return
     log(f"backed up settings.json -> {copy}")
     for hook in present:
         try:
             claude_config.remove_hook(settings, hook.event, hook.argv)
         except (OSError, claude_config.ConfigError):
-            log(f"⚠ could not edit {settings} (left as it was from here on): {by_hand}")
+            log(caution(f"could not edit {settings} (left as it was from here on): {by_hand}"))
             return
         log(f"removed the {hook.name} hook from {settings}")
 
@@ -1423,7 +1434,7 @@ def uninstall_ctl_link(tree):
                 remove_file(twin)
         log(f"removed the igorlmctl link ({link} -> {was})")
     else:
-        log(f"⚠ could not remove {link} — delete it by hand")
+        log(caution(f"could not remove {link} — delete it by hand"))
 
 
 def legacy_tray_entry_is_ours(path):
@@ -1451,7 +1462,7 @@ def uninstall_legacy_autostart(tree):
     elif remove_file(entry):
         log(f"removed the legacy tray autostart entry ({entry})")
     else:
-        log(f"⚠ could not remove {entry} — delete it by hand")
+        log(caution(f"could not remove {entry} — delete it by hand"))
 
 
 def uninstall_app_left(tree):
@@ -1518,7 +1529,7 @@ def do_uninstall(tree):
     elif remove_file(pointer):
         log(f"removed the install pointer ({pointer})")
     else:
-        log(f"⚠ could not remove the install pointer {pointer}")
+        log(caution(f"could not remove the install pointer {pointer}"))
     log(f"uninstalled {daemon} + {balancer}")
     log("left in place on purpose — remove by hand for a full wipe:")
     log("  ~/.local/state/igorlm/      savings ledger + routing mode + Claude Code wiring mode "
@@ -1656,7 +1667,7 @@ VERBS = {
 
 def _plain_output():
     """stdout and stderr as this command has always written them: UTF-8 whatever the locale
-    (its own text holds "—" and "⚠"), a line break as "\\n" on both systems (a shell reads
+    (its own text holds a dash and a warning sign outside ASCII), a line break as "\\n" on both systems (a shell reads
     the same bytes everywhere), and a name git printed that is no UTF-8 passed through."""
     for stream in (sys.stdout, sys.stderr):
         try:

@@ -264,7 +264,7 @@ def ec12_headless_prints_the_url_and_opens_nothing():
     code, opened, text = run(headless="no display here (DISPLAY and WAYLAND_DISPLAY unset)")
     assert code == 0 and opened == [], (code, opened)
     assert PAGE_URL in text and launch.headless_hint(PAGE_URL) in text, text
-    assert f"ssh -L {PORT}:127.0.0.1:{PORT} " in text and "igorlmctl models" in text, text
+    assert f"ssh -L {PORT}:127.0.0.1:{PORT} " in text and "igorlmctl status" in text, text
 
 
 def h2_an_answering_daemon_opens_the_dashboard_despite_a_foreign_unit():
