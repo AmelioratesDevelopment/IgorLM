@@ -77,7 +77,8 @@ SYSTEM_VARS = ("SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "TEM
                "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "PROGRAMDATA",
                "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE")
 TEST_UNITS = {"IGORLM_DAEMON_UNIT": "igorlm-test-ctl-fixture.service",
-              "IGORLM_BALANCER_UNIT": "igorlm-test-ctl-fixture-balancer.service"}
+              "IGORLM_BALANCER_UNIT": "igorlm-test-ctl-fixture-balancer.service",
+              "IGORLM_REPORT_UNIT": "igorlm-test-ctl-fixture-report.timer"}
 _IGNORE = shutil.ignore_patterns("__pycache__", "*.pyc")
 
 

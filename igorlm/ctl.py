@@ -250,8 +250,8 @@ GIT_KIND, RELEASE_KIND, UNKNOWN_KIND = "git", "release", "unknown: "
 SKIP_ENV = "IGORLM_SKIP_SERVICES"
 INSTALLER, TEST_RUNNER = "install.sh", "run-tests.sh"
 ENTRY_TEMPLATE = ("assets", "igorlm.desktop.in")
-REPORT_UNITS = ("igorlm-report.service", "igorlm-report.timer")     # the installer's step 8b
-REPORT_TIMER, REPORT_SERVICE = "igorlm-report.timer", "igorlm-report.service"
+REPORT_TIMER = "igorlm-report.timer"            # the installer's step 8b, and its service
+REPORT_UNIT_ENV = "IGORLM_REPORT_UNIT"          # another name for that timer (a test's own)
 # The legacy tray's autostart entry: the installer's step 8a retires it; uninstall still
 # removes it, by the same rule (only an entry whose Exec= starts an IgorLM legacy tray).
 LEGACY_AUTOSTART = (".config", "autostart", "igorlm-tray.desktop")
@@ -1357,6 +1357,15 @@ def uninstall_hooks(tree):
         log(f"removed the {hook.name} hook from {settings}")
 
 
+def report_units():
+    """(the report refresh's service unit, its timer): igorlm-report.service and
+    igorlm-report.timer, or the timer IGORLM_REPORT_UNIT names with the service of the same
+    stem (the installer reads the same variable, so a test installs and removes units that
+    are not the user's)."""
+    timer = os.environ.get(REPORT_UNIT_ENV) or REPORT_TIMER
+    return os.path.splitext(timer)[0] + ".service", timer
+
+
 def uninstall_report_timer(tree):
     """Remove the report refresh timer and its service (the installer's step 8b): stop the
     timer first, then delete both unit files. The one place where the skip mode
@@ -1366,14 +1375,15 @@ def uninstall_report_timer(tree):
     nothing to remove and says nothing."""
     from igorlm import service_control
     skip = skip_services()
+    service, timer = report_units()
     if not skip:
-        service_control.retire(REPORT_TIMER)
-        service_control.control("stop", [REPORT_SERVICE], capture=True)
-    paths = [service_control.unit_path(unit, tree.home) for unit in REPORT_UNITS]
+        service_control.retire(timer)
+        service_control.control("stop", [service], capture=True)
+    paths = [service_control.unit_path(unit, tree.home) for unit in (service, timer)]
     if None in paths and skip:
         return
     kept = False
-    for unit, path in zip(REPORT_UNITS, paths):
+    for unit, path in zip((service, timer), paths):
         if path is None:
             continue
         if service_control.masked(path):
@@ -1382,7 +1392,7 @@ def uninstall_report_timer(tree):
         else:
             remove_file(path)
     if not kept:
-        log(f"removed the report refresh timer ({REPORT_TIMER} + .service)")
+        log(f"removed the report refresh timer ({timer} + .service)")
 
 
 def uninstall_ctl_link(tree):

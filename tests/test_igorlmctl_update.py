@@ -792,11 +792,14 @@ def uninstall_removes_the_report_timer_units_and_only_those():
 
     Unit FILES are systemd's. Where a unit is no file (Windows: a scheduled task, which the
     skip mode must not touch) the same run removes no file of that name and claims no
-    removal."""
+    removal. The run uses the report units' real names (ctl_fixture.env() otherwise gives a
+    test's own): in the skip mode they are only files under the scratch home."""
+    def real_names(tmp):
+        return {"PATH": safe_path(tmp), "IGORLM_REPORT_UNIT": None}
     with tempfile.TemporaryDirectory() as tmp:
         work, _ = make_checkout(tmp)
         write_units(work, REPORT_UNITS + MAIN_UNITS)
-        rc, out = ctl(work, "uninstall", env={"PATH": safe_path(tmp)})
+        rc, out = ctl(work, "uninstall", env=real_names(tmp))
         assert rc == 0 and "command not found" not in out, out
         if not SYSTEMD:
             assert service_control.unit_path(REPORT_UNITS[0], home_of(work)) is None
@@ -809,14 +812,14 @@ def uninstall_removes_the_report_timer_units_and_only_those():
         for n in MAIN_UNITS:
             assert os.path.exists(os.path.join(unit_dir(work), n)), f"{n} must stay"
         assert "igorlm-report" in out, out
-        rc, out = ctl(work, "uninstall", env={"PATH": safe_path(tmp)})
+        rc, out = ctl(work, "uninstall", env=real_names(tmp))
         assert rc == 0, out                                   # nothing left: still fine
     with tempfile.TemporaryDirectory() as tmp:
         work, _ = make_checkout(tmp)
         write_units(work, ("igorlm-report.service",))
         mask = os.path.join(unit_dir(work), "igorlm-report.timer")
         os.symlink("/dev/null", mask)
-        rc, out = ctl(work, "uninstall", env={"PATH": safe_path(tmp)})
+        rc, out = ctl(work, "uninstall", env=real_names(tmp))
         assert rc == 0 and os.readlink(mask) == "/dev/null", out
         assert not os.path.exists(os.path.join(unit_dir(work), "igorlm-report.service"))
         assert "masked" in out, out
@@ -830,15 +833,18 @@ def uninstall_removes_the_report_units_in_the_non_skip_branch_too():
     assert body.count("uninstall_report_timer(tree)") == 2, body
     helper = ctl_body("uninstall_report_timer")
     code = helper[helper.index('"""', 10) + 3:]             # past the docstring
-    assert code.index("if not skip:") < code.index("service_control.retire(REPORT_TIMER)") \
+    assert code.index("if not skip:") < code.index("service_control.retire(timer)") \
         < code.index("remove_file(path)"), code
     assert code.count("service_control.retire(") == 1 and \
         code.count("service_control.control(") == 1, "both manager calls sit under `if not skip`"
     guarded = code[code.index("if not skip:"):code.index("paths = ")]
-    assert "service_control.retire(REPORT_TIMER)" in guarded and \
-        'service_control.control("stop", [REPORT_SERVICE]' in guarded, guarded
+    assert "service_control.retire(timer)" in guarded and \
+        'service_control.control("stop", [service]' in guarded, guarded
     assert service_control.retire_argv("igorlm-report.timer") == [
         "systemctl", "--user", "disable", "--now", "igorlm-report.timer"]
+    from igorlm import ctl
+    assert ctl.report_units() == ("igorlm-report.service", "igorlm-report.timer") or \
+        os.environ.get(ctl.REPORT_UNIT_ENV), ctl.report_units()
 
 
 def update_relays_the_installers_report_timer_lines():
