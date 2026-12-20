@@ -11,7 +11,8 @@ so every edit here is:
 
     additive     only our hook group is appended; nothing else is reordered, and a number
                  someone else wrote is written back with the very digits it had
-    idempotent   a hook is identified by its exact command; present means no edit
+    idempotent   a hook is identified by what it starts (its command and arguments);
+                 present means no edit
     backed up    ensure_hook copies the file aside (backup) before its one edit
     atomic       the new content goes to a unique tmp file beside the target, is flushed to
                  disk, and replaces the target in one step (igorlm.hostos.files.replace); a
@@ -28,10 +29,17 @@ and bin/igorlmctl are bash: they source lib/hooks.sh and lib/doctrine.sh, which 
 of their own any more and run this file's CLI, so the rules are the same wherever they are
 applied, and nothing here needs bash or jq.
 
-The hook command. HOOKS is the one list of the hooks. What gets registered for a row is the
-command line igorlm.hostos.scripts.command() gives for its script on this system (the
-script's path on Linux, `python '<script>'` on Windows), and a registered hook is ours when
-scripts.same() says its command is that one. No other code builds or compares the command.
+The hook command. HOOKS is the one list of the hooks: which event and matcher each gate of
+igorlm/gates/launch.py answers, and how it is labelled. HOW a gate is started and registered
+is that module's alone: launch.argv() gives the argument vector for this system (the
+script's own path on Linux; `python` and the script on Windows, where Claude Code then starts
+python.exe itself, with no shell in between), launch.fields() spells it as an entry's
+`command` and `args`, and a registered hook is ours when launch.same() says the vector its
+entry starts is that one. No code here builds a command or decides what one looks like.
+
+For the bash callers a vector is one text field, its elements joined by a tab (COMMAND_TAB):
+a bare path on Linux, exactly the text hooks_table has always printed. No file name holds a
+tab on Windows, and one in a Linux checkout path could never work as a hook.
 
 The doctrine is recognised two ways:
     managed    between BEGIN_MARK and END_MARK, written by the installer, safe to rewrite
@@ -43,6 +51,7 @@ CLI, for the two bash libraries (`python3 igorlm/claude_config.py ...`, or `-m
 igorlm.claude_config`). Output is bytes with "\\n" line ends on both systems, so a shell
 reads the same text everywhere:
     hooks-table ROOT                       one "event|matcher|command|name|label|timeout" each
+                                           (COMMAND below is that command field)
     hooks-has FILE EVENT COMMAND           exit 0 when registered, 1 when not
     hooks-backup FILE DIR                  prints the copy's path (nothing: no FILE to copy)
     hooks-ensure FILE BACKUP_DIR EVENT MATCHER COMMAND TIMEOUT LABEL
@@ -77,8 +86,8 @@ import tempfile        # noqa: E402
 import time            # noqa: E402
 from typing import NamedTuple     # noqa: E402
 
+from igorlm.gates import launch                   # noqa: E402
 from igorlm.hostos import files as hostfiles      # noqa: E402
-from igorlm.hostos import scripts                 # noqa: E402
 
 OK, FAILED, USAGE = 0, 1, 2
 BOM = b"\xef\xbb\xbf"
@@ -87,6 +96,7 @@ BACKUP_STAMP = "%Y%m%d-%H%M%S"
 _BACKUP_ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 _BACKUP_TRIES = 100
 _TABLE_SEPARATOR = "|"
+COMMAND_TAB = "\t"           # joins a hook's argument vector into the one field bash reads
 
 # The marker text is load-bearing: every installed host already carries it. Never change it.
 # lib/doctrine.sh spells both out again for the bash callers that grep for them;
@@ -122,22 +132,22 @@ class ConfigError(Exception):
 
 
 class Hook(NamedTuple):
-    """One hook as it is registered for a checkout: `command` is what settings.json runs."""
+    """One hook as it is registered for a checkout: `argv` is what its settings.json entry
+    starts on this system (launch.argv: the entry's `command`, then its `args`)."""
     event: str
     matcher: str
-    command: str
+    argv: tuple[str, ...]
     name: str
     label: str
     timeout: int
 
 
 class _Spec(NamedTuple):
-    """One row of HOOKS. `program` is the Python script under igorlm/gates; `launcher` is the
-    file there that a system which starts scripts by their path registers in its place."""
+    """One row of HOOKS. `gate` is the hook's name in igorlm/gates/launch.py (GATES), which
+    says what script it is and how it is started."""
     event: str
     matcher: str          # "" applies to everything (every agent type)
-    program: str
-    launcher: str | None
+    gate: str
     name: str
     label: str
     timeout: int
@@ -147,18 +157,15 @@ class _Spec(NamedTuple):
 # it, retire (igorlm/integration.py) and `igorlmctl uninstall` remove it, and
 # tests/test_plugin_package.py T-15 pins the plugin's claude-plugin/hooks/hooks.json to it. The
 # clew gate (feature_offset_gaps_round2 FR-3.3) sends a direct clew dossier in an indexed repo
-# to clew_digest; <state>/gates.off brakes every gate. read_gate.sh is the Read gate's
-# registered path since 2026-08-20, kept so no settings migration is needed.
+# to clew_digest; <state>/gates.off brakes every gate.
 HOOKS = (
-    _Spec("PreToolUse", "Read", "read_gate.py", "read_gate.sh", "Read gate",
-          "igorlm read gate", 10),
-    _Spec("PreToolUse", "Bash", "bash_gate.py", None, "Bash gate", "igorlm bash gate", 10),
-    _Spec("PreToolUse", "mcp__(plugin_clew_)?clew__dossier", "clew_gate.py", None,
-          "Clew gate", "igorlm clew gate", 10),
-    _Spec("SubagentStart", "", "subagent_brief.py", None, "SubagentStart briefing",
+    _Spec("PreToolUse", "Read", "read", "Read gate", "igorlm read gate", 10),
+    _Spec("PreToolUse", "Bash", "bash", "Bash gate", "igorlm bash gate", 10),
+    _Spec("PreToolUse", "mcp__(plugin_clew_)?clew__dossier", "clew", "Clew gate",
+          "igorlm clew gate", 10),
+    _Spec("SubagentStart", "", "subagent", "SubagentStart briefing",
           "igorlm subagent briefing", 5),
 )
-GATES_SUBDIR = ("igorlm", "gates")
 
 
 # ---- files -----------------------------------------------------------------------------------
@@ -306,30 +313,40 @@ def _save_settings(path, data, marked):
 # ---- hooks -----------------------------------------------------------------------------------
 def hook_table(root):
     """The hooks IgorLM wires into Claude Code for the checkout at `root`, as Hook rows whose
-    `command` is what this system registers (igorlm.hostos.scripts.command)."""
-    def path(name):
-        return os.path.join(root, *GATES_SUBDIR, name) if name else None
-    return [Hook(spec.event, spec.matcher,
-                 scripts.command(path(spec.program), path(spec.launcher)),
-                 spec.name, spec.label, spec.timeout) for spec in HOOKS]
+    `argv` is what this system registers (igorlm/gates/launch.py's argv)."""
+    return [Hook(spec.event, spec.matcher, tuple(launch.argv(spec.gate, root)), spec.name,
+                 spec.label, spec.timeout) for spec in HOOKS]
+
+
+def command_text(argv):
+    """The argument vector `argv` as the one text field the bash callers carry: its elements
+    joined by COMMAND_TAB. ConfigError for a vector that cannot be carried so (an element
+    holds the tab, the table's separator or a line break)."""
+    for element in argv:
+        if any(mark in element for mark in (COMMAND_TAB, _TABLE_SEPARATOR, "\n")):
+            raise ConfigError(f"the hook command {list(argv)!r} cannot be listed: {element!r} "
+                              f"holds a tab, a {_TABLE_SEPARATOR!r} or a line break")
+    return COMMAND_TAB.join(argv)
+
+
+def command_argv(text):
+    """command_text() read back: the argument vector the text field `text` stands for."""
+    return tuple(text.split(COMMAND_TAB))
 
 
 def table_lines(root):
     """hook_table(root) as "event|matcher|command|name|label|timeout" lines, the form the bash
-    callers read. ConfigError for a root whose commands hold the separator."""
-    lines = []
-    for hook in hook_table(root):
-        if _TABLE_SEPARATOR in hook.command or "\n" in hook.command:
-            raise ConfigError(f"the hook command {hook.command!r} cannot be listed: it holds "
-                              f"a {_TABLE_SEPARATOR!r} or a line break")
-        lines.append(_TABLE_SEPARATOR.join((*hook[:5], str(hook.timeout))))
-    return lines
+    callers read; the command field is command_text(). ConfigError for a root whose commands
+    cannot be carried in it."""
+    return [_TABLE_SEPARATOR.join((hook.event, hook.matcher, command_text(hook.argv), hook.name,
+                                   hook.label, str(hook.timeout)))
+            for hook in hook_table(root)]
 
 
-def _runs(entry, command):
-    """Whether the hook entry `entry` of a settings.json runs `command`."""
-    found = entry.get("command") if isinstance(entry, dict) else None
-    return type(found) is str and scripts.same(found, command)
+def _runs(entry, argv):
+    """Whether the hook entry `entry` of a settings.json starts `argv`."""
+    found = launch.entry_argv(entry)
+    return found is not None and launch.same(found, argv)
 
 
 def _entries(group):
@@ -338,26 +355,35 @@ def _entries(group):
     return entries if isinstance(entries, list) else []
 
 
-def hook_registered(data, event, command):
-    """Whether any `event` group of the parsed settings `data` runs `command`."""
+def hook_registered(data, event, argv):
+    """Whether any `event` group of the parsed settings `data` starts `argv`."""
     hooks = data.get("hooks") if isinstance(data, dict) else None
     groups = hooks.get(event) if isinstance(hooks, dict) else None
     if not isinstance(groups, list):
         return False
-    return any(_runs(entry, command) for group in groups for entry in _entries(group))
+    return any(_runs(entry, argv) for group in groups for entry in _entries(group))
 
 
-def has_hook(path, event, command):
-    """True when any `event` group in the settings file `path` runs `command`; False also
+def _vector(argv):
+    """`argv` as a tuple, for the functions below. TypeError for a bare string (a hook is
+    named by its argument vector) or an empty vector."""
+    if isinstance(argv, str) or not argv or any(type(x) is not str for x in argv):
+        raise TypeError(f"a hook's argument vector is a non-empty sequence of text, not {argv!r}")
+    return tuple(argv)
+
+
+def has_hook(path, event, argv):
+    """True when any `event` group in the settings file `path` starts `argv`; False also
     when there is no file or it is not JSON."""
+    argv = _vector(argv)
     try:
-        return hook_registered(load_settings(path)[0], event, command)
+        return hook_registered(load_settings(path)[0], event, argv)
     except (OSError, ConfigError):
         return False
 
 
-def _with_hook(path, data, event, matcher, command, timeout, label):
-    """Append one group running `command` to `event` in the parsed settings `data`. An empty
+def _with_hook(path, data, event, matcher, argv, timeout, label):
+    """Append one group starting `argv` to `event` in the parsed settings `data`. An empty
     `matcher` leaves the key out, so the hook applies to everything (all agents).
     ConfigError when `data` has no place for it."""
     if not isinstance(data, dict):
@@ -373,17 +399,18 @@ def _with_hook(path, data, event, matcher, command, timeout, label):
     if not isinstance(groups, list):
         raise ConfigError(f'"hooks"."{event}" in {path} is not a JSON array')
     group = {} if matcher == "" else {"matcher": matcher}
-    group["hooks"] = [{"type": "command", "command": command, "timeout": timeout,
+    group["hooks"] = [{"type": "command", **launch.fields(argv), "timeout": timeout,
                        "statusMessage": label}]
     groups.append(group)
 
 
-def ensure_hook(path, backups, event, matcher, command, timeout, label):
-    """Register the hook unless the settings file `path` already runs `command` for `event`.
+def ensure_hook(path, backups, event, matcher, argv, timeout, label):
+    """Register the hook unless the settings file `path` already starts `argv` for `event`.
     Creates `path` ({}) and its directory when absent, backs it up into `backups`, then adds.
     Returns "present", or "added <backup path>" ("added -" when no backup could be taken:
     the edit is atomic all the same). ConfigError or OSError when the edit failed; `path` is
     then unchanged."""
+    argv = _vector(argv)
     try:
         data, marked = load_settings(path)
     except FileNotFoundError:
@@ -391,9 +418,9 @@ def ensure_hook(path, backups, event, matcher, command, timeout, label):
         with open(path, "wb") as f:
             f.write(b"{}\n")
         data, marked = {}, False
-    if hook_registered(data, event, command):
+    if hook_registered(data, event, argv):
         return "present"
-    _with_hook(path, data, event, matcher, command, timeout, label)
+    _with_hook(path, data, event, matcher, argv, timeout, label)
     try:
         copy = backup(path, backups)
     except OSError:
@@ -402,22 +429,23 @@ def ensure_hook(path, backups, event, matcher, command, timeout, label):
     return f"added {copy or '-'}"
 
 
-def remove_hook(path, event, command):
-    """Drop every `event` hook in the settings file `path` whose command is `command`. A
-    group left with no hooks is dropped, and `event` itself when it is left empty; groups
-    that never ran `command` are not touched. Returns "absent" (no edit) or "removed".
-    ConfigError or OSError when the edit failed; `path` is then unchanged."""
+def remove_hook(path, event, argv):
+    """Drop every `event` hook in the settings file `path` that starts `argv`. A group left
+    with no hooks is dropped, and `event` itself when it is left empty; groups that never
+    started `argv` are not touched. Returns "absent" (no edit) or "removed". ConfigError or
+    OSError when the edit failed; `path` is then unchanged."""
+    argv = _vector(argv)
     try:
         data, marked = load_settings(path)
     except (OSError, ConfigError):
         return "absent"
-    if not hook_registered(data, event, command):
+    if not hook_registered(data, event, argv):
         return "absent"
     kept = []
     for group in data["hooks"][event]:
         entries = _entries(group)
-        if any(_runs(entry, command) for entry in entries):
-            rest = [entry for entry in entries if not _runs(entry, command)]
+        if any(_runs(entry, argv) for entry in entries):
+            rest = [entry for entry in entries if not _runs(entry, argv)]
             if not rest:
                 continue
             group["hooks"] = rest
@@ -565,7 +593,7 @@ def _hooks_table(root):
 
 
 def _hooks_has(path, event, command):
-    return OK if has_hook(path, event, command) else FAILED
+    return OK if has_hook(path, event, command_argv(command)) else FAILED
 
 
 def _hooks_backup(path, dest):
@@ -576,12 +604,13 @@ def _hooks_backup(path, dest):
 
 
 def _hooks_ensure(path, backups, event, matcher, command, timeout, label):
-    _say(ensure_hook(path, backups, event, matcher, command, _timeout(timeout), label))
+    _say(ensure_hook(path, backups, event, matcher, command_argv(command), _timeout(timeout),
+                     label))
     return OK
 
 
 def _hooks_remove(path, event, command):
-    _say(remove_hook(path, event, command))
+    _say(remove_hook(path, event, command_argv(command)))
     return OK
 
 

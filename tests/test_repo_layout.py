@@ -266,7 +266,7 @@ STDLIB_GATE_SIDE = ("igorlm/gate_journal.py", "igorlm/view_policy.py",
                     "igorlm/gates/plugin_entry.py", "igorlm/integration.py",
                     # the edits to Claude Code's files that integration.py imports, and that
                     # lib/hooks.sh and lib/doctrine.sh run on the system python3
-                    "igorlm/claude_config.py", "igorlm/hostos/scripts.py",
+                    "igorlm/claude_config.py", "igorlm/gates/launch.py",
                     "igorlm/setting.py", "igorlm/statefile.py", "igorlm/clew_state.py",
                     "igorlm/routing_mode.py", "igorlm/backends.py",
                     "igorlm/gates/clew_gate.py", "igorlm/gates/subagent_brief.py")

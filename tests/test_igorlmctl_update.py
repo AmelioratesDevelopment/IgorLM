@@ -59,11 +59,11 @@ UNMARKED = "# Mine\n\n## Prefer Igorlm for token-heavy work\n\nA hand-pasted doc
 # imports. Every fake checkout that carries the two libs carries these with them.
 CLAUDE_CONFIG_MODULES = ("__init__.py", "claude_config.py",
                          os.path.join("hostos", "__init__.py"), os.path.join("hostos", "files.py"),
-                         os.path.join("hostos", "scripts.py"))
+                         # how a hook is started and registered, and the host layer's part of it
+                         os.path.join("gates", "launch.py"), os.path.join("hostos", "shell.py"))
 # igorlm/integration.py and what it imports: enough to read the wiring mode in a fake checkout.
 INTEGRATION_MODULES = ("__init__.py", "integration.py", "setting.py", "briefing_log.py",
-                       "statefile.py", "version.py", "claude_config.py",
-                       os.path.join("hostos", "scripts.py"),
+                       "statefile.py", "version.py",
                        # the host layer briefing_log and statefile lock and write through
                        os.path.join("hostos", "__init__.py"), os.path.join("hostos", "files.py"),
                        os.path.join("hostos", "locks.py"),
@@ -121,7 +121,8 @@ def make_checkout(tmp, tests_exit=0, name="work", installer_says="", integration
     os.makedirs(os.path.join(work, "docs"))
     shutil.copy2(DOCTRINE_SRC, os.path.join(work, "docs", "claude-instructions.md"))
     os.makedirs(os.path.join(work, "igorlm"))
-    for mod in CLAUDE_CONFIG_MODULES + (INTEGRATION_MODULES if integration else ()):
+    modules = CLAUDE_CONFIG_MODULES + (INTEGRATION_MODULES if integration else ())
+    for mod in dict.fromkeys(modules):
         os.makedirs(os.path.dirname(os.path.join(work, "igorlm", mod)), exist_ok=True)
         shutil.copy2(os.path.join(ROOT, "igorlm", mod), os.path.join(work, "igorlm", mod))
     with open(os.path.join(work, ".gitignore"), "w") as f:
@@ -632,22 +633,24 @@ def update_passes_only_no_doctrine_so_the_briefing_hook_deploys():
 
 
 # Real tools only, by symlink: everything `igorlmctl uninstall` runs under
-# IGORLM_SKIP_SERVICES=1, and deliberately no systemctl and no claude. python3 is here since
-# lib/hooks.sh runs igorlm/claude_config.py (the one implementation of the settings.json
-# edits, shared with Windows): taking this checkout's hooks out needs the system Python, where
-# it used to need jq.
+# IGORLM_SKIP_SERVICES=1, and deliberately no systemctl, no claude and no jq (nothing in
+# uninstall needs jq any more).
 SAFE_TOOLS = ("dirname", "readlink", "mktemp", "rm", "mkdir", "cp", "mv", "date", "basename",
-              "cat", "python3")
+              "cat")
 
 
-def safe_path(tmp, jq=True):
-    """A PATH directory holding SAFE_TOOLS (and jq, when asked) and nothing else."""
-    d = os.path.join(tmp, "safe-bin-jq" if jq else "safe-bin")
-    os.makedirs(d)
-    for tool in SAFE_TOOLS + (("jq",) if jq else ()):
-        found = shutil.which(tool)
-        assert found, f"{tool} is not installed"
-        os.symlink(found, os.path.join(d, tool))
+def safe_path(tmp, python3=True):
+    """A PATH directory holding SAFE_TOOLS and nothing else, plus python3 unless told not to:
+    the hooks step runs igorlm/claude_config.py on the system Python (lib/hooks.sh), the one
+    implementation of the settings.json edits, shared with Windows. Every other step of
+    uninstall is plain shell and works without it."""
+    d = os.path.join(tmp, "safe-bin-python3" if python3 else "safe-bin")
+    if not os.path.isdir(d):
+        os.makedirs(d)
+        for tool in SAFE_TOOLS + (("python3",) if python3 else ()):
+            found = shutil.which(tool)
+            assert found, f"{tool} is not installed"
+            os.symlink(found, os.path.join(d, tool))
     return d
 
 
@@ -714,30 +717,33 @@ def uninstall_removes_all_four_hooks_and_the_pointer():
         assert "removed the install pointer" in out, out
 
 
-def uninstall_without_the_hook_or_jq_changes_nothing():
-    """EC-7 (FR-7): with our hooks absent, without jq, or when the backup cannot be taken
-    (quality gate M3), uninstall leaves settings.json byte-identical and says why; the
-    last two name the manual removal."""
+def uninstall_without_the_hook_or_python3_changes_nothing():
+    """EC-7 (FR-7): with our hooks absent, without python3 (which lib/hooks.sh runs the edits
+    on; no python command is then even attempted), or when the backup cannot be taken (quality
+    gate M3), uninstall leaves settings.json byte-identical and says why; the last two name
+    the manual removal. None of it needs jq: no PATH here holds it."""
     with tempfile.TemporaryDirectory() as tmp:
         work, _ = make_checkout(tmp)
         settings = os.path.join(home_of(work), ".claude", "settings.json")
         write_json(settings, foreign_only(briefed_settings(work)))
         before = open(settings, "rb").read()
-        with_jq = safe_path(tmp)
-        rc, out = ctl(work, "uninstall", env={"PATH": with_jq})
+        with_python3 = safe_path(tmp)
+        assert not shutil.which("jq", path=with_python3), "the sealed PATH holds jq"
+        rc, out = ctl(work, "uninstall", env={"PATH": with_python3})
         assert rc == 0 and "not registered" in out, out
         assert open(settings, "rb").read() == before
         write_json(settings, briefed_settings(work))
         before = open(settings, "rb").read()
-        rc, out = ctl(work, "uninstall", env={"PATH": safe_path(tmp, jq=False)})
+        rc, out = ctl(work, "uninstall", env={"PATH": safe_path(tmp, python3=False)})
         assert rc == 0, out
-        assert "by hand" in out and "subagent_brief.py" in out, out
+        assert "python3" in out and "by hand" in out and "subagent_brief.py" in out, out
+        assert "command not found" not in out, f"a skipped command still ran:\n{out}"
         assert open(settings, "rb").read() == before
         backups = os.path.join(home_of(work), ".local", "state", "igorlm", "backups")
         os.makedirs(os.path.dirname(backups), exist_ok=True)
         with open(backups, "w") as f:                 # M3: the backup cannot be taken
             f.write("not a directory\n")
-        rc, out = ctl(work, "uninstall", env={"PATH": with_jq})
+        rc, out = ctl(work, "uninstall", env={"PATH": with_python3})
         assert rc == 0 and "could not back up" in out and "by hand" in out, out
         assert open(settings, "rb").read() == before, "no backup, no edit"
 
@@ -808,7 +814,7 @@ def uninstall_removes_the_report_timer_units_and_only_those():
         for n in MAIN_UNITS:
             assert os.path.exists(os.path.join(unit_dir(work), n)), f"{n} must stay"
         assert "igorlm-report" in out, out
-        rc, out = ctl(work, "uninstall", env={"PATH": safe_path(tmp, jq=False)})
+        rc, out = ctl(work, "uninstall", env={"PATH": safe_path(tmp, python3=False)})
         assert rc == 0, out                                   # nothing left: still fine
     with tempfile.TemporaryDirectory() as tmp:
         work, _ = make_checkout(tmp)
@@ -990,7 +996,7 @@ TESTS = [version_reports_commit_branch_and_clean_tree, version_reports_dirty_and
          update_passes_only_no_doctrine_so_the_briefing_hook_deploys,
          uninstall_removes_all_four_hooks_and_the_pointer,
          t19_update_in_plugin_mode_leaves_the_claude_md_doctrine_alone,
-         uninstall_without_the_hook_or_jq_changes_nothing,
+         uninstall_without_the_hook_or_python3_changes_nothing,
          uninstall_removes_the_report_timer_units_and_only_those,
          uninstall_removes_the_report_units_in_the_non_skip_branch_too,
          update_relays_the_installers_report_timer_lines,

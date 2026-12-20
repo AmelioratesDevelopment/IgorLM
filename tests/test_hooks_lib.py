@@ -25,9 +25,10 @@ removable without touching anyone else's entries. The properties pinned here:
     lib, so install and removal stay symmetric).
 
 Every case sources the real lib in a real bash over real temp files under a temp HOME;
-nothing is mocked and the real ~/.claude/settings.json is never opened. The hook command is
-the one each system registers (igorlm.hostos.scripts.command: the script's path on Linux,
-`python '<script>'` on Windows). RT-1's reference is the shipped step 10, which is jq: where
+nothing is mocked and the real ~/.claude/settings.json is never opened. The hook is the one
+each system registers (igorlm/gates/launch.py: the script's path on Linux; `python` with the
+script as its argument on Windows, which the lib carries as one tab-joined command field).
+RT-1's reference is the shipped step 10, which is jq: where
 jq is not installed (Windows) that half is not run and says so; what the current step must
 write is spelled out in the test either way.
 
@@ -52,16 +53,21 @@ if TESTS_DIR not in sys.path:
 import bench_fixture as fx                            # noqa: E402  run() and Skip
 from igorlm import claude_config                      # noqa: E402
 from igorlm.hostos import files as hostfiles          # noqa: E402
-from igorlm.hostos import scripts                     # noqa: E402
+from igorlm.gates import launch                       # noqa: E402
+from igorlm.hostos import shell                       # noqa: E402
 from igorlm.hostos import tools as hosttools          # noqa: E402
 
 LIB = os.path.join(ROOT, "lib", "hooks.sh")
 INSTALL = os.path.join(ROOT, "install.sh")
 FROZEN_STEP10 = os.path.join(ROOT, "tests", "fixtures", "install_step10_pre_hooks_lib.sh")
-# This system's command for a script at this path: the path itself on Linux.
-CMD = scripts.command("/opt/igorlm/igorlm/gates/subagent_brief.py")
+# What this system starts a script at this path with, and the command field lib/hooks.sh
+# carries for it: on Linux the path itself, "/opt/igorlm/igorlm/gates/subagent_brief.py".
+ARGV = shell.script_argv(os.path.join(os.sep, "opt", "igorlm", "igorlm", "gates",
+                                      "subagent_brief.py"))
+CMD = claude_config.command_text(ARGV)
 LABEL = "igorlm subagent briefing"
-OURS = {"hooks": [{"type": "command", "command": CMD, "timeout": 5, "statusMessage": LABEL}]}
+OURS = {"hooks": [{"type": "command", **launch.fields(ARGV), "timeout": 5,
+                   "statusMessage": LABEL}]}
 FOREIGN_START = {"matcher": "Explore", "hooks": [{"type": "command", "command": "/x/other.sh"}]}
 FOREIGN_PRE = {"matcher": "Edit", "hooks": [{"type": "command", "command": "/x/lint.sh",
                                              "timeout": 30}]}
@@ -179,7 +185,7 @@ def m2_backups_taken_in_the_same_second_never_overwrite_each_other():
 def t10_remove_drops_only_our_command_and_prunes_only_emptied_groups():
     """T-10: our entry goes; a group we shared with a foreign hook keeps that hook; the
     foreign SubagentStart and PreToolUse entries are unchanged; an emptied event is pruned."""
-    shared = {"hooks": [{"type": "command", "command": CMD, "timeout": 5},
+    shared = {"hooks": [{"type": "command", **launch.fields(ARGV), "timeout": 5},
                         {"type": "command", "command": "/x/keep.sh"}]}
     start = {"hooks": {"PreToolUse": [FOREIGN_PRE],
                        "SubagentStart": [FOREIGN_START, OURS, shared]}}
@@ -271,20 +277,28 @@ def _run_step10(block, home, repo, check=0, no_hook=0):
     return r.returncode, r.stdout + r.stderr
 
 
-def _command(repo, name):
+def _argv(repo, name):
     """What this system registers for the hook `name` ("Read gate", ...) of the checkout at
     `repo`: the script's path on Linux (tests/test_claude_config.py H-2 spells both out)."""
-    return next(h.command for h in claude_config.hook_table(repo) if h.name == name)
+    return next(h.argv for h in claude_config.hook_table(repo) if h.name == name)
+
+
+def _command(repo, name):
+    """_argv() as the command field of a hooks_table line."""
+    return claude_config.command_text(_argv(repo, name))
+
+
+def _group(repo, matcher, name, label):
+    """One hook group exactly as step 10 writes it."""
+    return {"matcher": matcher, "hooks": [{
+        "type": "command", **launch.fields(_argv(repo, name)), "timeout": 10,
+        "statusMessage": label}]}
 
 
 def _gates(repo):
     """The two gate groups exactly as the shipped installer writes them."""
-    def group(matcher, name, label):
-        return {"matcher": matcher, "hooks": [{
-            "type": "command", "command": _command(repo, name),
-            "timeout": 10, "statusMessage": label}]}
-    return [group("Read", "Read gate", "igorlm read gate"),
-            group("Bash", "Bash gate", "igorlm bash gate")]
+    return [_group(repo, "Read", "Read gate", "igorlm read gate"),
+            _group(repo, "Bash", "Bash gate", "igorlm bash gate")]
 
 
 CLEW_MATCHER = "mcp__(plugin_clew_)?clew__dossier"
@@ -292,9 +306,7 @@ CLEW_MATCHER = "mcp__(plugin_clew_)?clew__dossier"
 
 def _clew_gate(repo):
     """The clew gate's group exactly as step 10 writes it (FR-3.3)."""
-    return {"matcher": CLEW_MATCHER, "hooks": [{
-        "type": "command", "command": _command(repo, "Clew gate"),
-        "timeout": 10, "statusMessage": "igorlm clew gate"}]}
+    return _group(repo, CLEW_MATCHER, "Clew gate", "igorlm clew gate")
 
 
 def _without_our_briefing(settings, repo):
@@ -304,8 +316,9 @@ def _without_our_briefing(settings, repo):
     for event, name in (("SubagentStart", "SubagentStart briefing"), ("PreToolUse", "Clew gate")):
         groups = out.get("hooks", {}).get(event)
         if groups is not None:
-            mine = [_command(repo, name)]
-            groups[:] = [g for g in groups if [h.get("command") for h in g["hooks"]] != mine]
+            mine = [list(_argv(repo, name))]
+            groups[:] = [g for g in groups
+                         if [launch.entry_argv(h) for h in g["hooks"]] != mine]
             if not groups:
                 del out["hooks"][event]
     return out
@@ -349,7 +362,7 @@ def rt1_the_step10_refactor_leaves_the_gates_exactly_as_shipped():
             _write(again, start)                         # jq's very bytes
             for row in claude_config.hook_table(repo)[:2]:
                 claude_config.ensure_hook(again, os.path.join(tmp, "bak"), row.event,
-                                          row.matcher, row.command, row.timeout, row.label)
+                                          row.matcher, row.argv, row.timeout, row.label)
             assert _raw(again) == _raw(os.path.join(homes["frozen"], ".claude", "settings.json")), \
                 "the module and jq write different bytes for the same edit"
         registered = dict(start, hooks=dict(start["hooks"],
@@ -359,7 +372,8 @@ def rt1_the_step10_refactor_leaves_the_gates_exactly_as_shipped():
         rc, out = _run_step10(_step10(_install_text()), os.path.join(tmp, "host"), repo)
         assert rc == 0 and "MISSING=0" in out, out
         after = _read(settings)
-        cmds = [h["command"] for g in after["hooks"]["PreToolUse"] for h in g["hooks"]]
+        cmds = [tuple(launch.entry_argv(h)) for g in after["hooks"]["PreToolUse"]
+                for h in g["hooks"]]
         assert len(cmds) == len(set(cmds)) == 4, f"a gate was duplicated: {cmds}"
         assert _without_our_briefing(after, repo) == registered, after
 
@@ -399,15 +413,14 @@ def t39_the_clew_gate_registers_once_and_removes_cleanly():
         added = _read(settings)
         assert added["hooks"]["PreToolUse"][-1] == _clew_gate(repo), added
         if hostfiles.MODES_ENFORCED:       # where a script starts by its execute bit
-            assert os.access(_clew_gate(repo)["hooks"][0]["command"], os.X_OK), \
-                "step 10 chmods it"
+            assert os.access(_argv(repo, "Clew gate")[-1], os.X_OK), "step 10 chmods it"
         snap = _snap(settings)
         rc, out = _run_step10(_step10(_install_text()), home, repo)
         assert rc == 0 and "Clew gate hook registered" in out and _snap(settings) == snap, out
         before = copy.deepcopy(added)
         before["hooks"]["PreToolUse"].pop()
         rc, out = _bash('hooks_remove "$1" PreToolUse "$2"', settings,
-                        _clew_gate(repo)["hooks"][0]["command"])
+                        _command(repo, "Clew gate"))
         assert rc == 0 and out.strip() == "removed", out
         assert _read(settings) == before, _read(settings)
 

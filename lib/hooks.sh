@@ -5,10 +5,15 @@
 #
 # SOURCED, never executed: install.sh step 10 registers the Read, Bash and clew gates and the
 # SubagentStart briefing through it, and `igorlmctl uninstall` removes them through it. The
-# rules (additive, idempotent by exact command, backed up, atomic, precise) and the ONE list
-# of the hooks live in igorlm/claude_config.py, which igorlm/integration.py imports directly;
-# every function here runs that file's CLI and adds nothing, so bash and Python cannot
-# disagree. Needs the system Python (3.11 or newer), not jq.
+# rules (additive, idempotent by what a hook starts, backed up, atomic, precise) and the ONE
+# list of the hooks live in igorlm/claude_config.py, which igorlm/integration.py imports
+# directly; every function here runs that file's CLI and adds nothing, so bash and Python
+# cannot disagree. Needs the system Python (3.11 or newer), not jq.
+#
+# COMMAND below is the command field of a hooks_table line, handed back as it was printed: the
+# script's path on Linux. (Where a hook is registered as a program and its arguments, on
+# Windows, the field holds them joined by tabs; igorlm/gates/launch.py says what each system
+# registers.)
 #
 # Defines no behaviour on load; every name is a constant or a function.
 
@@ -28,6 +33,7 @@ _claude_config() {
 
 # hooks_table REPO — the hooks IgorLM wires into Claude Code for the checkout at REPO, one
 # "event|matcher|command|name|label|timeout" line each. An empty matcher applies to every agent.
+# On Linux the command is the path of the hook's script, the file to make executable.
 hooks_table() { _claude_config hooks-table "$1"; }
 
 # hooks_has FILE EVENT COMMAND — true when any EVENT group in FILE runs COMMAND.

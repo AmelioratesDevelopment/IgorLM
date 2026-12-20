@@ -7,16 +7,19 @@ second. Those edits used to be bash and jq (lib/hooks.sh, lib/doctrine.sh), whic
 neither of; they are Python now, the two libraries only run it, and this suite pins the
 module itself, on Linux and on Windows alike:
 
-  hooks      the table and the command each system registers (H-1, H-2); a registered command
-             really starts its script through the shell Claude Code uses, from a path with
-             backslashes and spaces on Windows (H-3); registered once, backed up once, a
-             second run changes nothing (H-4); the file is written as jq wrote it and someone
-             else's values go back exactly as they came, numbers and Windows paths included
-             (H-5, H-6); removal takes only ours and prunes only what it emptied (H-7); a file
+  hooks      the table and what each system registers for it, which is igorlm/gates/launch.py's
+             statement and nobody else's (H-1, H-2); a registered entry, started the way
+             Claude Code starts it, really runs its script, from a path with backslashes and
+             spaces on Windows (H-3); registered once, backed up once, a second run changes
+             nothing (H-4); the file is written as jq wrote it and someone else's values go
+             back exactly as they came, numbers and Windows paths included (H-5, H-6); a hook
+             is ours by its command AND its arguments, so removal takes only ours, also from
+             among hooks that share its `python`, and prunes only what it emptied (H-7); a file
              that is not a JSON object is never rewritten (H-8); an empty file is an empty
              object (H-9); a write that fails leaves the file and no tmp (H-10); a symlink is
              edited at its target and the mode is kept (H-11); backups never overwrite each
-             other (H-12); "ours" ignores letter case exactly where file names do (H-13)
+             other (H-12); "ours" ignores letter case exactly where file names do (H-13);
+             an argument vector as the one text field bash carries (H-14)
   doctrine   the six states, with Unix and Windows line endings (D-1); the block, the marked
              and the unmarked text byte for byte (D-2); stripping the block for retire, and
              its refusals (D-3); the advice lines (D-4); the marker text (D-5)
@@ -28,7 +31,7 @@ module itself, on Linux and on Windows alike:
 MOCKING (RULE 5): none. Real files under a temp directory, the real module, a real bash
 (Git for Windows' on Windows, found by igorlm.hostos.tools.bash) and the real shells for
 H-3. The stand-ins H-3 starts are the "gate scripts" of a made-up checkout: the point is that
-the registered command reaches whatever script lies at that path. The real ~/.claude is never
+the registered entry reaches whatever script lies at that path. The real ~/.claude is never
 opened.
 
 Run: python3 tests/test_claude_config.py
@@ -48,11 +51,11 @@ TESTS_DIR = os.path.join(ROOT, "tests")
 sys.path.insert(0, ROOT)
 sys.path.insert(1, TESTS_DIR)
 import bench_fixture as fx                            # noqa: E402  run() and Skip
-from test_hostos_scripts import hook_shells           # noqa: E402  Claude Code's shells here
+import gate_stubs                                     # noqa: E402  shell_form_argv()
 from igorlm import claude_config as cc                # noqa: E402
 from igorlm.hostos import WINDOWS                     # noqa: E402
 from igorlm.hostos import files as hostfiles          # noqa: E402
-from igorlm.hostos import scripts                     # noqa: E402
+from igorlm.gates import launch                       # noqa: E402
 from igorlm.hostos import tools as hosttools          # noqa: E402
 
 PY = sys.executable
@@ -63,9 +66,17 @@ DOCTRINE_SRC = os.path.join(ROOT, "docs", "claude-instructions.md")
 # The marker text is HARD-CODED here on purpose: every installed host already carries it.
 BEGIN = "<!-- IGORLM:BEGIN (managed by install.sh — do not hand-edit between these markers) -->"
 END = "<!-- IGORLM:END -->"
+# A hook registered as one path (shell form, what Linux registers) and one registered as a
+# program and its argument (exec form, what Windows registers). Both are plain data here, so
+# every case below holds on either system.
 CMD = "/opt/igorlm/igorlm/gates/subagent_brief.py"
+ARGV = (CMD,)
+EXEC = ("python", "D:\\Tools\\Jo Doe\\My IgorLM\\igorlm\\gates\\bash_gate.py")
 LABEL = "igorlm subagent briefing"
 OURS = {"hooks": [{"type": "command", "command": CMD, "timeout": 5, "statusMessage": LABEL}]}
+OURS_EXEC = {"matcher": "Bash", "hooks": [{"type": "command", "command": EXEC[0],
+                                           "args": [EXEC[1]], "timeout": 10,
+                                           "statusMessage": "igorlm bash gate"}]}
 FOREIGN_START = {"matcher": "Explore", "hooks": [{"type": "command", "command": "/x/other.sh"}]}
 FOREIGN_PRE = {"matcher": "Edit", "hooks": [{"type": "command", "command": "/x/lint.sh",
                                              "timeout": 30}]}
@@ -103,8 +114,13 @@ def backups_in(bdir, name="settings.json"):
     return sorted(glob.glob(os.path.join(bdir, name + ".*.bak")))
 
 
-def ensure(settings, bdir, command=CMD):
-    return cc.ensure_hook(settings, bdir, "SubagentStart", "", command, 5, LABEL)
+def ensure(settings, bdir, argv=ARGV):
+    return cc.ensure_hook(settings, bdir, "SubagentStart", "", argv, 5, LABEL)
+
+
+def entries(settings):
+    """Every hook entry in the settings file, in order."""
+    return [h for groups in load(settings)["hooks"].values() for g in groups for h in g["hooks"]]
 
 
 @contextlib.contextmanager
@@ -156,8 +172,8 @@ def src_text():
 
 # ---- hooks: the table and the command --------------------------------------------------------
 def h1_the_table_lists_the_four_hooks():
-    """H-1: the events, matchers, names, labels and timeouts; one row per hook; the lines
-    the bash callers read carry the same six fields."""
+    """H-1: the events, matchers, names, labels and timeouts; one row per hook, each a gate
+    igorlm/gates/launch.py knows; the lines the bash callers read carry the same six fields."""
     root = os.path.join(tempfile.gettempdir(), "checkout")
     rows = cc.hook_table(root)
     assert [(r.event, r.matcher, r.name, r.label, r.timeout) for r in rows] == [
@@ -165,75 +181,93 @@ def h1_the_table_lists_the_four_hooks():
         ("PreToolUse", "Bash", "Bash gate", "igorlm bash gate", 10),
         ("PreToolUse", "mcp__(plugin_clew_)?clew__dossier", "Clew gate", "igorlm clew gate", 10),
         ("SubagentStart", "", "SubagentStart briefing", "igorlm subagent briefing", 5)], rows
-    assert len({r.command for r in rows}) == 4, "two hooks share a command"
-    assert cc.table_lines(root) == ["|".join((*r[:5], str(r.timeout))) for r in rows]
-    for spec in cc.HOOKS:
-        for name in filter(None, (spec.program, spec.launcher)):
-            assert os.path.isfile(os.path.join(ROOT, "igorlm", "gates", name)), \
-                f"the table names {name}, which is not in igorlm/gates"
+    assert len({r.argv for r in rows}) == 4, "two hooks start the same thing"
+    assert cc.table_lines(root) == ["|".join((r.event, r.matcher, cc.command_text(r.argv),
+                                              r.name, r.label, str(r.timeout))) for r in rows]
+    assert sorted(spec.gate for spec in cc.HOOKS) == sorted(launch.GATES), \
+        "the table and launch.GATES name different hooks"
 
 
-def h2_the_registered_command_is_the_host_layers():
-    """H-2: the command of every row is igorlm.hostos.scripts.command's, and it is what each
-    system starts a script by: the script's path on Linux (read_gate.sh for the Read gate,
-    the path registered since 2026-08-20), `python '<script>'` on Windows (read_gate.py
-    there: no file starts by a #! line). Both spelled out, so a change to either shows."""
-    root = os.path.join(tempfile.gettempdir(), "My Checkout")
-    gates = os.path.join(root, "igorlm", "gates")
-    got = [r.command for r in cc.hook_table(root)]
-    assert got == [scripts.command(os.path.join(gates, s.program),
-                                   os.path.join(gates, s.launcher) if s.launcher else None)
-                   for s in cc.HOOKS], got
-    if WINDOWS:
-        want = [f"python '{os.path.join(gates, n)}'" for n in
-                ("read_gate.py", "bash_gate.py", "clew_gate.py", "subagent_brief.py")]
-    else:
-        want = [os.path.join(gates, n) for n in
-                ("read_gate.sh", "bash_gate.py", "clew_gate.py", "subagent_brief.py")]
-    assert got == want, f"registered {got}\nwant {want}"
+def h2_what_is_registered_is_launch_pys_statement():
+    """H-2: the argument vector of every row is igorlm/gates/launch.py's argv() for its gate,
+    and the entry written for it carries launch.fields() of that vector: nothing in
+    claude_config says how a hook is started. Both systems spelled out, so a change shows:
+    Linux registers the script's path alone (read_gate.sh for the Read gate, the path
+    registered since 2026-08-20; `sh -c` and the #! line start it); Windows registers
+    `python` with the script as its argument (read_gate.py there), which Claude Code starts
+    itself, with no shell."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = os.path.join(tmp, "My Checkout")
+        gates = os.path.join(root, "igorlm", "gates")
+        rows = cc.hook_table(root)
+        assert [r.argv for r in rows] == [tuple(launch.argv(s.gate, root)) for s in cc.HOOKS]
+        if WINDOWS:
+            want = [("python", os.path.join(gates, n)) for n in
+                    ("read_gate.py", "bash_gate.py", "clew_gate.py", "subagent_brief.py")]
+        else:
+            want = [(os.path.join(gates, n),) for n in
+                    ("read_gate.sh", "bash_gate.py", "clew_gate.py", "subagent_brief.py")]
+        assert [r.argv for r in rows] == want, f"registered {[r.argv for r in rows]}\nwant {want}"
+        settings = os.path.join(tmp, "settings.json")
+        for row in rows:
+            cc.ensure_hook(settings, os.path.join(tmp, "bak"), row.event, row.matcher, row.argv,
+                           row.timeout, row.label)
+        for entry, row, spec in zip(entries(settings), rows, cc.HOOKS):
+            fields = launch.settings_fields(spec.gate, root)
+            assert entry == {"type": "command", **fields, "timeout": row.timeout,
+                             "statusMessage": row.label}, entry
+            assert list(entry)[:2] == ["type", "command"], list(entry)
+            assert ("args" in entry) == WINDOWS, "exec form on Windows, shell form on Linux"
+            assert launch.entry_argv(entry) == list(row.argv), entry
 
 
-def h3_a_registered_command_starts_its_script():
+def as_claude_code_starts(entry):
+    """The argument vector Claude Code runs the settings.json hook `entry` with (its hooks
+    reference, and measured on Windows with 2.1.353): exec form, an entry with `args`, is
+    the command and its arguments themselves, started with no shell; shell form is the
+    command handed to `sh -c` (Git Bash on Windows)."""
+    if "args" in entry:
+        return [entry["command"], *entry["args"]]
+    return gate_stubs.shell_form_argv(entry["command"], ROOT)
+
+
+def h3_a_registered_entry_starts_its_script():
     """H-3: every row of the table, registered in a settings.json, read back out of the file
-    and handed to each shell Claude Code uses here, starts the script at that path and gives
-    it the hook's stdin. On Windows the checkout and the settings file lie under directories
-    with a space, so the path has backslashes and a space in it. (Linux registers the path
-    bare, as install.sh always has: a checkout path with a space never worked there, and
-    that is left as it is.)"""
-    shells = hook_shells()
+    and started the way Claude Code starts such an entry, runs the script at that path and
+    gives it the hook's stdin. On Windows the checkout and the settings file lie under
+    directories with a space, so the path has backslashes and a space in it, and no shell
+    reads it. (Linux registers the path bare, as install.sh always has: a checkout path with
+    a space never worked there, and that is left as it is.)"""
     with tempfile.TemporaryDirectory() as tmp:
         root = os.path.join(tmp, "gate root" if WINDOWS else "gate-root")
-        gates = os.path.join(root, "igorlm", "gates")
-        os.makedirs(gates)
-        for spec in cc.HOOKS:
-            path = os.path.join(gates, spec.program)
+        os.makedirs(launch.gates_dir(root))
+        for gate, program in launch.GATES.items():
+            path = launch.script(gate, root)
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(f"#!{PY}\nimport sys\n"
-                        f"sys.stdout.write('RAN {spec.program} ' + sys.stdin.read())\n")
+                        f"sys.stdout.write('RAN {program} ' + sys.stdin.read())\n")
             os.chmod(path, 0o755)
-            if spec.launcher:                  # the real launcher, beside the stand-in
-                shutil.copy2(os.path.join(ROOT, "igorlm", "gates", spec.launcher),
-                             os.path.join(gates, spec.launcher))
-                os.chmod(os.path.join(gates, spec.launcher), 0o755)
+        for shim in launch.SHIMS.values():     # the real shim, beside the stand-in
+            shutil.copy2(os.path.join(launch.gates_dir(), shim), launch.gates_dir(root))
+            os.chmod(os.path.join(launch.gates_dir(root), shim), 0o755)
         settings = os.path.join(tmp, "user home", ".claude", "settings.json")
         rows = cc.hook_table(root)
         for row in rows:
             out = cc.ensure_hook(settings, os.path.join(tmp, "bak"), row.event, row.matcher,
-                                 row.command, row.timeout, row.label)
+                                 row.argv, row.timeout, row.label)
             assert out.startswith("added "), out
-        stored = [h["command"] for groups in load(settings)["hooks"].values()
-                  for g in groups for h in g["hooks"]]
-        assert stored == [r.command for r in rows], stored
+        stored = entries(settings)
+        assert [tuple(launch.entry_argv(e)) for e in stored] == [r.argv for r in rows], stored
         if WINDOWS:
-            assert all("\\" in c and " root" in c for c in stored), stored
-        for command, spec in zip(stored, cc.HOOKS):
-            assert cc.has_hook(settings, spec.event, command)
-            for name, argv in shells:
-                r = subprocess.run([*argv, command], input='{"tool": "x"}', text=True,
-                                   capture_output=True, timeout=60)
-                assert (r.returncode, r.stdout.strip()) == \
-                    (0, f'RAN {spec.program} {{"tool": "x"}}'), \
-                    f"{name} ran {command!r}: rc {r.returncode}\n{r.stdout}\n{r.stderr}"
+            assert all("\\" in e["args"][0] and " root" in e["args"][0] for e in stored), stored
+        for entry, spec in zip(stored, cc.HOOKS):
+            assert cc.has_hook(settings, spec.event, launch.entry_argv(entry))
+            argv = as_claude_code_starts(entry)
+            r = subprocess.run(argv, input='{"tool": "x"}', text=True, capture_output=True,
+                               timeout=60)
+            assert (r.returncode, r.stdout.strip()) == \
+                (0, f'RAN {launch.GATES[spec.gate]} {{"tool": "x"}}'), \
+                f"{argv}: rc {r.returncode}\n{r.stdout}\n{r.stderr}"
 
 
 # ---- hooks: registering ----------------------------------------------------------------------
@@ -303,6 +337,30 @@ JQ_TEXT = """{
 """
 
 
+# An exec-form entry: `args` follows `command`, one argument per line.
+EXEC_TEXT = """,
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "D:\\\\Igor LM\\\\igorlm\\\\gates\\\\subagent_brief.py"
+            ],
+            "timeout": 5,
+            "statusMessage": "igorlm subagent briefing"
+          }
+        ]
+      }
+    ]
+  },
+  "empty": {},
+  "none": []
+}
+"""
+
+
 def h5_the_file_is_written_as_jq_wrote_it():
     """H-5: two-space indentation, keys in the order they were, our group last in its event
     with its keys in jq's order (matcher, hooks; type, command, timeout, statusMessage), {}
@@ -314,8 +372,11 @@ def h5_the_file_is_written_as_jq_wrote_it():
         write_bytes(settings, json.dumps({"model": "opus", "hooks": {"PreToolUse": [FOREIGN_PRE]},
                                           "empty": {}, "none": []}).encode())
         cc.ensure_hook(settings, os.path.join(home, "bak"), "PreToolUse", "Bash",
-                       "/r/igorlm/gates/bash_gate.py", 10, "igorlm bash gate")
+                       ("/r/igorlm/gates/bash_gate.py",), 10, "igorlm bash gate")
         assert raw(settings).decode("utf-8") == JQ_TEXT, raw(settings).decode("utf-8")
+        cc.ensure_hook(settings, os.path.join(home, "bak"), "SubagentStart", "",
+                       ("python", "D:\\Igor LM\\igorlm\\gates\\subagent_brief.py"), 5, LABEL)
+        assert raw(settings).decode("utf-8").endswith(EXEC_TEXT), raw(settings).decode("utf-8")
 
 
 FOREIGN_TEXT = """{
@@ -347,14 +408,14 @@ def h6_someone_elses_values_go_back_exactly_as_they_came():
     """H-6: numbers keep their very digits (1.10, a number no float can hold, a long
     integer, -0), text keeps its characters and its escapes, and a Windows command line with
     quotes, backslashes and spaces keeps every one of them: after our hook is added and
-    removed again the file is byte for byte the file it was. Our own Windows-style command
-    survives the same round trip and is found by its exact text."""
-    ours = "python 'D:\\Tools\\Jo Doe\\My IgorLM\\igorlm\\gates\\bash_gate.py'"
+    removed again the file is byte for byte the file it was. Our own entry, a program and a
+    script path with backslashes and spaces, survives the same round trip and is found by
+    exactly that vector."""
     with tempfile.TemporaryDirectory() as home:
         settings = os.path.join(home, "settings.json")
         write_bytes(settings, FOREIGN_TEXT.encode("utf-8"))
-        assert load(settings)["hooks"]["PreToolUse"][0]["hooks"][0]["command"] == WINDOWS_COMMAND
-        out = cc.ensure_hook(settings, os.path.join(home, "bak"), "PreToolUse", "Bash", ours, 10,
+        assert entries(settings)[0]["command"] == WINDOWS_COMMAND
+        out = cc.ensure_hook(settings, os.path.join(home, "bak"), "PreToolUse", "Bash", EXEC, 10,
                              "igorlm bash gate")
         assert out.startswith("added "), out
         text = raw(settings).decode("utf-8")
@@ -363,40 +424,57 @@ def h6_someone_elses_values_go_back_exactly_as_they_came():
             assert literal in text, f"{literal} was rewritten:\n{text}"
         entry = json.loads(text.replace("1e400", "1"))["hooks"]["PreToolUse"]
         assert entry[0]["hooks"][0]["command"] == WINDOWS_COMMAND, entry[0]
-        assert entry[1]["hooks"][0]["command"] == ours, entry[1]
-        assert cc.has_hook(settings, "PreToolUse", ours)
-        assert cc.has_hook(settings, "PreToolUse", WINDOWS_COMMAND)
-        assert not cc.has_hook(settings, "PreToolUse", ours.replace("Jo Doe", "JoDoe"))
-        assert not cc.has_hook(settings, "SubagentStart", ours), "another event is another hook"
-        assert cc.ensure_hook(settings, os.path.join(home, "bak"), "PreToolUse", "Bash", ours,
+        assert entry[1] == OURS_EXEC, entry[1]
+        assert cc.has_hook(settings, "PreToolUse", EXEC)
+        assert cc.has_hook(settings, "PreToolUse", (WINDOWS_COMMAND,))
+        assert not cc.has_hook(settings, "PreToolUse", (EXEC[0], EXEC[1].replace("Jo Doe", "Jo")))
+        assert not cc.has_hook(settings, "PreToolUse", EXEC[:1]), "python alone is not our hook"
+        assert not cc.has_hook(settings, "PreToolUse", (*EXEC, "--more")), "nor with more"
+        assert not cc.has_hook(settings, "SubagentStart", EXEC), "another event is another hook"
+        assert cc.ensure_hook(settings, os.path.join(home, "bak"), "PreToolUse", "Bash", EXEC,
                               10, "igorlm bash gate") == "present"
-        assert cc.remove_hook(settings, "PreToolUse", ours) == "removed"
+        assert cc.remove_hook(settings, "PreToolUse", EXEC) == "removed"
         assert raw(settings) == FOREIGN_TEXT.encode("utf-8"), raw(settings).decode("utf-8")
 
 
 def h7_remove_takes_only_ours_and_prunes_only_what_it_emptied():
     """H-7 (T-10, EC-7): our entry goes; a group we shared with someone else's hook keeps
     that hook; other groups and events are untouched; an emptied event is pruned. With our
-    hook absent, or no file, nothing is written at all."""
+    hook absent, or no file, nothing is written at all. Where hooks are a program and its
+    arguments, every hook of ours and anyone else's Python hook have the same `command`:
+    only the entry whose arguments are ours too goes, and an entry of some other shape
+    (`args` that is no list of text) is nobody's and stays."""
     shared = {"hooks": [{"type": "command", "command": CMD, "timeout": 5},
                         {"type": "command", "command": "/x/keep.sh"}]}
     with tempfile.TemporaryDirectory() as home:
         settings = os.path.join(home, ".claude", "settings.json")
         write_json(settings, {"hooks": {"PreToolUse": [FOREIGN_PRE],
                                         "SubagentStart": [FOREIGN_START, OURS, shared]}})
-        assert cc.remove_hook(settings, "SubagentStart", CMD) == "removed"
+        assert cc.remove_hook(settings, "SubagentStart", ARGV) == "removed"
         after = load(settings)
         assert after == {"hooks": {"PreToolUse": [FOREIGN_PRE], "SubagentStart": [
             FOREIGN_START, {"hooks": [{"type": "command", "command": "/x/keep.sh"}]}]}}, after
         write_json(settings, {"hooks": {"PreToolUse": [FOREIGN_PRE], "SubagentStart": [OURS]}})
-        assert cc.remove_hook(settings, "SubagentStart", CMD) == "removed"
+        assert cc.remove_hook(settings, "SubagentStart", ARGV) == "removed"
         assert load(settings) == {"hooks": {"PreToolUse": [FOREIGN_PRE]}}, load(settings)
         before = snap(settings)
-        assert cc.remove_hook(settings, "SubagentStart", CMD) == "absent"
-        assert cc.remove_hook(settings, "PreToolUse", CMD) == "absent"
+        assert cc.remove_hook(settings, "SubagentStart", ARGV) == "absent"
+        assert cc.remove_hook(settings, "PreToolUse", ARGV) == "absent"
         assert snap(settings) == before, "absent must not write"
-        assert cc.remove_hook(os.path.join(home, "missing.json"), "SubagentStart", CMD) == "absent"
+        assert cc.remove_hook(os.path.join(home, "missing.json"), "SubagentStart", ARGV) == "absent"
         assert os.listdir(os.path.dirname(settings)) == ["settings.json"]
+        theirs = {"matcher": "Bash", "hooks": [
+            {"type": "command", "command": "python", "args": ["D:\\their\\lint.py"]},
+            {"type": "command", "command": "python"},
+            {"type": "command", "command": "python", "args": EXEC[1]},
+            {"type": "command", "command": "python", "args": [EXEC[1], 5]}]}
+        other_gate = {"hooks": [{"type": "command", "command": "python",
+                                 "args": [EXEC[1].replace("bash_gate", "clew_gate")]}]}
+        write_json(settings, {"hooks": {"PreToolUse": [theirs, OURS_EXEC, other_gate]}})
+        assert cc.has_hook(settings, "PreToolUse", EXEC)
+        assert cc.remove_hook(settings, "PreToolUse", EXEC) == "removed"
+        assert load(settings) == {"hooks": {"PreToolUse": [theirs, other_gate]}}, load(settings)
+        assert cc.remove_hook(settings, "PreToolUse", EXEC) == "absent"
 
 
 def h8_a_file_that_is_not_a_json_object_is_never_rewritten():
@@ -424,8 +502,8 @@ def h8_a_file_that_is_not_a_json_object_is_never_rewritten():
             assert raw(settings) == data, f"{name}: the file was rewritten"
             assert os.listdir(os.path.dirname(settings)) == ["settings.json"], name
             assert not os.path.exists(os.path.join(home, "bak")), f"{name}: a backup was taken"
-            assert not cc.has_hook(settings, "SubagentStart", CMD), name
-            assert cc.remove_hook(settings, "SubagentStart", CMD) == "absent", name
+            assert not cc.has_hook(settings, "SubagentStart", ARGV), name
+            assert cc.remove_hook(settings, "SubagentStart", ARGV) == "absent", name
 
 
 def h9_an_empty_file_is_an_empty_object():
@@ -443,7 +521,7 @@ def h9_an_empty_file_is_an_empty_object():
         write_bytes(settings, cc.BOM + b'{"model": "opus"}\n')
         assert ensure(settings, os.path.join(home, "bak")).startswith("added ")
         assert raw(settings).startswith(cc.BOM + b"{\n"), raw(settings)[:8]
-        assert cc.has_hook(settings, "SubagentStart", CMD)
+        assert cc.has_hook(settings, "SubagentStart", ARGV)
         assert json.loads(raw(settings)[len(cc.BOM):])["model"] == "opus"
 
 
@@ -454,8 +532,8 @@ def h10_a_write_that_fails_leaves_the_file_and_no_tmp():
         settings = os.path.join(home, ".claude", "settings.json")
         write_json(settings, {"hooks": {"SubagentStart": [FOREIGN_START, OURS]}})
         before = raw(settings)
-        for attempt in (lambda: ensure(settings, os.path.join(home, "bak"), "/other/command"),
-                        lambda: cc.remove_hook(settings, "SubagentStart", CMD)):
+        for attempt in (lambda: ensure(settings, os.path.join(home, "bak"), ("/other/command",)),
+                        lambda: cc.remove_hook(settings, "SubagentStart", ARGV)):
             with unreplaceable(settings):
                 try:
                     attempt()
@@ -465,7 +543,7 @@ def h10_a_write_that_fails_leaves_the_file_and_no_tmp():
                     raise AssertionError("the edit went through a file that cannot be replaced")
             assert raw(settings) == before
             assert os.listdir(os.path.dirname(settings)) == ["settings.json"]
-        assert cc.remove_hook(settings, "SubagentStart", CMD) == "removed", "it works afterwards"
+        assert cc.remove_hook(settings, "SubagentStart", ARGV) == "removed", "it works afterwards"
 
 
 def h11_a_symlink_is_edited_at_its_target_and_the_mode_is_kept():
@@ -489,7 +567,7 @@ def h11_a_symlink_is_edited_at_its_target_and_the_mode_is_kept():
         assert os.listdir(os.path.dirname(target)) == ["settings.json"]
         if hostfiles.MODES_ENFORCED:
             assert stat.S_IMODE(os.stat(target).st_mode) == 0o600, oct(os.stat(target).st_mode)
-        assert cc.remove_hook(link, "SubagentStart", CMD) == "removed"
+        assert cc.remove_hook(link, "SubagentStart", ARGV) == "removed"
         assert os.path.islink(link) and load(target) == {"model": "opus", "hooks": {}}
 
 
@@ -517,19 +595,56 @@ def h12_backups_never_overwrite_each_other():
 
 
 def h13_ours_ignores_letter_case_exactly_where_file_names_do():
-    """H-13: a command that differs from ours only in letter case starts the same file on a
+    """H-13: an entry that differs from ours only in letter case starts the same file on a
     system whose file names ignore case, and another file on one whose names do not. What
-    this system does is asked of its own file system, and has_hook / remove_hook agree."""
+    this system does is asked of its own file system; launch.same(), has_hook and
+    remove_hook agree with it."""
     with tempfile.TemporaryDirectory() as home:
         write_bytes(os.path.join(home, "CaseProbe"), b"")
         ignores_case = os.path.exists(os.path.join(home, "caseprobe"))
-        assert scripts.same("python 'C:\\IgorLM\\gate.py'", "python 'c:\\igorlm\\GATE.PY'") \
-            == ignores_case
+        assert launch.same(EXEC, EXEC)
+        assert launch.same(EXEC, [x.swapcase() for x in EXEC]) == ignores_case
+        assert not launch.same(EXEC, EXEC[:1]) and not launch.same(EXEC, (*EXEC, "x"))
         settings = os.path.join(home, "settings.json")
-        write_json(settings, {"hooks": {"SubagentStart": [OURS]}})
-        assert cc.has_hook(settings, "SubagentStart", CMD.upper()) == ignores_case
-        assert cc.remove_hook(settings, "SubagentStart", CMD.upper()) == \
+        write_json(settings, {"hooks": {"SubagentStart": [OURS], "PreToolUse": [OURS_EXEC]}})
+        shouted = (EXEC[0], EXEC[1].upper())
+        assert cc.has_hook(settings, "SubagentStart", (CMD.upper(),)) == ignores_case
+        assert cc.has_hook(settings, "PreToolUse", shouted) == ignores_case
+        assert cc.ensure_hook(settings, os.path.join(home, "bak"), "PreToolUse", "Bash", shouted,
+                              10, "igorlm bash gate").split()[0] == \
+            ("present" if ignores_case else "added"), "a second copy of the same hook"
+        cc.remove_hook(settings, "PreToolUse", shouted)
+        assert cc.remove_hook(settings, "SubagentStart", (CMD.upper(),)) == \
             ("removed" if ignores_case else "absent")
+
+
+def h14_an_argument_vector_as_one_text_field():
+    """H-14: for the bash callers a vector is one text field: its elements joined by a tab.
+    A one-element vector is the element itself, so Linux's lines are the paths they always
+    were. Reading the field back gives the vector; a vector that the field cannot carry (a
+    tab, the table's `|` or a line break in an element) is refused, not mangled; and the
+    Python functions refuse a bare string, which is no vector."""
+    assert cc.command_text(ARGV) == CMD and cc.command_argv(CMD) == ARGV
+    assert cc.command_text(EXEC) == EXEC[0] + "\t" + EXEC[1]
+    assert cc.command_argv(cc.command_text(EXEC)) == EXEC
+    for bad in (("python", "a\tb.py"), ("/x/a|b.py",), ("python", "a\nb.py")):
+        try:
+            cc.command_text(bad)
+        except cc.ConfigError:
+            continue
+        raise AssertionError(f"{bad!r} was listed")
+    with tempfile.TemporaryDirectory() as home:
+        settings = os.path.join(home, "settings.json")
+        for call in (lambda: cc.has_hook(settings, "SubagentStart", CMD),
+                     lambda: ensure(settings, os.path.join(home, "bak"), CMD),
+                     lambda: cc.remove_hook(settings, "SubagentStart", ()),
+                     lambda: cc.has_hook(settings, "SubagentStart", ("python", 5))):
+            try:
+                call()
+            except TypeError:
+                continue
+            raise AssertionError("a hook was named by something that is no argument vector")
+        assert not os.path.exists(settings)
 
 
 # ---- the doctrine ----------------------------------------------------------------------------
@@ -705,6 +820,14 @@ def c1_the_cli_prints_bytes_and_exit_codes():
         assert cli("hooks-backup", os.path.join(home, "missing"), bdir)[:2] == (0, b"")
         assert cli("hooks-remove", settings, "SubagentStart", CMD)[:2] == (0, b"removed\n")
         assert cli("hooks-remove", settings, "SubagentStart", CMD)[:2] == (0, b"absent\n")
+        exec_text = cc.command_text(EXEC)          # a program and its argument, as one field
+        rc, out, err = cli("hooks-ensure", settings, bdir, "PreToolUse", "Bash", exec_text, "10",
+                           "igorlm bash gate")
+        assert rc == 0 and out.startswith(b"added "), (rc, out, err)
+        assert load(settings) == {"hooks": {"PreToolUse": [OURS_EXEC]}}, load(settings)
+        assert cli("hooks-has", settings, "PreToolUse", exec_text)[:2] == (0, b"")
+        assert cli("hooks-has", settings, "PreToolUse", EXEC[0])[:2] == (1, b"")
+        assert cli("hooks-remove", settings, "PreToolUse", exec_text)[:2] == (0, b"removed\n")
         write_bytes(settings, b"{ not json\n")
         rc, out, err = cli("hooks-ensure", settings, bdir, "SubagentStart", "", CMD, "5", LABEL)
         assert (rc, out) == (1, b"") and "settings.json" in err, (rc, out, err)
@@ -751,15 +874,16 @@ def s1_lib_hooks_sh_gives_what_the_module_gives():
         for row in cc.hook_table(root):
             rc, out, err = run_lib(HOOKS_LIB, 'hooks_ensure "$@"', by_lib,
                                    os.path.join(home, "bak-lib"), row.event, row.matcher,
-                                   row.command, str(row.timeout), row.label)
+                                   cc.command_text(row.argv), str(row.timeout), row.label)
             assert rc == 0 and out.startswith(b"added ") and out.endswith(b".bak\n"), (out, err)
             cc.ensure_hook(by_module, os.path.join(home, "bak-module"), row.event, row.matcher,
-                           row.command, row.timeout, row.label)
+                           row.argv, row.timeout, row.label)
             rc, out, _ = run_lib(HOOKS_LIB, 'hooks_ensure "$@"', by_lib,
                                  os.path.join(home, "bak-lib"), row.event, row.matcher,
-                                 row.command, str(row.timeout), row.label)
+                                 cc.command_text(row.argv), str(row.timeout), row.label)
             assert (rc, out) == (0, b"present\n"), out
-            assert run_lib(HOOKS_LIB, 'hooks_has "$@"', by_lib, row.event, row.command)[:2] \
+            assert run_lib(HOOKS_LIB, 'hooks_has "$@"', by_lib, row.event,
+                           cc.command_text(row.argv))[:2] \
                 == (0, b"")
         assert raw(by_lib) == raw(by_module), "the lib and the module wrote different files"
         assert len(backups_in(os.path.join(home, "bak-lib"), "lib.json")) == 4
@@ -769,11 +893,12 @@ def s1_lib_hooks_sh_gives_what_the_module_gives():
                              os.path.join(home, "b2"))
         assert (rc, out) == (0, b""), "no file: no backup, no failure"
         for row in cc.hook_table(root):
-            assert run_lib(HOOKS_LIB, 'hooks_remove "$@"', by_lib, row.event, row.command)[:2] \
+            text = cc.command_text(row.argv)
+            assert run_lib(HOOKS_LIB, 'hooks_remove "$@"', by_lib, row.event, text)[:2] \
                 == (0, b"removed\n")
-            assert run_lib(HOOKS_LIB, 'hooks_remove "$@"', by_lib, row.event, row.command)[:2] \
+            assert run_lib(HOOKS_LIB, 'hooks_remove "$@"', by_lib, row.event, text)[:2] \
                 == (0, b"absent\n")
-            assert run_lib(HOOKS_LIB, 'hooks_has "$@"', by_lib, row.event, row.command)[0] == 1
+            assert run_lib(HOOKS_LIB, 'hooks_has "$@"', by_lib, row.event, text)[0] == 1
         assert load(by_lib) == start, load(by_lib)
         write_bytes(by_lib, b"{ not json\n")
         rc, out, err = run_lib(HOOKS_LIB, 'hooks_ensure "$@"', by_lib, os.path.join(home, "b3"),
@@ -809,26 +934,25 @@ def s2_lib_doctrine_sh_gives_what_the_module_gives():
 
 
 def s3_the_libs_pass_their_arguments_through_as_written():
-    """S-3: a hook command reaches settings.json as the very text the shell held: this
-    system's command for a script (a bare path on Linux, `python '<path>'` on Windows), and
-    command lines with quotes, backslashes and spaces. A lib sourced by a relative path
-    still finds its module after the shell has changed directory. (Git for Windows' bash
-    rewrites an argument that LOOKS like a Unix path into a Windows one when it starts a
-    Windows program: right for the file arguments, and no hook command there is a bare Unix
-    path.)"""
+    """S-3: a hook command reaches settings.json as the very vector the shell held in its one
+    text field: what this system registers for a script, a foreign command line with quotes,
+    backslashes and spaces, and a program with an argument that has backslashes and a space.
+    A lib sourced by a relative path still finds its module after the shell has changed
+    directory. (Git for Windows' bash rewrites an argument that LOOKS like a Unix path into a
+    Windows one when it starts a Windows program: right for the file arguments, and no hook
+    registered there is a bare Unix path.)"""
     with tempfile.TemporaryDirectory() as home:
         settings = os.path.join(home, "settings.json")
-        for command in (scripts.command(CMD), WINDOWS_COMMAND,
-                        "python 'D:\\Tools\\Jo Doe\\gates\\bash_gate.py'",
-                        "python \"D:/Tools/O'Brien/gates/bash_gate.py\""):
+        for argv in (tuple(launch.argv("subagent", os.path.join(home, "checkout"))),
+                     (WINDOWS_COMMAND,), EXEC, ("python", "D:/Tools/O'Brien/gates/x.py")):
+            text = cc.command_text(argv)
             rc, out, err = run_lib(HOOKS_LIB, 'hooks_ensure "$@"', settings,
-                                   os.path.join(home, "bak"), "SubagentStart", "", command, "5",
+                                   os.path.join(home, "bak"), "SubagentStart", "", text, "5",
                                    LABEL)
             assert rc == 0 and out.startswith(b"added "), (rc, out, err)
-            stored = [h["command"] for g in load(settings)["hooks"]["SubagentStart"]
-                      for h in g["hooks"]]
-            assert stored[-1] == command, f"stored {stored[-1]!r}, given {command!r}"
-            assert run_lib(HOOKS_LIB, 'hooks_has "$@"', settings, "SubagentStart", command)[0] == 0
+            stored = launch.entry_argv(entries(settings)[-1])
+            assert tuple(stored) == argv, f"stored {stored!r}, given {argv!r}"
+            assert run_lib(HOOKS_LIB, 'hooks_has "$@"', settings, "SubagentStart", text)[0] == 0
         r = subprocess.run([bash(), "-c", '. lib/doctrine.sh && cd "$1" && doctrine_state "$1/x" y',
                             "_", home], cwd=ROOT, capture_output=True, timeout=60)
         assert (r.returncode, r.stdout) == (0, b"absent\n"), (r.returncode, r.stdout, r.stderr)
@@ -856,8 +980,8 @@ def s4_the_two_libs_carry_the_same_launcher():
 
 
 TESTS = [h1_the_table_lists_the_four_hooks,
-         h2_the_registered_command_is_the_host_layers,
-         h3_a_registered_command_starts_its_script,
+         h2_what_is_registered_is_launch_pys_statement,
+         h3_a_registered_entry_starts_its_script,
          h4_a_hook_is_registered_once_and_backed_up_once,
          h5_the_file_is_written_as_jq_wrote_it,
          h6_someone_elses_values_go_back_exactly_as_they_came,
@@ -868,6 +992,7 @@ TESTS = [h1_the_table_lists_the_four_hooks,
          h11_a_symlink_is_edited_at_its_target_and_the_mode_is_kept,
          h12_backups_never_overwrite_each_other,
          h13_ours_ignores_letter_case_exactly_where_file_names_do,
+         h14_an_argument_vector_as_one_text_field,
          d1_the_six_states_with_either_line_ending,
          d2_the_block_the_marked_and_the_unmarked_text,
          d3_stripping_the_block_for_retire,
