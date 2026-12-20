@@ -290,6 +290,39 @@ def t27_check_from_an_extracted_release_says_it_would_adopt_it():
         assert r.returncode == 1 and "not the current version" in r.stdout, r.stdout[-1500:]
 
 
+def t27_a_real_run_adopts_first_and_registers_nothing_when_that_fails():
+    """FR-14, the real path: a run from an extracted release adopts it before anything else
+    (copy, venv from requirements.lock, import smoke). Here the extracted tree's lock is
+    empty, so the new venv lacks the daemon's packages and the adoption fails at its smoke:
+    the installer says the folder was not adopted, exits 1, starts no step and registers
+    nothing in the home; `current` is never pointed at the half-made version. (The flag is
+    --claude-only, so even an adoption that went through would start no service.)"""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = os.path.realpath(tmp)
+        home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
+        os.makedirs(home)
+        extracted = os.path.join(tmp, "Downloads", "igorlm-0.9.9")
+        rif.copy_runtime(extracted)
+        with open(os.path.join(extracted, "RELEASE.json"), "w", encoding="utf-8") as f:
+            f.write(rif.release_json("0.9.9"))
+        with open(os.path.join(extracted, "requirements.lock"), "w", encoding="utf-8") as f:
+            f.write("# empty: nothing from PyPI\n")
+        r = subprocess.run([*rif.installer_argv(os.path.join(extracted, "install.sh")),
+                            "--claude-only"], capture_output=True, text=True, encoding="utf-8",
+                           timeout=600, env=rif.installer_env(home, IGORLM_APP_DIR=app),
+                           stdin=subprocess.DEVNULL)
+        out = r.stdout + r.stderr
+        assert r.returncode == 1, (r.returncode, out[-2500:])
+        assert f"first install: adopting {extracted} into {app}" in out, out[:800]
+        assert "was not adopted" in out and "nothing is registered" in out, out[-1500:]
+        assert "[1/11]" not in out, "a step ran from a release that was not adopted"
+        assert not os.path.lexists(os.path.join(app, "current")), "current names a broken version"
+        assert os.listdir(home) == [], f"something was registered: {os.listdir(home)}"
+        r = rif.run_installer(os.path.join(extracted, "install.sh"), home, "--refresh",
+                              IGORLM_APP_DIR=app)
+        assert r.returncode == 1 and "this folder is not installed yet" in r.stdout, r.stdout
+
+
 def t27_adopting_beside_a_running_git_install_is_refused():
     """A host whose install pointer names an existing checkout moves with `igorlmctl migrate
     --to-release`; adopting a zip beside it would register every gate twice."""
@@ -768,6 +801,7 @@ if __name__ == "__main__":
             t24_refresh_beside_another_root_needs_force,
             t24w_refresh_registers_real_tasks_on_the_stable_root,
             t27_check_from_an_extracted_release_says_it_would_adopt_it,
+            t27_a_real_run_adopts_first_and_registers_nothing_when_that_fails,
             t27_adopting_beside_a_running_git_install_is_refused,
             rt2_check_from_a_checkout_is_unchanged,
             rt12_refresh_replaces_a_stale_link_with_the_current_one,
