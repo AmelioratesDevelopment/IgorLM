@@ -21,6 +21,8 @@ where they find their libraries.
   slashed(path)              a path as a Unix tool is given it (forward slashes on Windows)
   RIPGREP_ARGS               what ripgrep is given besides, so it prints paths that way too
   unix_env(env)              `env` with a UTF-8 locale for a Unix tool that has none
+  command(argv)              what subprocess is given so that the program argv[0] receives
+                             exactly the arguments argv[1:]
 
 Programs. Linux starts a file with the execute bit, under its bare name. Windows starts a file
 by its extension, whatever its letter case, and has no execute bit: `name.exe` and `name.com`
@@ -57,17 +59,37 @@ separator (ripgrep joins with `\` instead, hence RIPGREP_ARGS: `--path-separator
 non-UTF-8 one, in which `grep -P` refuses to run: unix_env() names C.UTF-8 when the caller's
 environment names none. On Linux both leave their argument as it is.
 
+Arguments. A Linux program receives the argument list it was started with. A Windows program
+receives one command line and splits it itself, and Git for Windows' Unix tools (its bash, its
+grep: built on the MSYS2 runtime) split it by rules of their own when a Windows program started
+them. A word outside double quotes that holds any of ? * [ " ' ( ) { } is expanded as a file
+pattern, with braces, and loses the backslash before a character; a word inside double quotes
+is kept, and there `\\` is one backslash. Python's own quoting (the C runtime's rules) quotes
+only a word with a space and leaves `\\` as it is. Measured 2026-12-20 with Git for Windows'
+grep and bash started from Python: the search pattern `log\.error\(` arrived as `log.error(`
+("Unmatched ( or \("), `test_*` as the names of the files it matched in the current
+directory, `{a,b}` as two arguments, and a script given to `bash -c` with every `\\` halved.
+command() writes the command line those rules read back as the arguments given: every
+argument inside double quotes, `\` and `"` escaped. A word that begins with a drive letter is
+read by a third set of rules (a backslash escapes nothing there), so the letter is left
+outside the quotes. One case is out of reach: with MSYS=noglob (or CYGWIN=noglob) in the
+environment the runtime reads no escape at all, so a `"` inside an argument cannot be given.
+A program that is not built on that runtime (ripgrep, git, Python) is given its list, as
+before, and so is every program on Linux.
+
 Stdlib only; importing it runs nothing and reads nothing.
 """
 import os
 import re
 import shutil
+import subprocess
 
 from igorlm.hostos import WINDOWS
 
 BASH_ENV = "IGORLM_BASH"
 # What Windows starts as a program, in the order a name is tried in one folder.
 _PROGRAM_EXTS = (".exe", ".cmd", ".bat", ".com")
+_DRIVE_LETTERS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 _LIBRARY = re.compile(r"(?:lib)?(?P<stem>[\w.+-]+?)(?:\.so(?:\.[\d.]+)?|\.dll)", re.I)
 
 
@@ -147,6 +169,36 @@ if WINDOWS:
         return out
     BASH_FIX = ("install Git for Windows (https://git-scm.com/download/win), or set "
                 f"{BASH_ENV} to the full path of its bin\\bash.exe")
+
+    _UNIX_RUNTIMES = ("msys-2.0.dll", "cygwin1.dll")
+    _UNIX_LAUNCHERS = ("bash.exe", "sh.exe")   # <root>\\bin\\bash.exe starts <root>\\usr\\bin's
+
+    def _splits_like_unix(program):
+        """Whether `program` reads its command line by the MSYS2 or Cygwin runtime's rules:
+        the runtime's library is beside it, or it is Git for Windows' launcher of a shell
+        (which hands its command line on, unread, to the shell beside the library)."""
+        folder, name = os.path.split(os.path.abspath(program))
+        folders = [folder]
+        if name.lower() in _UNIX_LAUNCHERS:
+            folders.append(os.path.join(os.path.dirname(folder), "usr", "bin"))
+        return any(os.path.isfile(os.path.join(f, lib))
+                   for f in folders for lib in _UNIX_RUNTIMES)
+
+    def _unix_quoted(arg):
+        """`arg` as one word of a command line the MSYS2 runtime splits (module docstring)."""
+        letter = ""
+        if len(arg) > 1 and arg[1] == ":" and arg[0] in _DRIVE_LETTERS:
+            letter, arg = arg[0], arg[1:]
+        return letter + '"' + arg.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+    def command(argv):
+        """What subprocess is given so that the program argv[0] receives exactly argv[1:]:
+        for a Unix tool of Git for Windows, one command line written for the rules that
+        tool splits it by; for any other program, the list."""
+        argv = [os.fspath(a) for a in argv]
+        if not _splits_like_unix(argv[0]):
+            return argv
+        return " ".join([subprocess.list2cmdline(argv[:1]), *map(_unix_quoted, argv[1:])])
 
     def exe_name(name):
         """The file name of the program `name`: `name.exe` (a name that already has a
@@ -241,6 +293,11 @@ else:
         """A copy of `env` (default: this process's) for a Unix tool: nothing is added."""
         return dict(os.environ if env is None else env)
     BASH_FIX = f"install bash, or set {BASH_ENV} to its full path"
+
+    def command(argv):
+        """What subprocess is given so that the program argv[0] receives exactly argv[1:]:
+        the list, as a Linux program receives it."""
+        return [os.fspath(a) for a in argv]
 
     def exe_name(name):
         """The file name of the program `name`: the name itself."""

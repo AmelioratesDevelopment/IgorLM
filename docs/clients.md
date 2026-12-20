@@ -42,7 +42,8 @@ claude mcp remove igorlm -s user
 
 (`igorlmctl uninstall` does this as part of a full uninstall.)
 
-The four hooks (the Read, Bash and clew gates and the subagent briefing) and the doctrine
+The five hooks (the Read gate, the Bash gate for the Bash and for the PowerShell tool, the
+clew gate and the subagent briefing) and the doctrine
 reach Claude Code either through `~/.claude/settings.json`
 and `~/.claude/CLAUDE.md` (the default) or through the IgorLM Claude Code plugin
 (`./install.sh --plugin`, `igorlmctl integration plugin`); see "Claude Code plugin" in the

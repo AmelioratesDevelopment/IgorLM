@@ -401,7 +401,33 @@ def t_14_the_docs_state_the_number_the_code_defaults_to():
         assert "IGORLM_VIEW_MAX_LINES" in text, (rel, "the knob must be documented")
 
 
+def t_a5g_one_program_reader_for_every_shell():
+    """producer() and consumer() read the view programs (sed -n, head, tail, cat, nl, awk)
+    from an argument vector, whichever shell tokenized it: the Bash parser calls them with
+    its own path rule, the PowerShell parser (igorlm/gates/pwsh_grammar.py) with its own, so
+    the span arithmetic exists once. The facts a parser may state are the four named here,
+    which is all the shell gate's rules judge."""
+    cwd = tempfile.gettempdir()
+    want = (os.path.normpath(os.path.join(cwd, "f.c")), [(100, 400)])
+    assert vp.producer(["sed", "-n", "100,400p", "f.c"], cwd) == want
+    seen = []
+    other = lambda here, name: seen.append((here, name)) or os.path.join(here, "x", name)  # noqa: E731
+    got = vp.producer(["head", "-n", "300", "f.c"], cwd, other)
+    assert got == (os.path.normpath(os.path.join(cwd, "x", "f.c")), [(1, 300)]), got
+    assert seen == [(cwd, "f.c")], seen
+    assert vp.producer(["head", "-n", "300", "f.c"], cwd, lambda here, name: None) is None, \
+        "a name the shell's rule cannot place is no view"
+    assert vp.producer(["grep", "x", "f.c"], cwd) is None
+    assert vp.consumer(["tail", "-n", "5"]) == [("last", 5)] and vp.consumer(["grep", "x"]) is None
+    assert vp.bash_views("sed -n '100,400p' f.c", cwd) == [
+        vp.View(want[0], [want[1]], "sed -n 100,400p f.c")]
+    assert (vp.View._fields, vp.Dump._fields, vp.Sweep._fields, vp.Noisy._fields) == (
+        ("path", "steps", "text"), ("path", "text"), ("pattern", "targets", "text"),
+        ("kind", "text", "script"))
+
+
 TESTS = [t_a4_scope_classification, t_a5_read_spans, t_a5b_bash_spans,
+         t_a5g_one_program_reader_for_every_shell,
          t_a5c_bash_paths_resolve_like_the_shell,
          t_a5c2_every_spelling_of_a_path_the_shell_takes_names_the_file,
          t_a5d_measure_counts_lines_and_bytes,

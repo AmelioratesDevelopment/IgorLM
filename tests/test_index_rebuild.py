@@ -422,8 +422,11 @@ def t09_the_fingerprint_is_stable_and_follows_every_byte():
     names = {os.path.basename(p) for p in eff.CODE_FILES}
     # gate_kinds.py since feature_igorlm_share_boost T-A44: the denial kinds the analyzer
     # classifies come from it, so a change there must rebuild the index.
+    # pwsh_grammar.py: eff_events reads a PowerShell tool call with the gate's parser, so a
+    # change to what that parser recognises changes what the index holds.
     assert names == {"transcripts.py", "effectiveness.py", "eff_classify.py", "eff_events.py",
-                     "answer_signals.py", "briefing_log.py", "evidence.py", "gate_kinds.py"}, names
+                     "answer_signals.py", "briefing_log.py", "evidence.py", "gate_kinds.py",
+                     "pwsh_grammar.py"}, names
     assert all(os.path.isfile(p) for p in cost.USAGE_CODE + eff.CODE_FILES)
 
 

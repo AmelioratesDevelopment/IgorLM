@@ -336,6 +336,41 @@ def so_t19_a_machine_with_no_search_engine_fails_loud_and_names_the_fix():
     assert "ripgrep" in out and "grep" in out and "no matches" not in out, out
 
 
+def so_t20_the_pattern_reaches_the_engine_as_it_was_given():
+    """A pattern is searched for as written, by ripgrep and by the grep fallback alike.
+    Measured 2026-12-20 with Git for Windows' grep (the fallback on a Windows machine without
+    ripgrep): started from Python it expands an argument as a file pattern and drops its
+    backslashes, so `log\.error\(` failed with "Unmatched ( or \(", and a pattern with `*`
+    or braces could become file names. hosttools.command gives it the arguments unchanged.
+    Each pattern is run on this machine's engine and on grep alone. TM-01's scripted model
+    reply stands in for the model."""
+    lines = ["log.error('boom')", "logXerror(", "it's {a,b} here", "back\\slash", 'say "hi"',
+             "star*name", "plain"]
+    cases = [("log\\.error\\(", True, 1), ("it's", False, 3), ("{a,b}", False, 3),
+             ("\\{a,b\\}", True, 3), ("back\\\\slash", True, 4), ("back\\slash", False, 4),
+             ('say "hi"', False, 5), ('"hi"', False, 5), ("star*name", False, 6),
+             ("star\\*name", True, 6), ("^plain$", True, 7)]
+    grep_only = (None, hosttools.find("grep"))
+    assert grep_only[1], "this machine has a grep"
+    real = server._search_engines
+    with isolated() as d, tempfile.TemporaryDirectory() as tree:
+        write(os.path.join(tree, "a.py"), "".join(line + "\n" for line in lines))
+        write(os.path.join(tree, "star-name"), "a file a pattern could expand to\n")
+        try:
+            for engines in (real, lambda: grep_only):
+                server._search_engines = engines
+                for pattern, regex, line in cases:
+                    with scripted("One hit."):
+                        out = server.search(pattern=pattern, paths=[tree], question="where?",
+                                            regex=regex)
+                    row = rows(d)[-1]
+                    assert "IGORLM ERROR" not in out and "no matches" not in out, (pattern, out)
+                    assert (row["ok"], row.get("hits_total")) == (True, 1), (pattern, row)
+                    assert f"\n  {line}: {lines[line - 1]}\n" in out, (pattern, out)
+        finally:
+            server._search_engines = real
+
+
 def so_w01_a_path_that_names_no_drive_is_refused_like_a_relative_one():
     """FR-7 on both systems: the shared daemon (--transport http) refuses a relative path
     and searches an absolute one, `~/x` included. A path that starts at a separator is
@@ -456,6 +491,7 @@ TESTS = [so_t11_the_absence_report_names_what_was_searched,
          so_t17_one_owner_per_citation_with_a_clew_dossier,
          so_t18_pcre_syntax_is_retried_even_when_the_engine_did_not_warn,
          so_t19_a_machine_with_no_search_engine_fails_loud_and_names_the_fix,
+         so_t20_the_pattern_reaches_the_engine_as_it_was_given,
          so_w01_a_path_that_names_no_drive_is_refused_like_a_relative_one,
          tm01_search_lists_every_hit_under_the_synthesis,
          tm01_search_without_evidence_keeps_numbers_and_drops_text,

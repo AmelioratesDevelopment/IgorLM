@@ -133,7 +133,7 @@ def _claude_steps_are_skipped(out):
     arrows = _marked(out, ARROW)
     assert sum(ln.startswith("no claude CLI on this host") for ln in arrows) == 1, arrows
     hooks = [ln for ln in arrows if ln.endswith("hook skipped (no Claude Code on this host)")]
-    assert len(hooks) == len(rif.HOOK_GATES) == 4, hooks
+    assert len(hooks) == len(rif.HOOK_GATES) == 5, hooks
     assert arrows.count("doctrine skipped (no Claude Code on this host)") == 1, arrows
 
 

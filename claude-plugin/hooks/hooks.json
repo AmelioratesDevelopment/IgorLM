@@ -26,6 +26,18 @@
         ]
       },
       {
+        "matcher": "PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "py=python3; [ \"$OS\" = Windows_NT ] && py=python; \"$py\" \"${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py\" powershell",
+            "onFailure": "continue",
+            "timeout": 10,
+            "statusMessage": "igorlm powershell gate"
+          }
+        ]
+      },
+      {
         "matcher": "mcp__(plugin_clew_)?clew__dossier",
         "hooks": [
           {

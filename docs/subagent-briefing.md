@@ -28,7 +28,8 @@ Rules:
    answer with its evidence block is enough for orientation.
 3. Hooks may deny a big Read or line range, a recursive grep, a test run or a clew dossier
    and name the IgorLM call to make instead. Need that exact text anyway? Repeat the same
-   call. In Bash, append `# direct: <reason>`; a bare `# direct` is refused.
+   call. In Bash or PowerShell (gated alike), append `# direct: <reason>`;
+   a bare `# direct` is refused.
 4. On `IGORLM ERROR`, do the work yourself.
 5. IgorLM serves several calls at once across its engines: make independent calls
    together in one message, not one after another.

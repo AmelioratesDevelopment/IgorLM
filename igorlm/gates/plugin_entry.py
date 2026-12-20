@@ -6,7 +6,8 @@ no gate code: its launcher finds this checkout through the install pointer and h
 hook here, so the gates, their state formats and the doctrine are always the ones of the
 daemon that is actually installed. Contract v1 with the launcher:
 
-    argv   [<this file>, <hook name>]      read | bash | clew | subagent | session-start
+    argv   [<this file>, <hook name>]      read | bash | powershell | clew | subagent |
+                                           session-start (launch.py's GATES, and that one)
     stdin  the hook's JSON, untouched      (the gates read it themselves)
     stdout what the hook prints            (whole, or nothing)
     exit   0, always                       (NFR-2: a plugin failure never blocks a tool)

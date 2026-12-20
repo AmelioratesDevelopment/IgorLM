@@ -16,6 +16,12 @@ reason) earns the one-line fix-it, which carries FIXIT_MARK and never GATE_MARK:
 kind (bash:bare-direct) and never a redirect (is_redirect_kind), so R1, gate compliance and
 R2 do not count it. reason_category() files a reason under one of REASON_CATEGORIES.
 
+The `bash:` kinds name the shell gate's rules, not a shell: the same gate judges Claude
+Code's PowerShell tool by the same rules (igorlm/gates/pwsh_grammar.py reads its syntax), so
+a PowerShell command a rule redirects gets that rule's kind and its text, and `# direct` is
+one grammar for both (`#` starts a comment in either). The ids are kept as they are: they
+are keys in every effectiveness index already written.
+
 Stdlib only, no package imports: the gates import it on the system python3.
 """
 import json

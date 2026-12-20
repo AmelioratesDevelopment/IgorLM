@@ -261,6 +261,8 @@ def entry_points_run_as_scripts():
 STDLIB_GATE_SIDE = ("igorlm/gate_journal.py", "igorlm/view_policy.py",
                     "igorlm/gate_kinds.py", "igorlm/locate.py", "igorlm/briefing_log.py",
                     "igorlm/gates/read_gate.py", "igorlm/gates/bash_gate.py",
+                    # the shell gate for Claude Code's PowerShell tool, and its parser
+                    "igorlm/gates/powershell_gate.py", "igorlm/gates/pwsh_grammar.py",
                     # feature_claude_code_plugin: the plugin entry and the wiring-mode owner it
                     # imports run on the system python3 too (Phase 2 acceptance)
                     "igorlm/gates/plugin_entry.py", "igorlm/integration.py",

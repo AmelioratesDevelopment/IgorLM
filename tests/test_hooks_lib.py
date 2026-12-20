@@ -248,9 +248,10 @@ def _step10_source():
 
 
 def _fake_repo(tmp):
-    """A checkout holding only the four hook commands (step 10 chmods them)."""
+    """A checkout holding only the five hook commands (step 10 chmods them)."""
     repo = os.path.join(tmp, "repo")
-    for name in ("read_gate.sh", "bash_gate.py", "subagent_brief.py", "clew_gate.py"):
+    for name in ("read_gate.sh", "bash_gate.py", "powershell_gate.py", "subagent_brief.py",
+                 "clew_gate.py"):
         path = os.path.join(repo, "igorlm", "gates", name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         open(path, "w").close()
@@ -311,11 +312,17 @@ def _clew_gate(repo):
     return _group(repo, CLEW_MATCHER, "Clew gate", "igorlm clew gate")
 
 
+def _powershell_gate(repo):
+    """The shell gate's group for the PowerShell tool exactly as step 10 writes it."""
+    return _group(repo, "PowerShell", "PowerShell gate", "igorlm powershell gate")
+
+
 def _without_our_briefing(settings, repo):
-    """settings with our SubagentStart entry and our clew gate (if any) taken out, an
-    emptied event pruned: what the shipped (frozen) step 10 wrote."""
+    """settings with our SubagentStart entry, our PowerShell gate and our clew gate (if any)
+    taken out, an emptied event pruned: what the shipped (frozen) step 10 wrote."""
     out = copy.deepcopy(settings)
-    for event, name in (("SubagentStart", "SubagentStart briefing"), ("PreToolUse", "Clew gate")):
+    for event, name in (("SubagentStart", "SubagentStart briefing"), ("PreToolUse", "Clew gate"),
+                        ("PreToolUse", "PowerShell gate")):
         groups = out.get("hooks", {}).get(event)
         if groups is not None:
             mine = [list(_argv(repo, name))]
@@ -400,7 +407,8 @@ def rt1_the_step10_refactor_leaves_the_gates_exactly_as_shipped():
             rc, out = run(homes[name], repo)
             assert rc == 0 and "MISSING=0" in out, f"{name}:\n{out}"
         new = _read(os.path.join(homes["current"], ".claude", "settings.json"))
-        _same(new["hooks"]["PreToolUse"], [FOREIGN_PRE] + _gates(repo) + [_clew_gate(repo)],
+        _same(new["hooks"]["PreToolUse"],
+              [FOREIGN_PRE] + _gates(repo) + [_powershell_gate(repo), _clew_gate(repo)],
               "(a) the PreToolUse hooks the current step 10 wrote")
         want_old = dict(start, hooks=dict(start["hooks"], PreToolUse=[FOREIGN_PRE] + _gates(repo)))
         _same(_without_our_briefing(new, repo), want_old,
@@ -426,8 +434,13 @@ def rt1_the_step10_refactor_leaves_the_gates_exactly_as_shipped():
         after = _read(settings)
         cmds = [tuple(launch.entry_argv(h)) for g in after["hooks"]["PreToolUse"]
                 for h in g["hooks"]]
-        assert len(cmds) == len(set(cmds)) == 4, \
+        assert len(cmds) == len(set(cmds)) == 5, \
             f"(b) a gate was duplicated:\n{after}\n{len(cmds)} hooks: {_short(cmds, 130)}"
+        # (b) is how an install made before the PowerShell row existed gets it: the Read and
+        # Bash entries it registered stay as they are, and the new row is appended once.
+        _same(after["hooks"]["PreToolUse"],
+              [FOREIGN_PRE] + _gates(repo) + [_powershell_gate(repo), _clew_gate(repo)],
+              "(b) the PreToolUse hooks of a host that had registered the Read and Bash gates")
         _same(_without_our_briefing(after, repo), registered,
               "(b) the registered host's file, our briefing and clew gate taken out")
 

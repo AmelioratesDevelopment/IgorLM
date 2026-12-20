@@ -54,9 +54,9 @@ ENTRY = os.path.join(ROOT, "igorlm", "gates", "plugin_entry.py")
 GATES = os.path.join(ROOT, "igorlm", "gates")
 DOCTRINE = os.path.join(ROOT, "docs", "claude-instructions.md")
 DEAD = gate_stubs.free_port()
-GATE_HOOKS = ("read", "bash", "clew", "subagent")
-GATE_FILES = {"read": "read_gate.py", "bash": "bash_gate.py", "clew": "clew_gate.py",
-              "subagent": "subagent_brief.py"}
+GATE_HOOKS = ("read", "bash", "powershell", "clew", "subagent")
+GATE_FILES = {"read": "read_gate.py", "bash": "bash_gate.py", "powershell": "powershell_gate.py",
+              "clew": "clew_gate.py", "subagent": "subagent_brief.py"}
 SCRATCH = tempfile.mkdtemp(prefix="plugin-entry-")   # every temp dir below; removed at the end
 
 
@@ -287,6 +287,10 @@ def cases(work, big, indexed):
         ("bash", direct("bash"),
          {"session_id": "s-1", "tool_name": "Bash",
           "tool_input": {"command": 'grep -rn "clock_trust" components/'}, "cwd": work}, work),
+        ("powershell", direct("powershell"),      # the same sweep in the PowerShell tool
+         {"session_id": "s-1", "tool_name": "PowerShell",
+          "tool_input": {"command": "Get-ChildItem components -Recurse | "
+                                    "Select-String 'clock_trust'"}, "cwd": work}, work),
         ("clew", direct("clew"),
          {"session_id": "s-1", "tool_name": "mcp__plugin_clew_clew__dossier",
           "tool_input": {"subject": "power_mgr_tick"}, "cwd": os.path.join(indexed, "src"),

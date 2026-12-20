@@ -324,6 +324,44 @@ def unix_env_lets_pcre_run_and_slashed_paths_come_back_whole():
     assert tools.unix_env(base)["X"] == "1" and base == {"X": "1"}
 
 
+AWKWARD_ARGUMENTS = [
+    r"log\.error\(", r"x\*y", r'q\"r', "test_*", r"a\\b", "it's", "{a,b}", r"C:\dir\*.py", r"\[x\]",
+    "", "~", "~/x", "@test_a.py", "a b", 'say "hi"', "trail\\", "trail\\\\", 'q"', '"', "'",
+    "C:\\dir\\\\", 'C:\\a "b"\\ ', "D:", "c:rel", "line1\nline2", "tab\there", "ünï ¢ødé 日本",
+    "%s%d", "$HOME `x` $(y)", "a;b|c&d>e<f", "^caret^", "100%", "!bang!", "\\\\server\\share\\*",
+    "/c/x/*", "*", "?", "[a-z]", "(", ")", "{", "}", "\\\\", "\\", '\\"', '\\\\\\"',
+    'a\\"b c']
+
+
+def command_gives_a_unix_tool_exactly_the_arguments_given():
+    """command(argv) starts a program that receives argv[1:], each argument as it was given.
+    The Unix tools Git for Windows installs split their command line by rules of their own
+    when a Windows program starts them: left to Python's quoting they expand `test_*` to the
+    files it matches, split `{a,b}` in two, and drop quotes and the backslash before a
+    character (measured 2026-12-20). Every awkward argument here goes through this machine's
+    real `printf` and comes back byte for byte, in a directory holding files a pattern could
+    expand to; and a script reaches `bash -c` with its backslashes. A program that is no
+    such tool is given its list."""
+    printf, bash = tools.find("printf"), tools.bash()
+    assert printf and bash, (printf, bash)
+    with tempfile.TemporaryDirectory() as d:
+        for name in ("test_a.py", "test_b.py", "a", "b", "x"):
+            with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+                f.write("@file\n")
+        for arg in AWKWARD_ARGUMENTS:
+            r = subprocess.run(tools.command([printf, "%s", arg]), capture_output=True, cwd=d,
+                               timeout=WAIT_S, env=tools.unix_env())
+            assert r.stdout.decode("utf-8") == arg, (arg, r.stdout, r.stderr)
+        script = r"""printf '[%s]' 'a\\b' "c\\\\d" 'e\f' "q\"r" 'it'"'"'s' test_* '{a,b}' {a,b}"""
+        r = subprocess.run(tools.command([bash, "-c", script]), capture_output=True, cwd=d,
+                           timeout=WAIT_S)
+        assert r.stdout.decode("utf-8") == (r"""[a\\b][c\\d][e\f][q"r][it's][test_a.py][test_b.py]"""
+                                            "[{a,b}][a][b]"), (r.stdout, r.stderr)
+    assert tools.command([sys.executable, "-c", "pass"]) == [sys.executable, "-c", "pass"]
+    assert tools.command((os.path.join("no", "such", "program"), "x*")) == [
+        os.path.join("no", "such", "program"), "x*"]
+
+
 def library_env_puts_the_directory_first_and_mutates_nothing():
     """library_env(env, dir): `dir` is the first place the loader looks (LIBRARY_VAR), every
     other variable is kept, and the caller's mapping is not changed."""
@@ -594,6 +632,7 @@ TESTS = [a_program_is_found_by_name_and_started_by_path,
          bash_is_found_without_path,
          find_gives_a_grep_that_runs_and_nothing_for_no_tool,
          unix_env_lets_pcre_run_and_slashed_paths_come_back_whole,
+         command_gives_a_unix_tool_exactly_the_arguments_given,
          library_env_puts_the_directory_first_and_mutates_nothing,
          library_stem_reads_both_systems_names_the_same_way,
          killed_tells_a_stopped_process_from_one_that_exited,
