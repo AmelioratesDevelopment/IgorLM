@@ -60,21 +60,46 @@ FIXTURES = os.path.join(ROOT, "tests", "fixtures")
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
+import setup_tables  # noqa: E402
+import standin  # noqa: E402
 
 FILES = st.stage("igorlm-setup-actions-")
+if "USERPROFILE" in os.environ:        # Windows: `~` reads this; stage() moved HOME
+    os.environ["USERPROFILE"] = os.environ["HOME"]
 ENGINE_URL = st.closed_url()
 FILES.write_toml(st.toml_engine("local", ENGINE_URL, "qwen3.6-35b-a3b", budget=65536))
 _TMP = tempfile.mkdtemp(prefix="igorlm-setup-actions-")
 _NOWHERE = os.path.join(_TMP, "no-such-dir")
 FAKE_DIR = os.path.join(_TMP, "fake-lms")
-FAKE_LMS = os.path.join(FAKE_DIR, "lms")
-FAKE_SOURCE = '''#!{python}
+FAKE_SOURCE = '''
 """TM-S1 (APPROVED 2026-11-16): a fake `lms` on TM-2's pattern. Not LM Studio's output format:
 nothing parses the link verbs' text."""
 import json, os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state.json")
 args = sys.argv[1:]
+
+
+def nap(seconds):
+    """Sleep, as a slow `lms` would, for as long as what started this program lives. A
+    caller that gives up kills the program it started: on Linux that is this process; on
+    Windows it is the shim tests/standin.py puts in front of it (and a virtual
+    environment's python.exe stands between the shim and this process), and this process
+    would sleep on, hold the caller's pipes open and flip the state seconds after the caller
+    was told the verb did not run. So the sleep ends when its parent or grandparent does."""
+    if not seconds:
+        return
+    sys.path.insert(0, {root!r})
+    from igorlm.hostos import procs
+    parent = os.getppid()
+    above = [pid for pid in (parent, procs.parent(parent)) if pid]
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if not all(procs.alive(pid) for pid in above):
+            sys.exit(1)
+        time.sleep(0.05)
+
+
 with open(os.path.join(HERE, "argv.log"), "a") as f:
     f.write(json.dumps(args) + "\\n")
 try:
@@ -83,7 +108,7 @@ try:
 except (OSError, ValueError):
     state = {{"link": "on", "sleep": 0}}
 if args[:1] == ["link"] and args[1:2] in (["disable"], ["enable"]):
-    time.sleep(state.get("sleep", 0))
+    nap(state.get("sleep", 0))
     state["link"] = "on" if args[1] == "enable" else "off"
     with open(STATE, "w") as f:
         json.dump(state, f)
@@ -103,10 +128,9 @@ print("fake lms: not scripted: " + " ".join(args), file=sys.stderr)
 sys.exit(2)
 '''
 os.makedirs(FAKE_DIR)
-with open(FAKE_LMS, "w") as _f:
-    _f.write(FAKE_SOURCE.format(python=sys.executable,
-                                fixture=os.path.join(FIXTURES, "lms_ps_idle_remote.json")))
-os.chmod(FAKE_LMS, 0o755)
+# tests/standin.py: a program either system starts by its path (IGORLM_LMS is that path)
+FAKE_LMS = standin.program(FAKE_DIR, "lms", FAKE_SOURCE.format(
+    root=ROOT, fixture=os.path.join(FIXTURES, "lms_ps_idle_remote.json")))
 os.environ.update({
     "IGORLM_LMS": FAKE_LMS,
     "IGORLM_NVIDIA_SMI": os.path.join(_NOWHERE, "nvidia-smi"),
@@ -127,6 +151,7 @@ from igorlm import catalog_panel as cp  # noqa: E402
 from igorlm import lmstudio  # noqa: E402
 from igorlm import model_select as ms  # noqa: E402
 from igorlm import server  # noqa: E402
+from igorlm import service_control  # noqa: E402
 from igorlm import setup_check as sc  # noqa: E402
 try:
     from igorlm import setup_actions as sa  # noqa: E402
@@ -260,9 +285,15 @@ def lmstudio_home(**installs):
 
 # ---- T-S11: will_run, undo and the fingerprint (L4 settled) ---------------------------------
 def t_s11_a1_says_what_the_launcher_would_run_and_how_to_undo_it():
+    # launch-app: the service manager's own words for the run (`systemd-run --user
+    # --unit=igorlm-lmstudio` under systemd, a supervised run of that name on Windows)
+    transient = service_control.transient_text("igorlm-lmstudio")
+    assert transient == service_control.transient_text(lmstudio.UNIT)
+    assert service_control.transient_text("igorlm-lmstudio", platform="linux") == \
+        "systemd-run --user --unit=igorlm-lmstudio"
     for plan, want in (("server-start", f"{LMS} server start"),
                        ("daemon-up", f"{LMS} daemon up"),
-                       ("launch-app", "systemd-run --user --unit=igorlm-lmstudio")):
+                       ("launch-app", transient)):
         f = facts(plan=plan, kind="llmster" if plan == "daemon-up" else "desktop-app")
         fix = act_fix(evaluate(f), sa.START_SERVER)
         assert fix and want in fix["will_run"], (plan, fix)
@@ -515,6 +546,32 @@ def _link_panel(state_dir):
                     state_dir=lambda: state_dir)
 
 
+def _fresh(panel):
+    """`fresh` for setup_actions.run(): the Panel's own fresh checklist, with every fix row
+    shown (tests/setup_tables.py). The LM Link actions are S9's fix, and on a system whose
+    S9 row is still a draft the Panel's own checklist offers none: there the first read
+    also says so (`_no_link_action_where_s9_is_a_draft`)."""
+    return setup_tables.EveryFix(panel).fresh_checklist
+
+
+def _no_link_action_where_s9_is_a_draft(panel):
+    """On the system's own table: S9 warns either way; where its row is a draft no action is
+    shown, and a confirmation of A2 is refused `not-offered` with no port called (the ports
+    are None), journaled in a state directory of its own."""
+    native = panel.fresh_checklist(write=False)
+    s9 = by_id(native)["S9"]
+    assert s9["status"] == "warn", s9
+    if setup_tables.shows(native, "S9"):
+        assert s9["fix"]["action"] == "A2", s9
+        return
+    assert s9["fix"] is None, "a draft row is never shown"
+    with state_tree() as apart:
+        out = sa.run("A2", "anything", none_ports(apart), sa.CLI,
+                     lambda: panel.fresh_checklist(write=False))
+        assert out["outcome"] == sa.REFUSED and out["why"] == "not-offered", out
+        assert [ln["outcome"] for ln in journal(apart)] == ["refused:not-offered"]
+
+
 def _link_ports(state_dir, timeout_s=sa.LINK_TIMEOUT_S if sa else 30):
     return sa.Ports(ensure_lmstudio=None, lms=lambda *a, timeout: server._lms(*a,
                                                                              timeout=timeout),
@@ -526,7 +583,8 @@ def tm_s1_link_off_then_on_through_run_flips_the_re_read_fact():
     fake.reset("on")
     with state_tree() as d:
         panel = _link_panel(d)
-        fresh = lambda: panel.fresh_checklist(write=False)   # noqa: E731
+        _no_link_action_where_s9_is_a_draft(panel)
+        fresh = lambda: _fresh(panel)(write=False)   # noqa: E731
         before = fresh()
         s9 = by_id(before)["S9"]
         assert s9["status"] == "warn" and s9["fix"]["action"] == "A2", s9
@@ -557,7 +615,7 @@ def ec_s11_the_lms_port_timing_out_is_journaled_and_re_evaluated():
     fake.reset("on", sleep=5)
     with state_tree() as d:
         panel = _link_panel(d)
-        fresh = lambda: panel.fresh_checklist(write=False)   # noqa: E731
+        fresh = lambda: _fresh(panel)(write=False)   # noqa: E731
         fix = by_id(fresh())["S9"]["fix"]
         t0 = time.monotonic()
         out = sa.run("A2", fix["fingerprint"], _link_ports(d, timeout_s=1), sa.CLI, fresh)
@@ -622,7 +680,7 @@ def rtm01_an_lm_link_engine_keeps_s9_ok_and_a2_refused_end_to_end():
             rows = {r["name"]: r for r in panel.facts()["setup"]["engines"]}
             assert rows["peer1"]["location"] == f"link:{PEER_DEVICE}", rows
             assert rows["local"]["location"] == "local", rows
-            fresh = lambda: panel.fresh_checklist(write=False)   # noqa: E731
+            fresh = lambda: _fresh(panel)(write=False)   # noqa: E731
             s9 = by_id(fresh())["S9"]
             assert s9["status"] == "ok" and s9["fix"] is None, s9
             assert s9["detail"] == "LM Link is on: IgorLM uses it for Home box", s9
