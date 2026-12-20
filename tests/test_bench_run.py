@@ -591,7 +591,11 @@ def rt_b2_without_git_the_clew_target_is_a_reason_never_a_crash():
         os.makedirs(empty)
         code = ("import sys; sys.path.insert(0, sys.argv[1]); from igorlm import bench_run; "
                 "print(bench_run.ensure_clew_repo(sys.argv[2], sys.argv[3]))")
-        env = {"PATH": empty, "HOME": os.environ["HOME"], "LANG": "C.UTF-8"}
+        # An environment with no git in it, and what this system gives every process
+        # (fx.SYSTEM_VARS; none on Linux): without SYSTEMROOT a Windows Python cannot even
+        # import ssl ("[SSL] unknown error" on the hosted runner's 3.13).
+        env = {**{k: os.environ[k] for k in fx.SYSTEM_VARS if k in os.environ},
+               "PATH": empty, "HOME": os.environ["HOME"], "LANG": "C.UTF-8"}
         r = subprocess.run([sys.executable, "-I", "-c", code, fx.ROOT, relay, ws.corpus],
                            capture_output=True, text=True, env=env, timeout=60)
         assert r.returncode == 0, r.stderr
