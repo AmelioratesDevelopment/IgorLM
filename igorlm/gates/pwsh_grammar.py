@@ -1001,8 +1001,8 @@ def facts(cmd, cwd, native=None):
     for stages, here in located:
         try:
             view = _pipeline_view(stages, here)
-        except ValueError:                               # a (group) that does not balance
-            view = None
+        except (ValueError, RecursionError):             # a (group) that does not balance,
+            view = None                                  # or hundreds of them nested
         if view:
             yield view_policy.View(view[0], view[1], _source(stages))
     is_bounded = bounded(lines)

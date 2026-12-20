@@ -24,7 +24,8 @@ reads both shells with ONE policy: a parser per shell produces the same facts
   P-6        the run_and_digest script a PowerShell test run is redirected to is bash (that
              tool runs bash), with the arguments as typed;
   P-7        latency: the PowerShell path costs what the Bash path costs (printed; judged
-             as a difference, so a loaded machine does not fail it).
+             against the Bash path's own time in the same run, so a loaded machine, which
+             slows both, does not fail it).
 
 The gate is started as Claude Code starts it on the system the suite runs on
 (tests/gate_stubs.py hook_argv). The daemon and the balancer are tests/gate_stubs.py's
@@ -445,6 +446,7 @@ def g8_no_input_makes_it_raise():
         "| gc a.py", "gc\ta.py\r\n", "gc a.py\x00", "gc \u00e9\u4e2d.py", "findstr", "findstr /s",
         "findstr /c:", "findstr /s /c: *", "rg", "grep -r", "git", "git log |", "cd", "cd;gc a",
         "pushd;popd;popd;gc a.py", "more", "sed", "head", "awk", "x" * 5000, "(" * 200,
+        "(" * 3000 + "gc a.py" + ")" * 3000, "{" * 3000 + "}" * 3000,
         "gc " + "a.py | select -First 5 | " * 50 + "select -First 1",
     ]
     for seed in seeds:
@@ -735,8 +737,12 @@ def p6_a_noisy_powershell_command_is_handed_over_as_a_bash_script():
 
 def p7_the_powershell_path_costs_what_the_bash_path_costs():
     """P-7: 20 runs each, interleaved, of the gate as registered for each tool, on a view it
-    must read a file for and then allow (IgorLM down). Printed; judged as the difference of
-    the medians, so a loaded machine, which slows both, does not fail it."""
+    must read a file for and then allow (IgorLM down). Printed, and judged against the Bash
+    path measured in the same run: at most a quarter more plus 15 ms. (Measured on a quiet
+    workstation: the same to within 2 ms with Python's bytecode cache, as an install has it;
+    about 5 ms more where the cache is off, as in this suite's runs, since the parser is
+    then compiled on every call.) A machine under load slows both paths alike, so it does
+    not fail this; an import that does not belong on the path does."""
     times = {BASH: [], POWERSHELL: []}
     commands = {BASH: "sed -n '100,400p' big.c",
                 POWERSHELL: "Get-Content big.c | Select-Object -Skip 99 -First 301"}
@@ -748,7 +754,7 @@ def p7_the_powershell_path_costs_what_the_bash_path_costs():
             assert text == ""
     med = {tool: statistics.median(ms) for tool, ms in times.items()}
     print(f"  P-7: median Bash {med[BASH]:.1f} ms, PowerShell {med[POWERSHELL]:.1f} ms")
-    assert med[POWERSHELL] - med[BASH] <= gate_stubs.budget_ms(25), med
+    assert med[POWERSHELL] <= med[BASH] * 1.25 + gate_stubs.budget_ms(15), med
 
 
 TESTS = [g1_the_syntax_it_reads, g2_views_and_the_lines_they_select,
