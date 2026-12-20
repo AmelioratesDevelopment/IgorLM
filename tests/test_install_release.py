@@ -383,7 +383,7 @@ def rt2_check_from_a_checkout_is_unchanged():
 # something already answers on :1235 (a running IgorLM, as RT-2's scratch HOME holds no balancer
 # unit). Its ending said "every tool except describe_image will fail" and now says which calls
 # fail; tests/test_install_check.py pins the new wording against the server's call graph.
-# Two more with the installer's move to Python: jq is no prerequisite any more (Python reads
+# Three more since. With the installer's move to Python: jq is no prerequisite any more (Python reads
 # LM Studio's listings itself), and when LM Studio is missing the line that says so is
 # followed by where to get it and what to run (catalog.install_guidance(), the text `igorlmctl
 # setup` shows; the installer never installs LM Studio, so it has to say this exactly).
@@ -393,6 +393,9 @@ CHANGED_ON_PURPOSE: tuple[re.Pattern[str], ...] = (
     re.compile(r"^      (Download LM Studio from |  curl -fsSL https://lmstudio\.ai/|Then add "
                r"lms to your PATH with:|  ~/\.lmstudio/bin/lms bootstrap|You need to run LM "
                r"Studio at least once)"),
+    # the hook table's fifth row (the shell gate for Claude Code's PowerShell tool), which the
+    # reference commit's table did not have: one more line in step 10
+    re.compile(r"PowerShell gate hook "),
 )
 
 
