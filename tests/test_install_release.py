@@ -60,6 +60,7 @@ this suite's real venv (release_install_fixture).
 
 Run: <venv>/bin/python tests/test_install_release.py
 """
+import contextlib
 import glob
 import http.server
 import inspect
@@ -102,6 +103,16 @@ LINK_NAME = launchers.CTL_NAME               # igorlmctl (igorlmctl.cmd on Windo
 LINK_WORD = hostinstall.LINK_WORD            # symlink (launcher on Windows)
 
 
+@contextlib.contextmanager
+def _sandbox():
+    """A temp folder for one case, named by its real path. The installer names the tree it
+    runs from by its real path, and a temp folder can be spelled another way (a hosted
+    Windows runner's is its short name, RUNNER~1): one spelling, so that the paths a case
+    builds are the paths the installer prints."""
+    with tempfile.TemporaryDirectory() as tmp:
+        yield os.path.realpath(tmp)
+
+
 def _read(path: str) -> str:
     with open(path, encoding="utf-8") as f:
         return f.read()
@@ -131,7 +142,7 @@ def _link_current(app: str, version: str) -> None:
 
 
 def t24_refresh_through_current_registers_the_stable_root():
-    with tempfile.TemporaryDirectory() as tmp:
+    with _sandbox() as tmp:
         home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
         os.makedirs(os.path.join(home, ".claude"))
         with open(os.path.join(home, ".claude", "settings.json"), "w") as f:
@@ -176,7 +187,7 @@ def t24_refresh_beside_another_root_needs_force():
     if not UNIT_FILES:
         raise fx.Skip("the collision staged here is a unit FILE of another root; where a unit "
                       "is a scheduled task tests/test_hostos_install.py stages a real one")
-    with tempfile.TemporaryDirectory() as tmp:
+    with _sandbox() as tmp:
         home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
         other = os.path.join(tmp, "IgorLM-checkout")
         units = os.path.join(home, ".config", "systemd", "user")
@@ -223,7 +234,7 @@ def t24w_refresh_registers_real_tasks_on_the_stable_root():
     daemon, balancer = names["IGORLM_DAEMON_UNIT"], names["IGORLM_BALANCER_UNIT"]
     saved = {k: os.environ.get(k) for k in (*names, "IGORLM_SERVICE_DIR")}
     try:
-        with tempfile.TemporaryDirectory() as tmp:
+        with _sandbox() as tmp:
             tmp = os.path.realpath(tmp)
             home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
             os.makedirs(home)
@@ -269,7 +280,7 @@ def t24w_refresh_registers_real_tasks_on_the_stable_root():
 
 
 def t27_check_from_an_extracted_release_says_it_would_adopt_it():
-    with tempfile.TemporaryDirectory() as tmp:
+    with _sandbox() as tmp:
         home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
         os.makedirs(home)
         extracted = rif.release_tree(os.path.join(tmp, "Downloads", "igorlm-0.9.9"), "0.9.9")
@@ -297,7 +308,7 @@ def t27_a_real_run_adopts_first_and_registers_nothing_when_that_fails():
     the installer says the folder was not adopted, exits 1, starts no step and registers
     nothing in the home; `current` is never pointed at the half-made version. (The flag is
     --claude-only, so even an adoption that went through would start no service.)"""
-    with tempfile.TemporaryDirectory() as tmp:
+    with _sandbox() as tmp:
         tmp = os.path.realpath(tmp)
         home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
         os.makedirs(home)
@@ -326,7 +337,7 @@ def t27_a_real_run_adopts_first_and_registers_nothing_when_that_fails():
 def t27_adopting_beside_a_running_git_install_is_refused():
     """A host whose install pointer names an existing checkout moves with `igorlmctl migrate
     --to-release`; adopting a zip beside it would register every gate twice."""
-    with tempfile.TemporaryDirectory() as tmp:
+    with _sandbox() as tmp:
         home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
         checkout = os.path.join(tmp, "IgorLM")
         os.makedirs(checkout)
@@ -361,7 +372,7 @@ def rt2_check_from_a_checkout_is_unchanged():
     if _git("cat-file", "-e", BASE_COMMIT + "^{commit}").returncode != 0:
         raise fx.Skip(f"{BASE_COMMIT} is not in this clone's history (a shallow clone, or a "
                       "repository that starts after it)")
-    with tempfile.TemporaryDirectory() as tmp:
+    with _sandbox() as tmp:
         home, tree = os.path.join(tmp, "home"), os.path.join(tmp, "IgorLM")
         os.makedirs(home)
         os.makedirs(tree)
@@ -443,7 +454,7 @@ def _stale_link_setup(tmp: str) -> tuple[str, str, str, str]:
 
 
 def rt12_refresh_replaces_a_stale_link_with_the_current_one() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with _sandbox() as tmp:
         home, app, current, link = _stale_link_setup(os.path.realpath(tmp))
         was = _link_text(link)
         script = os.path.join(current, "install.sh")
@@ -461,7 +472,7 @@ def rt12_refresh_replaces_a_stale_link_with_the_current_one() -> None:
 
 
 def rt13_a_link_to_another_program_is_still_a_collision() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
+    with _sandbox() as tmp:
         tmp = os.path.realpath(tmp)
         home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
         other = ctl_link.target(os.path.join(tmp, "other"))
@@ -486,7 +497,7 @@ def rt14_a_claimed_tree_is_still_a_collision() -> None:
             print("  (the unit that claims the tree is staged as a unit FILE: not run where a "
                   "unit is a scheduled task)")
             continue
-        with tempfile.TemporaryDirectory() as tmp:
+        with _sandbox() as tmp:
             home, app, current, link = _stale_link_setup(os.path.realpath(tmp))
             old = os.path.dirname(os.path.dirname(_link_text(link)))
             if case == "pointer":
@@ -510,7 +521,7 @@ def rt14_a_claimed_tree_is_still_a_collision() -> None:
 
 def rt15_a_dangling_link_is_replaced() -> None:
     """EC-9: the old checkout was deleted."""
-    with tempfile.TemporaryDirectory() as tmp:
+    with _sandbox() as tmp:
         tmp = os.path.realpath(tmp)
         home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
         link = _ctl_link(home, ctl_link.target(os.path.join(tmp, "deleted-checkout")))
@@ -528,7 +539,7 @@ BALANCER_LINE = "igorlm-balancer.service's interpreter"
 
 
 def _check_with_balancer_python(interpreter: str) -> str:
-    with tempfile.TemporaryDirectory() as tmp:
+    with _sandbox() as tmp:
         home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
         os.makedirs(home)
         current = rif.release_app(app, "0.9.9")
@@ -556,7 +567,7 @@ def tb16b_a_missing_balancer_python_is_named() -> None:
 def tb16c_a_real_run_refuses_without_it() -> None:
     """OD-2 = yes: a real run (here --refresh, the only real run a test may make) stops at
     step 1 when the balancer's interpreter is unusable."""
-    with tempfile.TemporaryDirectory() as tmp:
+    with _sandbox() as tmp:
         home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
         os.makedirs(home)
         current = rif.release_app(app, "0.9.9")
@@ -726,7 +737,7 @@ def rtm02_local_copy_writes_the_chat_model_needs_phase_d() -> None:
     M and N, says ok, and never says "not reachable" or "before first use"."""
     server, url = _serve()
     try:
-        with tempfile.TemporaryDirectory() as tmp:
+        with _sandbox() as tmp:
             rows = [_lms_row(RTM02_MODEL, None), _lms_row(RTM02_MODEL, LINK_DEVICE)]
             r, written, calls = _steps_1_to_5(os.path.realpath(tmp), rows, url)
     finally:
@@ -750,7 +761,7 @@ def rtm02_lm_link_only_says_the_model_is_not_here_needs_phase_d() -> None:
     LM Studio naming M, and the todo says the model is not on this machine yet."""
     server, url = _serve()
     try:
-        with tempfile.TemporaryDirectory() as tmp:
+        with _sandbox() as tmp:
             rows = [_lms_row(RTM02_MODEL, LINK_DEVICE)]
             r, written, calls = _steps_1_to_5(os.path.realpath(tmp), rows, url)
     finally:
@@ -765,7 +776,7 @@ def rtm02_lm_link_only_says_the_model_is_not_here_needs_phase_d() -> None:
 
 def rtm02_unreachable_still_writes_and_says_start_it_needs_phase_d() -> None:
     """Exit 3: LM Studio does not answer: the same config is written, as a todo."""
-    with tempfile.TemporaryDirectory() as tmp:
+    with _sandbox() as tmp:
         url = f"http://127.0.0.1:{_closed_port()}"
         rows = [_lms_row(RTM02_MODEL, None)]
         r, written, calls = _steps_1_to_5(os.path.realpath(tmp), rows, url)
@@ -788,7 +799,7 @@ def rtm02_an_error_is_a_failure_and_writes_nothing() -> None:
             f.write("not a directory\n")
     server, url = _serve()
     try:
-        with tempfile.TemporaryDirectory() as tmp:
+        with _sandbox() as tmp:
             rows = [_lms_row(RTM02_MODEL, None)]
             r, written, _ = _steps_1_to_5(os.path.realpath(tmp), rows, url, block_config_dir)
     finally:
