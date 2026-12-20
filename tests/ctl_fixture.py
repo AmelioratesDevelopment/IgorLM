@@ -25,6 +25,8 @@ user does, through the launcher of the system it runs on:
                              variable that names a place under the home, the services
                              switched off, nothing opened on the desktop, throwaway unit
                              names; `more` overrides (None removes a variable)
+    dir_link(target, link)   a link to a directory, as this system makes one
+    venv_link(tree)          <tree>/.venv -> the environment this suite runs in
     release_tree(dest, v)    a release tree the command runs from (deploy + RELEASE.json)
     release_app(app, v)      <app>/versions/<v> and <app>/current -> it, as the layout
                              module links them; returns <app>/current
@@ -191,9 +193,29 @@ def link(home, target):
     return path
 
 
+# RELEASE.json as tools/release/release.py writes it (tests/release_install_fixture.py
+# release_json has the same fields).
 RELEASE_JSON = ('{{"schema": 1, "product": "igorlm", "version": "{version}", "commit": '
-                '"0000000000000000000000000000000000000000", "state_schema": 1, '
-                '"requires_python": "3.11", "channel": "pilot"}}\n')
+                '"0000000000000000000000000000000000000000", "built_at": '
+                '"2026-11-23T12:00:00Z", "state_schema": 1, "requires_python": "3.11", '
+                '"lock_sha256": "' + "0" * 64 + '", "channel": "pilot", '
+                '"channel_source": "forgejo", "channel_url": "https://git.example/o/r"}}\n')
+
+
+def dir_link(target, link):
+    """Make `link` a link to the directory `target`, as this system links a directory: a
+    symbolic link, or a directory junction where symbolic links need a privilege."""
+    if WINDOWS:
+        import _winapi
+        _winapi.CreateJunction(os.path.abspath(target), link)
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+def venv_link(tree):
+    """Give the tree a `.venv` that is the environment this suite runs in (a link to it:
+    building one per test from PyPI would take minutes and need the network)."""
+    dir_link(sys.prefix, os.path.join(tree, ".venv"))
 
 
 def release_tree(dest, version, *more):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""bin/igorlmctl on a release install, and its migrate command (feature_release_updates FR-11,
+"""igorlmctl on a release install, and its migrate command (feature_release_updates FR-11,
 FR-12, FR-15; Task 3.2).
 
 Pinned:
@@ -17,8 +17,9 @@ Pinned:
           refused (already a release);
   * RT-1  the git path is the existing suite tests/test_igorlmctl_update.py, unchanged.
 
-MOCKING (RULE 5): none. The real igorlmctl and the real release client run in scratch
-directories (release_install_fixture); no service is started or stopped.
+MOCKING (RULE 5): none. The real igorlmctl (igorlm/ctl.py behind this system's launcher and
+the user's link to it, tests/ctl_fixture.py) and the real release client run in scratch
+directories; no service is started or stopped.
 
 Run: <venv>/bin/python tests/test_igorlmctl_release.py
 """
@@ -29,28 +30,29 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_fixture as fx  # noqa: E402
-import release_install_fixture as rif  # noqa: E402
+import ctl_fixture  # noqa: E402
 
-ROOT = rif.ROOT
+ROOT = ctl_fixture.ROOT
+from igorlm import ctl_link  # noqa: E402
 
 
 def ctl(script: str, home: str, *args: str, **env: str) -> tuple[int, str]:
-    e = rif.installer_env(home, **env)
-    os.makedirs(home, exist_ok=True)
-    r = subprocess.run([script, *args], capture_output=True, text=True, timeout=120, env=e,
+    """`igorlmctl args` of the tree, launcher or link `script`, with the scratch `home`."""
+    r = subprocess.run(ctl_fixture.argv(script, *args), capture_output=True, text=True,
+                       encoding="utf-8", timeout=120, env=ctl_fixture.env(home, **env),
                        stdin=subprocess.DEVNULL, cwd=home)
     return r.returncode, r.stdout + r.stderr
 
 
 class Release:
-    """<app>/current (a real release tree) reached through ~/.local/bin/igorlmctl."""
+    """<app>/current (a real release tree: the whole package, a RELEASE.json and a venv)
+    reached through the user's igorlmctl link, ~/.local/bin/igorlmctl -> <app>/current's."""
 
     def __init__(self, tmp: str) -> None:
         self.home, self.app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
-        self.current = rif.release_app(self.app, "0.9.9")
-        os.makedirs(os.path.join(self.home, ".local", "bin"))
-        self.ctl = os.path.join(self.home, ".local", "bin", "igorlmctl")
-        os.symlink(os.path.join(self.current, "bin", "igorlmctl"), self.ctl)
+        self.current = ctl_fixture.release_app(self.app, "0.9.9", "igorlm")
+        ctl_fixture.venv_link(os.path.join(self.app, "versions", "0.9.9"))
+        self.ctl = ctl_fixture.link(self.home, ctl_link.target(self.current))
 
     def run(self, *args: str) -> tuple[int, str]:
         return ctl(self.ctl, self.home, *args, IGORLM_APP_DIR=self.app,
@@ -87,11 +89,10 @@ def t22_update_on_a_release_install_is_the_release_client():
 def t22_rollback_and_release_are_refused_on_a_checkout():
     with tempfile.TemporaryDirectory() as tmp:
         work, home = os.path.join(tmp, "IgorLM"), os.path.join(tmp, "home")
-        rif.copy_runtime(work)
+        ctl_fixture.deploy(work)
         os.makedirs(os.path.join(work, ".git"))
-        script = os.path.join(work, "bin", "igorlmctl")
         for args in (("rollback",), ("release", "status")):
-            code, out = ctl(script, home, *args)
+            code, out = ctl(work, home, *args)
             assert code == 2 and "git" in out, (args, code, out)
 
 
@@ -99,13 +100,13 @@ def t28_migrate_needs_a_confirmation_and_a_checkout():
     with tempfile.TemporaryDirectory() as tmp:
         work, home = os.path.join(tmp, "IgorLM"), os.path.join(tmp, "home")
         app = os.path.join(tmp, "app")
-        rif.copy_runtime(work)
+        ctl_fixture.deploy(work, "igorlm")
         os.makedirs(os.path.join(work, ".git"))
-        os.symlink(sys.prefix, os.path.join(work, ".venv"))
-        code, out = ctl(os.path.join(work, "bin", "igorlmctl"), home, "migrate",
-                        "--to-release", "--channel", "pilot", IGORLM_APP_DIR=app)
+        ctl_fixture.venv_link(work)
+        code, out = ctl(work, home, "migrate", "--to-release", "--channel", "pilot",
+                        IGORLM_APP_DIR=app)
         assert code == 2 and "--yes" in out, (code, out)
-        assert not os.path.exists(os.path.join(app, "current")), "installed without a confirm"
+        assert not os.path.lexists(os.path.join(app, "current")), "installed without a confirm"
         rel = Release(tmp)
         code, out = rel.run("migrate", "--to-release", "--yes")
         assert code == 2 and "already a release install" in out, (code, out)
