@@ -90,7 +90,7 @@ except ImportError as _exc:                    # the red phase: every C3 test fa
     print(f"bench_session_client not importable: {_exc}")
     bsc = None
 
-CTL = os.path.join(fx.ROOT, "bin", "igorlmctl")
+import ctl_fixture  # noqa: E402
 # Nothing in this suite may reach a live service: the daemon port (the session route), LM Studio,
 # the balancer, lms and nvidia-smi are a closed port or a missing binary unless a test points
 # the daemon port at its own in-test stand-in (TM-C2).
@@ -218,11 +218,12 @@ def t_list_shows_runs_newest_first():
 
 
 def t_igorlmctl_dispatches_bench_to_bench_cli():
-    with open(CTL) as f:
+    with open(ctl_fixture.SOURCE, encoding="utf-8") as f:
         text = f.read()
-    assert "bench)" in text and "igorlm.bench_cli" in text, "the dispatch line"
-    assert text.index("catalog)   shift;") < text.index("bench)"), "it follows catalog)"
-    assert "igorlmctl bench" in text.split("set -")[0] or "igorlmctl bench" in text
+    line = '    "bench": lambda tree, words: module_run(tree, "bench_cli", *words),'
+    assert line in text, "the dispatch entry"
+    assert text.index('    "catalog": lambda') < text.index(line), "it follows catalog"
+    assert "  igorlmctl bench " in ctl_fixture.help_text(), "listed in --help"
     tree = fx.fake_home()
     try:
         env = dict(os.environ, **fx.home_vars(tree))

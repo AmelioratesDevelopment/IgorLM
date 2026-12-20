@@ -16,7 +16,7 @@ self=$(readlink -f "$0") && here=$(cd "$(dirname "$self")/.." && pwd) || {
 py=python3
 command -v python3 >/dev/null 2>&1 || py=python
 command -v "$py" >/dev/null 2>&1 || {
-    echo "igorlm-describe: Python 3.11 or newer is needed, and neither python3 nor python is on PATH (Ubuntu: sudo apt install python3)" >&2
+    echo "igorlm-describe: Python 3.11 or newer is needed, and neither python3 nor python is on PATH (on Ubuntu it is the package python3)" >&2
     exit 127
 }
 exec "$py" "$here/igorlm/describe.py" "$@"

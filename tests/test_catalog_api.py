@@ -67,6 +67,7 @@ FIXTURES = os.path.join(ROOT, "tests", "fixtures")
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
+import ctl_fixture  # noqa: E402
 import sparse_file  # noqa: E402
 import catalog_candidate  # noqa: E402
 
@@ -567,7 +568,6 @@ def nfr2_a_failed_gpu_read_is_retried_a_good_one_kept():
 # ---- Phase 3, slice 3a: the install routes, the card's Install/Verify, the CLI ----------------
 INSTALL, DISMISS, STOP = ("/settings/api/catalog/install", "/settings/api/catalog/dismiss",
                           "/settings/api/catalog/stop")
-CTL = os.path.join(ROOT, "bin", "igorlmctl")
 
 
 def token():
@@ -630,8 +630,8 @@ def t22_the_new_routes_join_routes_and_the_guard():
 
 def _cli(*args, port=None):
     env = dict(os.environ, IGORLM_DAEMON_PORT=str(port or DAEMON.port))
-    return subprocess.run([CTL, "catalog", *args], cwd=ROOT, env=env, capture_output=True,
-                          text=True, timeout=60)
+    return subprocess.run(ctl_fixture.argv(ROOT, "catalog", *args), cwd=ROOT, env=env,
+                          capture_output=True, text=True, timeout=60)
 
 
 def _guard_refusals():

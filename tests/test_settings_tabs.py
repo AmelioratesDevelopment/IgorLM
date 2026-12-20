@@ -46,6 +46,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
+import ctl_fixture  # noqa: E402
 
 # Nothing here saves a selection, but the model_select CLI runs as a child: it and this process
 # see a closed port as the balancer, never the live :1235 (multi_engine T-39).
@@ -486,7 +487,7 @@ def t13_the_url_command_deep_links_a_panel():
 
 
 def t13_igorlmctl_settings_passes_the_panel():
-    r = subprocess.run([os.path.join(ROOT, "bin", "igorlmctl"), "settings", "lmstudio"],
+    r = subprocess.run(ctl_fixture.argv(ROOT, "settings", "lmstudio"),
                        cwd=ROOT, env=_quiet_env(), capture_output=True, text=True, timeout=60)
     out = r.stdout + r.stderr
     assert r.returncode == 0 and "http://127.0.0.1:45999/settings#lmstudio" in out, (r, out)

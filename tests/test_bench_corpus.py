@@ -44,6 +44,8 @@ from igorlm import bench_corpus as bc  # noqa: E402
 from igorlm import bench_grade as bg  # noqa: E402
 from igorlm import bench_stage  # noqa: E402
 from igorlm.hostos import tools as hosttools  # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import ctl_fixture  # noqa: E402
 
 FIXTURE = os.path.join(ROOT, "tests", "fixtures", "bench", "mini")
 SHIPPED = os.path.join(ROOT, "igorlm", "bench_corpus")
@@ -527,8 +529,7 @@ def _run_check(argv, base):
 
 def t6_corpus_check_verb_passes_clean_and_fails_on_a_planted_secret():
     module = [sys.executable, "-m", "igorlm.bench_corpus", "check"]
-    ctl = [hosttools.bash() or "bash", hosttools.slashed(os.path.join(ROOT, "bin", "igorlmctl")),
-           "bench", "corpus", "check"]
+    ctl = ctl_fixture.argv(ROOT, "bench", "corpus", "check")
     p = _run_check(module, None)
     assert p.returncode == 0 and "0.1" in p.stdout, (p.stdout, p.stderr)
     p = _run_check(ctl, None)

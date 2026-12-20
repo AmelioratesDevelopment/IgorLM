@@ -167,5 +167,6 @@ def main(argv):
 
 
 if __name__ == "__main__":
-    _venv_rerun()
+    if sys.argv[1:] and sys.argv[1] not in ("-h", "--help"):
+        _venv_rerun()        # only a run that will describe needs the venv's packages
     sys.exit(main(sys.argv[1:]))
