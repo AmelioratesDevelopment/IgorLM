@@ -300,7 +300,12 @@ def rt_s6_the_mark_is_written_before_any_byte_is_verified():
     try:
         r.start(GEMMA_ID, screening=True)
         assert until(lambda: (r.job() or {}).get("state") == cj.VERIFYING), r.job()
-        assert set(s.marks()) == {GEMMA_ID}, "marked while the file is still being checked"
+        # The job reads "verifying" a moment before _verify() writes the mark (the mark is its
+        # first act, before any hashing), so the mark is waited for; the gate still holds the
+        # hasher, which is what "before any byte is verified" means. Seen on a slow Windows
+        # machine, where the mark's atomic write takes longer than the test's next line.
+        assert until(lambda: set(s.marks()) == {GEMMA_ID}), \
+            "marked while the file is still being checked"
         assert catalog.read_hash_cache(s.state) == {}, "nothing is verified yet"
     finally:
         gate.set()

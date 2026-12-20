@@ -319,6 +319,9 @@ def run_pending(suites: list[Path], venv: Venv | None, env: dict[str, str]) -> i
     print(f"pending suites: {len(suites)} listed, {len(passing)} pass now")
     if passing:
         print(f"REMOVE FROM tests/{PENDING_FILE}: {', '.join(passing)}")
+        if env.get(ACTIONS_ENV) == "true":      # readable without the log (see annotation())
+            print(f"::warning title={len(passing)} pending suites pass on this machine::"
+                  + ", ".join(passing))
         return EXIT_FAILED
     print("NO PENDING SUITE PASSES YET")
     return EXIT_PASSED
