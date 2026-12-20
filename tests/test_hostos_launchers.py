@@ -10,6 +10,11 @@ Pinned:
     system's naming, and script_argv(): an argument vector that really starts the tree's
     own scripts (bin/igorlmctl answers `headless`-style read-only verbs through it), None
     for a script that is not there;
+  * typed(): the command line a person pastes to start a tree's script with some option
+    words. Typed into each shell this system has (sh; cmd and both PowerShells), it starts
+    that launcher with exactly those words: from a plain folder, where it is the launcher's
+    own path and the words, from a folder with a space in its name, from one with `&` and
+    brackets, and from one with an apostrophe;
   * python_utf8(): a Python started with the environment it returns writes "—" and "⚠" to
     a pipe as UTF-8, from an environment that names no encoding at all; a PYTHONUTF8 the
     user set is left as it is;
@@ -44,7 +49,9 @@ MOCKING (RULE 5): none.
 
 Run: python3 tests/test_hostos_launchers.py
 """
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -54,6 +61,7 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import bench_fixture as fx  # noqa: E402
 import ctl_fixture  # noqa: E402
+import standin  # noqa: E402
 from igorlm import service_control  # noqa: E402
 from igorlm.hostos import launchers  # noqa: E402
 from igorlm.hostos import terminal  # noqa: E402
@@ -90,6 +98,53 @@ def t01_a_trees_launchers_are_named_and_started_as_this_system_does():
                            env=ctl_fixture.env(home))
     assert r.returncode == 0 and "igorlmctl start|stop|restart" in r.stdout, (r.stdout, r.stderr)
     assert launchers.script_argv(os.path.join(ROOT, "bin", "no-such-script.sh")) is None
+
+
+# A launcher that records the arguments it was started with, beside itself.
+RECORDS_ARGS = ("import json, sys\n"
+                "with open(__file__ + '.args', 'w', encoding='utf-8') as f:\n"
+                "    json.dump(sys.argv[1:], f)\n")
+
+
+def _shells():
+    """{name: argv prefix that runs one command line} for every shell a person types into
+    on this system: cmd and PowerShell where there is a cmd.exe, else sh."""
+    comspec = os.environ.get("COMSPEC")
+    if comspec and os.path.isfile(comspec):
+        shells = {"cmd": None}                          # subprocess's own shell=True
+        for name in ("powershell", "pwsh"):
+            found = shutil.which(name)
+            if found:
+                shells[name] = [found, "-NoProfile", "-NonInteractive", "-Command"]
+        return shells
+    return {"sh": ["sh", "-c"]}
+
+
+@in_tmp
+def t01c_the_typed_command_starts_the_launcher_in_every_shell(tmp):
+    shells = _shells()
+    assert shells, "no shell to type into"
+    for folder in ("plain", "Application Support", "R&D (new)", "O'Brien"):
+        os.makedirs(os.path.join(tmp, folder))
+        script = os.path.join(tmp, folder, "install")
+        launcher = standin.program(os.path.dirname(script), "install", RECORDS_ARGS)
+        assert launcher == launchers.script(script), "the stand-in is this script's launcher"
+        line = launchers.typed(script, "--refresh", "--force")
+        if folder == "plain":
+            assert line == launcher + " --refresh --force", "a plain path is typed as it is"
+        else:
+            assert not line.startswith(launcher), line
+        record = standin.source_path(os.path.dirname(script), "install") + ".args"
+        for name, prefix in shells.items():
+            if os.path.exists(record):
+                os.unlink(record)
+            r = subprocess.run(line if prefix is None else [*prefix, line],
+                               shell=prefix is None, capture_output=True, text=True,
+                               timeout=120, stdin=subprocess.DEVNULL, cwd=tmp)
+            assert r.returncode == 0 and os.path.isfile(record), (name, line, r.stdout,
+                                                                 r.stderr)
+            with open(record, encoding="utf-8") as f:
+                assert json.load(f) == ["--refresh", "--force"], (name, line)
 
 
 def t01b_a_python_child_writes_utf8_to_a_pipe():
@@ -238,6 +293,7 @@ def t09_a_pseudo_terminal_is_one():
 
 
 TESTS = [t01_a_trees_launchers_are_named_and_started_as_this_system_does,
+         t01c_the_typed_command_starts_the_launcher_in_every_shell,
          t01b_a_python_child_writes_utf8_to_a_pipe,
          t02_a_link_states_its_target_and_nothing_else_is_a_link,
          t03_the_target_mark_is_read_in_the_first_four_lines_only,

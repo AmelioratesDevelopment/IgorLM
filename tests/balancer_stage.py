@@ -40,7 +40,10 @@ _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 def stage(prefix):
     """A throwaway directory with HOME, IGORLM_BACKENDS and IGORLM_MODELS_FILE pointed
-    into it (the models file absent: the migrated view). Call before importing the balancer."""
+    into it (the models file absent: the migrated view). Call before importing the balancer.
+    Where the system names the home in USERPROFILE (Windows, where that is what `~` reads and
+    HOME is not), that variable names the throwaway home too: otherwise everything the code
+    under test keeps under `~` would be the real user's."""
     root = tempfile.mkdtemp(prefix=prefix)
     atexit.register(shutil.rmtree, root, True)
     home = os.path.join(root, "home")
@@ -49,6 +52,8 @@ def stage(prefix):
     os.environ.update({"HOME": home, "IGORLM_BACKENDS": files.toml,
                        "IGORLM_MODELS_FILE": files.models,
                        "IGORLM_MODE_FILE": os.path.join(root, "mode")})
+    if "USERPROFILE" in os.environ:
+        os.environ["USERPROFILE"] = home
     os.environ.pop("IGORLM_MODE", None)
     # T-39: nothing here saves through the writer, but should anything reach for the
     # balancer by address it finds a closed port, never the live one on :1235.

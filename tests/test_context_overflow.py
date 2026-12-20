@@ -60,6 +60,9 @@ import urllib.error
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from igorlm import answer_signals as sig  # noqa: E402
+from igorlm.hostos import WINDOWS  # noqa: E402
+from igorlm.hostos import paths as hostpaths  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
 
 LOCAL_ONLY_CONFIG = """
 [engine.local]
@@ -300,7 +303,9 @@ def rt02_missing_paths_are_named_not_dropped():
         assert out.startswith("no matches for 'zzq-absent-token' in 1 path(s)"), out
         lines = [line for line in out.splitlines() if line.startswith("⚠ NOT SEARCHED")]
         assert len(lines) == 1, out
-        assert lines[0].startswith("⚠ NOT SEARCHED (no such path):") and missing in lines[0], out
+        # the given path, quoted as the line quotes it (a Windows path's `\` is doubled)
+        assert lines[0].startswith("⚠ NOT SEARCHED (no such path):") \
+            and repr(missing) in lines[0], out
         assert "PARTIAL" in sig.flags(out) and "NOT_FOUND" in sig.flags(out), sig.flags(out)
         assert STAND_IN.requests == [], "an absence needs no model"
         everything_missing = server.search(pattern="x", paths=[missing, missing + "2"],
@@ -369,18 +374,27 @@ def t06_stdio_resolves_relative_paths_as_before():
 # ---- RT-04: the grep fallback skips binary files (unplanned fix, 2026-10-14) -----------------
 @contextlib.contextmanager
 def grep_fallback(d):
-    """PATH holds only a link to the real grep, so search takes its grep fallback even on a
-    host with ripgrep, and LC_ALL is C.UTF-8 (glibc), so a UTF-8 locale's rules apply whatever
-    the host's locale is; both are restored afterwards."""
-    real = shutil.which("grep")
-    assert real, "these tests need grep on PATH"
-    only = os.path.join(d, "grep-only-bin")
-    os.makedirs(only)
-    os.symlink(real, os.path.join(only, "grep"))
+    """PATH holds grep and no ripgrep, so search takes its grep fallback even on a host with
+    ripgrep, and LC_ALL is C.UTF-8, so a UTF-8 locale's rules apply whatever the host's
+    locale is; both are restored afterwards.
+
+    The one folder on PATH: on Linux a new one holding only a link to the real grep. Windows
+    starts no program through such a link (grep.exe loads its libraries from the folder it is
+    started in), so there PATH is the folder the real grep is in, the tools folder of Git for
+    Windows, which ships no ripgrep; the check below fails loudly if one is ever there."""
+    real = hosttools.find("grep")
+    assert real, "these tests need grep (on Windows: the one Git for Windows installs)"
+    if WINDOWS:
+        only = os.path.dirname(real)
+    else:
+        only = os.path.join(d, "grep-only-bin")
+        os.makedirs(only)
+        os.symlink(real, os.path.join(only, "grep"))
     saved = {k: os.environ.get(k) for k in ("PATH", "LC_ALL")}
     os.environ.update(PATH=only, LC_ALL="C.UTF-8")
     try:
-        assert shutil.which("rg") is None and shutil.which("grep"), os.environ["PATH"]
+        assert server._search_engines() == (None, hosttools.on_path("grep")) \
+            and hosttools.on_path("grep"), os.environ["PATH"]
         yield
     finally:
         restore_env(saved)
@@ -428,7 +442,8 @@ def rt04a_the_grep_fallback_lists_the_text_hit_and_skips_compiled_python():
         assert "a.cpython-312.pyc" not in out, out[:1500]
         assert "the needle is here" in out, out[:1500]                  # the listing's hit line
         for path in others:                       # the hits block names each under the tree
-            assert f"\n{os.path.relpath(path, tree)} (1)\n" in out, (path, out[:1500])
+            name = hostpaths.shown(os.path.relpath(path, tree))    # as an answer prints it
+            assert f"\n{name} (1)\n" in out, (path, out[:1500])
         assert hit_counts(d) == (4, 4), rows(d)[-1]
 
 
@@ -494,6 +509,33 @@ def rt04e_the_fallback_never_changes_what_a_pattern_matches():
             footer_id(out)
             assert not out.startswith("no matches"), (pattern, out[:1500])
             assert hit_counts(d) == (1, 1), (pattern, rows(d)[-1])
+
+
+def rt04f_an_older_greps_notice_among_the_hits_is_a_notice_not_a_result():
+    """grep before 3.5 (the one Git for Windows ships is 3.0) writes `Binary file <file>
+    matches` to stdout, among the hits. Before the fix, on Windows: the line reached the
+    model as a search result and the answer was not flagged PARTIAL (RT-04c and RT-04d
+    failed there). It is now moved to where a newer grep writes it, in its words; a hit
+    line, and a line that only looks like the notice, stay."""
+    with isolated() as d:
+        binary = binary_with(os.path.join(d, "build", "fw.bin"), "needle")
+        text = write(os.path.join(d, "build", "a.txt"), "needle\n")
+        raw = os.path.join(d, "search-x.out")
+        hit = f"{text}:1:needle\n"
+        lookalike = f"Binary file {os.path.join(d, 'gone.bin')} matches\n"   # no such file
+        with open(raw, "w", encoding="utf-8", newline="") as f:
+            f.write(hit + f"Binary file {binary} matches\n" + lookalike)
+        run = server._grep_notices_apart(server._EngineRun(0, "warn\n", False), raw)
+        assert run == server._EngineRun(
+            0, f"warn\ngrep: {binary}: binary file matches\n", False), run
+        with open(raw, encoding="utf-8", newline="") as f:
+            assert f.read() == hit + lookalike, "only the notice of an existing file is moved"
+        plain = server._EngineRun(1, "", False)
+        with open(raw, "w", encoding="utf-8", newline="") as f:
+            f.write(hit)
+        assert server._grep_notices_apart(plain, raw) is plain, "nothing to move: untouched"
+        with open(raw, encoding="utf-8", newline="") as f:
+            assert f.read() == hit
 
 
 # ---- T-04 / T-05: the budgets as parameters --------------------------------------------------
@@ -592,12 +634,22 @@ def t07_parse_hits_marks_a_partial_count():
 
 # ---- T-08 / T-09: the raw output is bounded -------------------------------------------------
 def engine_cmd(pattern, target):
-    """The command search builds for this host's engine (ripgrep, else grep), -C0."""
-    rg = shutil.which("rg")
+    """The command search builds for this host's engine (ripgrep, else grep), -C0: the
+    engine search itself finds (server._search_engines), given the path as search gives it."""
+    rg, grep = server._search_engines()
+    target = hosttools.slashed(target)
     if rg:
-        return [rg, "-n", "-H", "--no-heading", "--color", "never", "-C0", "--no-ignore",
+        return [rg, "-n", "-H", "--no-heading", "--color", "never", "-C0",
+                *hosttools.RIPGREP_ARGS, "--no-ignore",
                 "--hidden", "--glob", "!.git/", "-e", pattern, "--", target]
-    return ["grep", "-rnH", "-C0", "-E", "-e", pattern, "--", target]
+    return [grep, "-rnH", "-C0", "-E", "-e", pattern, "--", target]
+
+
+def grep_cmd(*args):
+    """A grep command line (the fallback engine itself, wherever this system keeps it)."""
+    grep = hosttools.find("grep")
+    assert grep, "these tests need grep (on Windows: the one Git for Windows installs)"
+    return [grep, *args]
 
 
 def t08_the_engine_is_stopped_at_the_raw_cap_on_a_line_boundary():
@@ -607,7 +659,9 @@ def t08_the_engine_is_stopped_at_the_raw_cap_on_a_line_boundary():
         write(os.path.join(tree, "a.txt"), "".join(f"needle line {i:05d} " + "y" * (i % 97) + "\n"
                                                    for i in range(6000)))
         cmd = engine_cmd("needle", tree)
-        full = subprocess.run(cmd, capture_output=True, timeout=60).stdout
+        # started as search starts it (hosttools.command and unix_env: server._run_engine)
+        full = subprocess.run(hosttools.command(cmd), capture_output=True, timeout=60,
+                              env=hosttools.unix_env()).stdout
         assert len(full) > 4 * cap, len(full)
         raw = os.path.join(d, "search-x.out")
         r = server._run_engine(cmd, raw, cap)
@@ -627,7 +681,7 @@ def t08_the_engine_is_stopped_at_the_raw_cap_on_a_line_boundary():
             assert (r.capped, r.returncode, f.read()) == (False, 0, full), r
         none = server._run_engine(engine_cmd("zzq-absent-token", tree), whole, cap)
         assert (none.capped, none.returncode, os.path.getsize(whole)) == (False, 1, 0), none
-        bad = server._run_engine(["grep", "-rnH", "-e", "x", "--", os.path.join(d, "no")],
+        bad = server._run_engine(grep_cmd("-rnH", "-e", "x", "--", os.path.join(d, "no")),
                                  whole, cap)
         assert bad.returncode == 2 and bad.stderr.strip(), bad      # stderr kept apart, as before
         write(os.path.join(d, "long", "one.txt"), "needle " + "w" * (3 * cap) + "\n")
@@ -655,7 +709,7 @@ def t08b_a_capped_engine_claims_no_absence_and_marks_the_count_partial():
                                   "".join(f"needle {i}\n" for i in range(5000))))
         b = os.path.dirname(write(os.path.join(d, "b", "y.txt"), "needle in b\n"))
         raw = os.path.join(d, "search-x.out")
-        r = server._run_engine(["grep", "-rnH", "-C0", "-E", "-e", "needle", "--", a, b], raw,
+        r = server._run_engine(grep_cmd("-rnH", "-C0", "-E", "-e", "needle", "--", a, b), raw,
                                cap)
         assert r.capped, r
         with open(raw) as f:
@@ -841,7 +895,7 @@ def rtm01a_search_refits_once_and_says_so():
         assert STAND_IN.requests[0]["messages"][0] == STAND_IN.requests[1]["messages"][0]
         line = assert_refit_header(out)
         assert f"{n_prompt:,}" in line, line
-        assert "⚠ NOT SEARCHED (no such path):" in out and missing in out, out[:1500]
+        assert "⚠ NOT SEARCHED (no such path):" in out and repr(missing) in out, out[:1500]
         assert "⚠ OUTPUT TRUNCATED: the search engine was stopped at" in out, out[:1500]
         raw = sig.raw_paths(out)[0]
         assert os.path.getsize(raw) <= 48 * 1024, os.path.getsize(raw)
@@ -996,6 +1050,7 @@ TESTS = [rt01_an_overflow_is_classified_and_the_row_keeps_the_counts,
          rt04c_a_named_file_is_searched_and_keeps_the_binary_notice,
          rt04d_a_text_hit_is_never_dropped_silently,
          rt04e_the_fallback_never_changes_what_a_pattern_matches,
+         rt04f_an_older_greps_notice_among_the_hits_is_a_notice_not_a_result,
          t04_read_capped_takes_a_budget_and_is_unchanged_without_one,
          t05_gather_takes_a_budget_and_is_unchanged_without_one,
          t07_parse_hits_marks_a_partial_count,

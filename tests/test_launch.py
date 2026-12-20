@@ -31,7 +31,8 @@ its code is older, never waits for idle engines, and never runs git. Pinned:
     gather() records beside the raw strings, so `<app>/current` and `<app>/versions/<v>` are one
     tree, and its notices show the raw spellings; NFR-2: decide() and its helpers make no
     filesystem call; FR-15: the fix advice names the command for the install kind (a checkout's
-    `igorlmctl install --force`, a release's `<app>/current/install.sh --refresh --force`).
+    `igorlmctl install --force`, a release's `<app>/current/install.sh --refresh --force`,
+    the installer named and written as a person types it on this system).
 
 bug_stop_everything_relaunch_race Phase A (pinned before the fix, recorded red):
 
@@ -60,7 +61,6 @@ import ast
 import html
 import io
 import os
-import shlex
 import socket
 import subprocess
 import sys
@@ -77,6 +77,8 @@ import desktop_stage  # noqa: E402
 os.environ["IGORLM_NO_OPEN"] = "1"
 from igorlm import launch  # noqa: E402
 from igorlm import service_control as sc  # noqa: E402
+from igorlm.hostos import launchers as hostlaunchers  # noqa: E402
+from igorlm.hostos import links as hostlinks  # noqa: E402
 from igorlm.hostos import procs as hostprocs  # noqa: E402
 
 REPO = "/home/u/IgorLM"
@@ -647,8 +649,12 @@ def resolved(raw_repo, served=None, unit_repo=APP + "/current", active=False, fi
     bal, dmn = balancer(active=active, repo=unit_repo), daemon(active=active, repo=unit_repo)
     paths = [raw_repo, *(w for u in (bal, dmn) for w in u.exec_argv if w.startswith("/")),
              *([served] if served else [])]
-    canon = {p: p.replace(APP + "/current", REAL_APP + "/versions/0.9.0")
-             .replace(APP + "/versions", REAL_APP + "/versions") for p in paths}
+    # normcase(normpath()): the spelling layout.canonical() gives a resolved path on this
+    # system (the system's own separator, and one letter case where it ignores case); both
+    # are pure, so nothing here reads the disk either
+    canon = {p: os.path.normcase(os.path.normpath(
+        p.replace(APP + "/current", REAL_APP + "/versions/0.9.0")
+        .replace(APP + "/versions", REAL_APP + "/versions"))) for p in paths}
     return launch.Facts(repo=raw_repo, balancer=bal, daemon=dmn,
                         answer=launch.Answer(served is not None, served), canon=canon, fix=fix)
 
@@ -692,38 +698,54 @@ def nfr2_decide_makes_no_filesystem_call():
                 assert called not in banned, f"{name} calls {called}: decide() must stay pure"
 
 
+def _release_app(app, *versions, current):
+    """A release layout at `app`: versions/<v>/RELEASE.json for each of `versions`, and
+    `current` naming versions/<current> the way a link to a directory is made on this system
+    (hostlinks.directory: a symbolic link | a junction)."""
+    for v in versions:
+        os.makedirs(os.path.join(app, "versions", v))
+        with open(os.path.join(app, "versions", v, "RELEASE.json"), "w") as f:
+            f.write("{}")
+    hostlinks.directory(os.path.join(app, "versions", current), os.path.join(app, "current"))
+
+
 def fr15_the_fix_advice_names_the_command_for_the_install_kind():
     with tempfile.TemporaryDirectory(prefix="igorlm-launch-") as tmp:
         checkout = os.path.join(tmp, "checkout")
         os.makedirs(os.path.join(checkout, ".git"))
         assert launch.install_fix(checkout) == "igorlmctl install --force"
         app = os.path.join(tmp, "app")
-        for v in ("0.9.0", "0.9.2"):
-            os.makedirs(os.path.join(app, "versions", v))
-            with open(os.path.join(app, "versions", v, "RELEASE.json"), "w") as f:
-                f.write("{}")
-        os.symlink(os.path.join("versions", "0.9.2"), os.path.join(app, "current"))
-        want = os.path.join(os.path.realpath(app), "current", "install.sh") + \
-            " --refresh --force"
+        _release_app(app, "0.9.0", "0.9.2", current="0.9.2")
+        # the installer's launcher on this system (install.sh | install.cmd), under <app>/current
+        installer = hostlaunchers.script(os.path.join(os.path.realpath(app), "current",
+                                                      "install.sh"))
+        assert " " not in installer, "the temp folder's own path is a plain one"
+        want = installer + " --refresh --force"
         for root in (os.path.join(app, "current"), os.path.join(app, "versions", "0.9.2"),
                      os.path.join(app, "versions", "0.9.0")):
             assert launch.install_fix(root) == want, (root, launch.install_fix(root))
         neither = os.path.join(tmp, "neither")
         os.makedirs(neither)
         assert launch.install_fix(neither) == launch.INSTALL_FIX
-        # a path with a space is quoted, so the advice pastes as one command (macOS's default)
+        # a path with a space is written so that the advice pastes as one command (macOS's
+        # default; a Windows user name with a space): hostlaunchers.typed, which
+        # tests/test_hostos_launchers.py runs through this system's real shells
         spaced = os.path.join(tmp, "Application Support", "app")
-        os.makedirs(os.path.join(spaced, "versions", "0.9.0"))
-        with open(os.path.join(spaced, "versions", "0.9.0", "RELEASE.json"), "w") as f:
-            f.write("{}")
-        os.symlink(os.path.join("versions", "0.9.0"), os.path.join(spaced, "current"))
+        _release_app(spaced, "0.9.0", current="0.9.0")
         fix = launch.install_fix(os.path.join(spaced, "current"))
-        assert fix == shlex.quote(os.path.join(os.path.realpath(spaced), "current",
-                                               "install.sh")) + " --refresh --force", fix
+        path = os.path.join(os.path.realpath(spaced), "current", "install.sh")
+        assert fix == hostlaunchers.typed(path, "--refresh", "--force"), fix
+        launcher = hostlaunchers.script(path)
+        assert launcher in fix and not fix.startswith(launcher), "written as one word"
         # EC-7: `current` dangles (its version was pruned): no advice naming a missing file
-        os.unlink(os.path.join(app, "current"))
-        os.symlink(os.path.join("versions", "9.9.9"), os.path.join(app, "current"))
+        hostlinks.remove(os.path.join(app, "current"))
+        os.makedirs(os.path.join(app, "versions", "9.9.9"))
+        hostlinks.directory(os.path.join(app, "versions", "9.9.9"), os.path.join(app, "current"))
+        os.rmdir(os.path.join(app, "versions", "9.9.9"))
+        assert not os.path.isdir(os.path.join(app, "current")), "the link dangles"
         assert launch.install_fix(os.path.join(app, "versions", "0.9.0")) == launch.INSTALL_FIX
+        for link in (os.path.join(app, "current"), os.path.join(spaced, "current")):
+            hostlinks.remove(link)             # before the temp folder is deleted
 
 
 def t48_launch_and_service_control_import_on_every_os():
