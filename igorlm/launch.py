@@ -65,6 +65,7 @@ from igorlm import service_control  # noqa: E402
 from igorlm.hostos import launchers as hostlaunchers  # noqa: E402
 from igorlm.hostos import net as hostnet  # noqa: E402
 from igorlm.hostos import procs as hostprocs  # noqa: E402
+from igorlm.hostos import services as hostservices  # noqa: E402
 from igorlm.release import layout  # noqa: E402
 
 PAGE = "/dashboard?checkout={checkout}#home"   # FR-24: the checkout, url-encoded
@@ -401,11 +402,25 @@ code,pre{{background:#2a2a2a}}}}</style></head>
 <p>The step that failed: <strong>{step}</strong></p>
 <pre>{detail}</pre>
 {notes}<p>To see why, run in a terminal:</p>
-<pre>journalctl --user -u igorlm -n 50 --no-pager
+<pre>{log}
 igorlmctl status</pre>
 <p>When it runs, the dashboard is at <a href="{url}">{url}</a>.</p>
 </body></html>
 """
+
+
+JOURNAL_COMMAND = "journalctl --user -u igorlm -n 50 --no-pager"
+LOGS_COMMAND = "igorlmctl logs"
+
+
+def log_command() -> str:
+    """The terminal command the failure page gives for reading why the daemon did not start:
+    systemd's journal where the units are systemd's (the page's words since it exists), and
+    `igorlmctl logs` under any other service manager, which has no journalctl: that verb
+    shows the unit's own log there (on Windows, the file its supervisor keeps)."""
+    if hostservices.manager() == hostservices.SYSTEMD:
+        return JOURNAL_COMMAND
+    return LOGS_COMMAND
 
 
 def _render_error_page(step: str, detail: str, url: str, notes: list[str]) -> str:
@@ -413,6 +428,7 @@ def _render_error_page(step: str, detail: str, url: str, notes: list[str]) -> st
     items = "".join(f"<li>{html.escape(n)}</li>" for n in notes)
     return ERROR_TEMPLATE.format(step=html.escape(step), detail=html.escape(detail),
                                  url=html.escape(url, quote=True), icon=favicon.link_tag(),
+                                 log=html.escape(log_command()),
                                  notes=f"<p>What the launcher saw:</p><ul>{items}</ul>\n"
                                  if notes else "")
 

@@ -29,6 +29,18 @@ callable that records the URL instead of opening a browser). Nothing else is dou
 is the real igorlm/server.py, the launcher and service_control are the real modules.
 Why a fake: the real units and the real browser are off limits in tests.
 
+On Windows the units are real (tests/unit_fixture.py) and only the opener is doubled: both units
+are real scheduled tasks under names of this suite's own, launch.run() starts them through the
+real `schtasks /Run`, and each runs under its real supervisor. The balancer's task runs a
+stand-in that only sleeps; the daemon's runs the real igorlm/server.py (through
+tests/unit_env.py, which gives the task this suite's staged environment: Task Scheduler would
+start it in the logon environment, that is, in the real home). The cases whose Linux form
+reads the recorded systemctl calls have a twin (`...w`) that reads what happened instead:
+which unit is active, whose main process is new, what the launcher said it started, and that
+no supervisor was asked to restart or stop. "Nothing listens" is the daemon's task running the
+stand-in; "the start fails" is a task whose program does not exist; "a foreign unit" is the
+task registered anew for another tree while its supervisor still runs this tree's daemon.
+
 HERMETIC: balancer_stage.stage() points HOME and the config files into a throwaway directory,
 LM Studio, the balancer and the vision port are closed ports, no `lms` exists, and the unit
 names are staged ones (IGORLM_DAEMON_UNIT / IGORLM_BALANCER_UNIT) that the fake alone
@@ -52,12 +64,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
+import bench_fixture as fx  # noqa: E402
 
 FILES = st.stage("igorlm-launch-execute-")
 FILES.write_toml(st.toml_engine("local", st.closed_url(), "test-local-model"))
 _NOWHERE = os.path.join(tempfile.gettempdir(), "no-such-dir-igorlm-launch-execute")
-DAEMON_UNIT = "igorlm-test-tm3.service"
-BALANCER_UNIT = "igorlm-test-tm3-balancer.service"
+import unit_fixture as uf  # noqa: E402  (after stage(): the units are made in the staged home)
+
+UNITS = uf.Units("tm3") if uf.TASKS else None      # Windows: real units of this suite's own
+DAEMON_UNIT = UNITS.daemon_unit if UNITS else "igorlm-test-tm3.service"
+BALANCER_UNIT = UNITS.balancer_unit if UNITS else "igorlm-test-tm3-balancer.service"
 
 
 def _free_port():
@@ -93,6 +109,7 @@ os.environ.update({"PATH": FAKE_BIN + os.pathsep + os.environ.get("PATH", ""),
                    "FAKE_DAEMON_UNIT": DAEMON_UNIT})
 
 from igorlm import launch  # noqa: E402
+from igorlm import service_control  # noqa: E402
 from igorlm import settings_client  # noqa: E402
 
 BASE = f"http://127.0.0.1:{PORT}"
@@ -187,6 +204,9 @@ def clear_calls():
 
 
 def stop_daemon():
+    if UNITS:
+        UNITS.stop(DAEMON_UNIT)
+        return
     try:
         with open(os.path.join(FAKE_DIR, DAEMON_UNIT + ".pid")) as f:
             pid = int(f.read())
@@ -217,7 +237,13 @@ def run(**kw):
 
 def ensure_daemon_up():
     """Each test's own precondition: the real staged daemon answers, started (when it does not
-    yet) the way IT-5 starts it, through the fake's `start`."""
+    yet) the way IT-5 starts it, through the fake's `start` (Windows: through the real task)."""
+    if UNITS:
+        w_balancer_up()
+        if not (launch.probe(BASE).answering and UNITS.active(DAEMON_UNIT)):
+            code, _, text = run()
+            assert code == 0 and UNITS.active(DAEMON_UNIT), text
+        return
     set_state(BALANCER_UNIT, "active")
     if launch.probe(BASE).answering:
         return
@@ -228,10 +254,68 @@ def ensure_daemon_up():
 
 
 def no_restart_ever():
+    if UNITS:
+        for unit in (BALANCER_UNIT, DAEMON_UNIT):
+            assert "restart" not in UNITS.asked(unit), UNITS.notes(unit)
+        return
     assert not any("restart" in argv for argv in calls()), calls()
 
 
+def needs_systemd():
+    if not uf.SYSTEMD:
+        raise fx.Skip(uf.NOT_SYSTEMD)
+
+
+def needs_tasks():
+    if not uf.TASKS:
+        raise fx.Skip(uf.NOT_HERE)
+
+
+# ---- Windows: the two units as real scheduled tasks --------------------------------------------
+OTHER_TREE = os.path.join(tempfile.gettempdir(), "IgorLM-other")
+_W = {}
+
+
+def w_daemon_task(kind="real"):
+    """Register the daemon unit's task: the real daemon in the staged environment ("real"),
+    a stand-in that only sleeps, so that nothing listens ("silent"), a program that does not
+    exist ("broken"), or another tree's daemon ("foreign": registered, never started)."""
+    env, stage = _W["env"], UNITS.stage
+    argv = {"real": uf.env_argv(env, uf.SERVER, "--transport", "http", "--host", "127.0.0.1",
+                                "--port", str(PORT)),
+            "silent": uf.env_argv(env, stage.standin, ROOT, stage.out, "silent", "sleep"),
+            "broken": (os.path.join(ROOT, "tests", "no-such-program.exe"),),
+            "foreign": (sys.executable, os.path.join(OTHER_TREE, "igorlm", "server.py"),
+                        "--transport", "http")}[kind]
+    UNITS.register(DAEMON_UNIT, argv, restart="no")
+
+
+def w_tasks():
+    """Both units' tasks, made at the first Windows case (the environment is final then)."""
+    if not _W:
+        _W["env"] = uf.write_env(os.path.join(UNITS.stage.dir, "environment.json"))
+        UNITS.register(BALANCER_UNIT, uf.env_argv(_W["env"], UNITS.stage.standin, ROOT,
+                                                  UNITS.stage.out, "balancer", "sleep"))
+        w_daemon_task()
+
+
+def w_balancer_up():
+    """The balancer's unit runs (started through its task when it does not); its main pid."""
+    w_tasks()
+    if not UNITS.active(BALANCER_UNIT):
+        out = service_control.start(BALANCER_UNIT)
+        assert out.ok, out
+    return UNITS.main_pid(BALANCER_UNIT)
+
+
+def w_untouched(unit, pid):
+    """`unit` still runs the process `pid`, started once, and was asked nothing."""
+    assert UNITS.main_pid(unit) == pid and len(UNITS.started(unit)) == 1, UNITS.notes(unit)
+    assert UNITS.asked(unit) == [], UNITS.notes(unit)
+
+
 def it5_a_down_daemon_is_started_then_the_dashboard_opened():
+    needs_systemd()
     stop_daemon()
     set_state(BALANCER_UNIT, "active")
     set_state(DAEMON_UNIT, "inactive")
@@ -247,6 +331,7 @@ def it5_a_down_daemon_is_started_then_the_dashboard_opened():
 
 
 def it5_current_opens_only_and_fast_and_a_stale_daemon_is_not_restarted():
+    needs_systemd()
     ensure_daemon_up()
     clear_calls()
     t0 = time.monotonic()
@@ -271,6 +356,7 @@ def h2_an_answering_daemon_opens_the_dashboard_despite_a_foreign_unit():
     """H2: the daemon unit's ExecStart points at another checkout (so nothing here can start
     or restart it), but the real staged daemon answers: the dashboard opens, nothing is
     started, and the foreign unit is still reported."""
+    needs_systemd()
     ensure_daemon_up()
     os.environ["FAKE_DAEMON_UNIT_REPO"] = "/home/u/IgorLM-other"
     try:
@@ -285,6 +371,7 @@ def h2_an_answering_daemon_opens_the_dashboard_despite_a_foreign_unit():
 
 
 def fr11_a_daemon_that_never_answers_opens_the_failure_page():
+    needs_systemd()
     stop_daemon()
     set_state(DAEMON_UNIT, "inactive")
     os.environ["FAKE_DAEMON"] = "none"                     # start "succeeds", nothing listens
@@ -303,6 +390,7 @@ def fr11_a_daemon_that_never_answers_opens_the_failure_page():
 
 
 def fr11_a_failed_start_names_the_step_without_waiting_out_the_deadline():
+    needs_systemd()
     set_state(DAEMON_UNIT, "inactive")
     os.environ["FAKE_START_FAIL"] = DAEMON_UNIT
     try:
@@ -371,6 +459,8 @@ def wait_scan_idle(client, timeout=60):
 
 
 def daemon_pid():
+    if UNITS:
+        return UNITS.main_pid(DAEMON_UNIT)
     with open(os.path.join(FAKE_DIR, DAEMON_UNIT + ".pid")) as f:
         return int(f.read())
 
@@ -409,13 +499,122 @@ def it8_with_the_cadence_off_the_launcher_starts_no_scan():
         assert client.post(CADENCE_API, {"mode": "4"}).ok
 
 
-install_fake()
-st.run([it5_a_down_daemon_is_started_then_the_dashboard_opened,
+# ---- the same rules on real units (Windows) ----------------------------------------------------
+def it5w_a_down_daemon_is_started_through_its_task_then_the_dashboard_opened():
+    needs_tasks()
+    balancer = w_balancer_up()
+    stop_daemon()
+    code, opened, text = run()
+    assert code == 0, text
+    assert opened == [PAGE_URL], (opened, text)
+    said = [line for line in text.splitlines() if "starting " in line]
+    assert len(said) == 2 and BALANCER_UNIT in said[0] and DAEMON_UNIT in said[1], \
+        f"D-3: the balancer is started with the daemon, first: {text}"
+    facts = service_control.unit_facts(DAEMON_UNIT)
+    assert facts.active and facts.main_pid and len(UNITS.started(DAEMON_UNIT)) == 1, facts
+    assert launch.probe(BASE).answering, "the unit's daemon answers"
+    w_untouched(BALANCER_UNIT, balancer)        # `start` of a running unit starts nothing
+    no_restart_ever()
+
+
+def it5w_current_opens_only_and_fast_and_nothing_is_started_or_restarted():
+    needs_tasks()
+    ensure_daemon_up()
+    balancer, daemon = UNITS.main_pid(BALANCER_UNIT), UNITS.main_pid(DAEMON_UNIT)
+    t0 = time.monotonic()
+    code, opened, text = run()
+    elapsed = time.monotonic() - t0
+    assert code == 0 and opened == [PAGE_URL], (code, opened, text)
+    assert elapsed <= 5.0, elapsed
+    assert "starting " not in text, text
+    w_untouched(BALANCER_UNIT, balancer)
+    w_untouched(DAEMON_UNIT, daemon)
+
+
+def h2w_an_answering_daemon_opens_the_dashboard_despite_a_foreign_unit():
+    """H2: the daemon unit's task now names another tree (so nothing here can start or
+    restart it), but the real staged daemon its supervisor runs still answers."""
+    needs_tasks()
+    ensure_daemon_up()
+    balancer, daemon = UNITS.main_pid(BALANCER_UNIT), UNITS.main_pid(DAEMON_UNIT)
+    w_daemon_task("foreign")
+    try:
+        code, opened, text = run()
+    finally:
+        w_daemon_task("real")
+    assert code == 0 and opened == [PAGE_URL], (code, opened, text)
+    assert OTHER_TREE in text and "starting " not in text, text
+    w_untouched(BALANCER_UNIT, balancer)
+    w_untouched(DAEMON_UNIT, daemon)
+
+
+def fr11w_a_daemon_that_never_answers_opens_the_failure_page():
+    needs_tasks()
+    w_balancer_up()
+    stop_daemon()
+    w_daemon_task("silent")                    # the start works, and nothing listens
+    try:
+        t0 = time.monotonic()
+        code, opened, text = run(deadline_s=1.5)
+        assert code == 1, text
+        assert time.monotonic() - t0 >= 1.5
+        page = os.path.join(STATE, launch.ERROR_PAGE_NAME)
+        assert opened == [page], (opened, text)
+        with open(page, encoding="utf-8") as f:
+            body = f.read()
+        assert "did not answer" in body and "igorlmctl logs" in body, body
+        assert "journalctl" not in body, "the way to the log is this system's"
+        assert UNITS.active(DAEMON_UNIT) and len(UNITS.started(DAEMON_UNIT)) == 1, \
+            f"the unit was started, once: {UNITS.notes(DAEMON_UNIT)}"
+        no_restart_ever()
+    finally:
+        stop_daemon()
+        w_daemon_task("real")
+
+
+def fr11w_a_failed_start_names_the_step_without_waiting_out_the_deadline():
+    needs_tasks()
+    w_balancer_up()
+    stop_daemon()
+    w_daemon_task("broken")                    # its program does not exist
+    try:
+        t0 = time.monotonic()
+        code, opened, text = run(deadline_s=30.0)
+        elapsed = time.monotonic() - t0
+    finally:
+        stop_daemon()
+        w_daemon_task("real")
+    page = os.path.join(STATE, launch.ERROR_PAGE_NAME)
+    assert code == 1 and opened == [page], (code, opened, text)
+    assert elapsed < 10.0, elapsed
+    with open(page, encoding="utf-8") as f:
+        body = f.read()
+    assert "start " + DAEMON_UNIT in body and "no-such-program.exe" in body, body
+
+
+def stop_everything():
+    """The staged daemon and the fake's directory; on Windows both units and their tasks,
+    with the fixture's check that nothing of this suite is left."""
+    if not UNITS:
+        stop_daemon()
+    shutil.rmtree(FAKE_DIR, True)
+    if UNITS:
+        UNITS.close()
+
+
+if uf.SYSTEMD:
+    install_fake()
+fx.run([it5_a_down_daemon_is_started_then_the_dashboard_opened,
+        it5w_a_down_daemon_is_started_through_its_task_then_the_dashboard_opened,
         it5_current_opens_only_and_fast_and_a_stale_daemon_is_not_restarted,
+        it5w_current_opens_only_and_fast_and_nothing_is_started_or_restarted,
         ec12_headless_prints_the_url_and_opens_nothing,
         h2_an_answering_daemon_opens_the_dashboard_despite_a_foreign_unit,
+        h2w_an_answering_daemon_opens_the_dashboard_despite_a_foreign_unit,
         fr11_a_daemon_that_never_answers_opens_the_failure_page,
+        fr11w_a_daemon_that_never_answers_opens_the_failure_page,
         fr11_a_failed_start_names_the_step_without_waiting_out_the_deadline,
+        fr11w_a_failed_start_names_the_step_without_waiting_out_the_deadline,
         it8_the_launcher_starts_a_history_scan_and_does_not_wait_for_it,
         it8_with_the_cadence_off_the_launcher_starts_no_scan],
-       cleanup=[stop_daemon, lambda: shutil.rmtree(FAKE_DIR, True)])
+       cleanup=[stop_everything])
