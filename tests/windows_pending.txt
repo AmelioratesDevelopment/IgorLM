@@ -57,7 +57,6 @@ test_evidence_wiring
 test_export_public
 test_gate_journal
 test_gather_directories
-test_gpu_priority
 test_history_scan
 test_history_scan_api
 test_hooks_lib
@@ -76,7 +75,7 @@ test_launch
 test_launch_entry
 test_launch_execute
 test_ledger_stats
-test_ledger_telemetry
+test_ledger_telemetry   # passes since run_and_digest and search work here, but 1 run of 6 was 29/30
 test_lmstudio_api
 test_lmstudio_jobs
 test_lmstudio_launch
@@ -104,10 +103,8 @@ test_release_migrate
 test_release_stage
 test_release_symlink_identity
 test_release_update
-test_run_and_digest
 test_run_tests_runner
 test_scan_cadence
-test_search_engine
 test_search_hits
 test_search_output
 test_settings_api
@@ -132,6 +129,5 @@ test_update_job
 test_update_result
 test_version
 test_view_policy
-test_vision_cpu_engine
 test_vision_resolution   # one timing case is unreliable: a 2 s cap measured 3.0 s
 test_vram_tiers

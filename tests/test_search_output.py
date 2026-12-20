@@ -60,11 +60,12 @@ from igorlm import answer_signals as sig  # noqa: E402
 from igorlm import eff_classify as cl  # noqa: E402
 from igorlm import evidence as ev  # noqa: E402
 from igorlm import search_hits as sh  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
 
 KNOBS = ("IGORLM_SEARCH_LISTING", "IGORLM_SEARCH_BLOCK_CHARS", "IGORLM_SEARCH_PARSE_BYTES",
          "IGORLM_EVIDENCE", "IGORLM_EVIDENCE_HOLDOUT", "IGORLM_EVIDENCE_HOLDOUT_DAYS",
          "IGORLM_EVIDENCE_HOLDOUT_END")
-GREP = shutil.which("grep") or "/usr/bin/grep"
+GREP = hosttools.find("grep") or "/usr/bin/grep"     # the grep search() itself falls back to
 MODE_TEXT = "regex · case-sensitive · hidden and .gitignored files searched"
 OLD_SEARCH_SYSTEM = (
     "You are IgorLM, a distillation engine. You are given ripgrep output "
@@ -138,10 +139,13 @@ def scripted(reply, finish="stop"):
 
 
 def grep_into(raw, targets, pattern, context=2):
-    """The raw output search's grep fallback writes (same flags), into `raw`."""
-    with open(raw, "w") as sink:
-        r = subprocess.run([GREP, "-rnH", f"-C{context}", "-E", "-e", pattern, "--", *targets],
-                           stdout=sink, stderr=subprocess.PIPE, text=True, timeout=60)
+    """The raw output search's grep fallback writes (same flags, the paths and the locale
+    given to the engine the same way), into `raw`."""
+    with open(raw, "wb") as sink:
+        r = subprocess.run([GREP, "-rnH", f"-C{context}", "-E", "-e", pattern, "--",
+                            *map(hosttools.slashed, targets)],
+                           stdout=sink, stderr=subprocess.PIPE, text=True, timeout=60,
+                           env=hosttools.unix_env())
     assert r.returncode == 0 and not r.stderr, (r.returncode, r.stderr)
     return os.path.getsize(raw)
 
@@ -284,6 +288,46 @@ def so_t17_one_owner_per_citation_with_a_clew_dossier():
     assert "helper_z()" not in ev_part and a not in ev_part, "nothing quoted twice"
 
 
+def so_t18_pcre_syntax_is_retried_even_when_the_engine_did_not_warn():
+    """An inline flag in a regex (`(?i)`) is PCRE syntax. GNU grep in ERE mode matches nothing
+    and exits 1; grep 3.8 and later also warn, the 3.0 that Git for Windows ships says nothing.
+    search() retries the pattern in PCRE mode either way, so the hits are found, never a
+    silent "no matches". (ripgrep, where installed, reads the flag natively.) TM-01's scripted
+    model reply stands in for the model."""
+    with isolated() as d, tempfile.TemporaryDirectory() as tree:
+        write(os.path.join(tree, "a.py"), "pad\nNeedle_X = 1\nneedle_x = 2\n")
+        with scripted("Two assignments."):
+            out = server.search(pattern="(?i)needle_x", paths=[tree], question="where?")
+        (row,) = rows(d)
+    assert "no matches" not in out and "IGORLM ERROR" not in out, out
+    assert (row["ok"], row.get("hits_total")) == (True, 2), row
+    assert "\n  2: Needle_X = 1\n" in out and "\n  3: needle_x = 2\n" in out, out
+
+
+def so_t19_a_machine_with_no_search_engine_fails_loud_and_names_the_fix():
+    """search needs ripgrep or grep. With neither (PATH names an empty directory, and
+    IGORLM_BASH a file that is not there, so Git for Windows' grep cannot be found either)
+    the tool fails loud, says what to install, and runs nothing: never a "no matches". No
+    double: the environment is the configuration."""
+    with isolated() as d, tempfile.TemporaryDirectory() as tree:
+        write(os.path.join(tree, "a.py"), "needle_x = 1\n")
+        saved = {k: os.environ.get(k) for k in ("PATH", "IGORLM_BASH")}
+        os.makedirs(os.path.join(d, "empty-bin"))
+        os.environ.update(PATH=os.path.join(d, "empty-bin"),
+                          IGORLM_BASH=os.path.join(d, "no-bash"))
+        try:
+            assert server._search_engines() == (None, None)
+            out = server.search(pattern="needle_x", paths=[tree], question="where?")
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+    assert sig.strip_footer(out) == f"IGORLM ERROR: {server.NO_SEARCH_ENGINE}", out
+    assert "ripgrep" in out and "grep" in out and "no matches" not in out, out
+
+
 # ---- TM-01: search end to end with a scripted model reply -----------------------------------
 def tm01_tree(tree):
     a = write(os.path.join(tree, "src", "a.py"), "".join(
@@ -379,6 +423,8 @@ TESTS = [so_t11_the_absence_report_names_what_was_searched,
          so_t13_the_counterfactual_cap_is_the_analyzers,
          so_t14_the_prompt_follows_the_kill_switch,
          so_t17_one_owner_per_citation_with_a_clew_dossier,
+         so_t18_pcre_syntax_is_retried_even_when_the_engine_did_not_warn,
+         so_t19_a_machine_with_no_search_engine_fails_loud_and_names_the_fix,
          tm01_search_lists_every_hit_under_the_synthesis,
          tm01_search_without_evidence_keeps_numbers_and_drops_text,
          tm01_the_kill_switch_restores_mains_prose_answer]

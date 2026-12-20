@@ -17,20 +17,25 @@ independent causes, all producing that same symptom:
      over a raw file that demonstrably contains matches.
 
 These pin the ENGINE behaviour the fix depends on. If a future grep/ripgrep changes any
-of it, this fails loudly here instead of silently in production.
+of it, this fails loudly here instead of silently in production. The grep under test is the
+one search() itself would run (igorlm.hostos.tools.find: `grep` on PATH, and on Windows the
+grep Git for Windows installs), so the same contract is pinned on both systems.
 
 Run: python3 tests/test_search_engine.py
 """
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import bench_fixture as fx  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
 
-GREP = shutil.which("grep") or "/usr/bin/grep"
+GREP = hosttools.find("grep") or "/usr/bin/grep"
 RG = shutil.which("rg")          # may be absent; ripgrep is optional
 
 FIXTURE = "pyWidget.run()\npywidget.stop()\nGizmoWidget init\ngizmowidget x\n"
@@ -51,17 +56,31 @@ def _fixture_dir():
 
 
 def _run(cmd):
-    r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=60)
+    """Run an engine as search() does: with the locale hosttools.unix_env gives it (on
+    Windows Git's grep has none of its own, and `grep -P` then refuses to run)."""
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       timeout=60, env=hosttools.unix_env())
     return r.returncode, r.stdout, (r.stderr or "").strip()
 
 
+def _grep_version():
+    """GNU grep's version as a tuple, (0,) when it cannot be read."""
+    _, out, _ = _run([GREP, "--version"])
+    m = re.search(r"(\d+)\.(\d+)", out)
+    return tuple(int(p) for p in m.groups()) if m else (0,)
+
+
 def ere_warns_but_does_not_fail_on_inline_flags():
-    """THE trap: a warning + rc=1 + no output is indistinguishable from 'no matches'."""
+    """THE trap: rc=1 + no output is indistinguishable from 'no matches'. grep 3.8 and later
+    add a warning on stderr; an older one (3.0 is what Git for Windows ships) says nothing at
+    all, which is why search() retries a pattern holding `(?` in PCRE mode even without a
+    warning."""
     d = _fixture_dir()
     rc, out, err = _run([GREP, "-rnE", "-e", "(?i)pywidget", "--", os.path.join(d, "tasks.py")])
     assert rc == 1, f"expected rc=1 (reads as 'no matches'), got {rc}"
     assert out == "", f"expected NO stdout, got {out!r}"
-    assert err, "expected a warning on stderr — if this is empty the trap changed shape"
+    assert err or _grep_version() < (3, 8), \
+        "expected a warning on stderr — if this is empty the trap changed shape"
     # The whole point: stderr must never be merged into stdout, or it becomes 'results'.
 
 

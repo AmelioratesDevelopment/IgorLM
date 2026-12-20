@@ -69,6 +69,10 @@ def _write(text):
 os.environ["IGORLM_BACKENDS"] = _write(LOCAL_ONLY_CONFIG)
 from igorlm import answer_signals, server  # noqa: E402
 
+# A program that exists on every system and that this user may start: it only marks clew as
+# "detected", it is never run as clew. (/bin/sh while IgorLM was Linux-only.)
+AN_EXECUTABLE = sys.executable
+
 CLEW = getattr(server.clew_digest, "fn", server.clew_digest)
 
 GOOD_DOSSIER = json.dumps({
@@ -146,7 +150,7 @@ class _Ctx:
         self.registry = _registry(self.tmp.name, [server._repo_root(".")])
         server.LEDGER_DIR = self.tmp.name
         server.LEDGER = os.path.join(self.tmp.name, "ledger.jsonl")
-        server.CLEW_MCP = "/bin/sh"                      # exists + executable, never run
+        server.CLEW_MCP = AN_EXECUTABLE                   # exists + executable, never run
         server._clew_ensure_fresh = lambda root, wait: ""
         server._clew_call = lambda root, calls, timeout=120: self.clew_results
         server._ClewSession = self.session

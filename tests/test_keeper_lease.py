@@ -1998,6 +1998,28 @@ def rtm_b1_the_keeper_line_and_the_lease_agree_on_every_check():
             assert ot.forbidden(rec) == []
 
 
+def t_port_the_server_reads_the_lease_files_without_raising_on_any_system():
+    """The Windows port. The server's two readers of the lease files (_lease_handshake in a
+    process without the keeper's Writer, and _keeper_lease_now) take this user's identity
+    from the host layer (os.getuid does not exist on Windows) and never raise where the
+    system cannot read the files the way keeper_lease opens them (os.O_NOFOLLOW): the
+    handshake is then not live and the lease reads "not written", each naming that reason.
+    Where the files can be read (Linux), a lease that was never written reads the same two
+    ways in keeper_lease's own words. Real paths in a temp dir; no double."""
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg = lease_cfg(ack_file=os.path.join(tmp, "ack.json"),
+                        file=os.path.join(tmp, "lease.json"))
+        live, why = server._lease_handshake(cfg)
+        view, path = server._keeper_lease_now(cfg, time.time())
+    assert live is False and why, (live, why)
+    assert path == cfg.file and view.kind == kl.NOT_WRITTEN, (path, view)
+    assert view.text.startswith("not written: "), view
+    if server._lease_files_readable():
+        assert why == "no keeper lease is written", why
+    else:
+        assert why == server.LEASE_UNREADABLE and server.LEASE_UNREADABLE in view.text, view
+
+
 TESTS = [t_k32_the_keeping_document_exactly,
          t_k32_expiry_per_publish_point_and_the_cap,
          t_k32_every_state_and_in_charge,
@@ -2070,7 +2092,8 @@ TESTS = [t_k32_the_keeping_document_exactly,
          rt_b2_the_release_check_reads_the_release_it_makes,
          rt_b3_the_server_judges_the_outlook_on_the_checks_clock,
          rt_b4_bench_and_setup_reads_are_unchanged,
-         rtm_b1_the_keeper_line_and_the_lease_agree_on_every_check]
+         rtm_b1_the_keeper_line_and_the_lease_agree_on_every_check,
+         t_port_the_server_reads_the_lease_files_without_raising_on_any_system]
 
 if __name__ == "__main__":
     ot.write_cfg()

@@ -581,6 +581,7 @@ call parameter: the schema is unchanged.
 | variable | default | effect |
 |---|---|---|
 | `IGORLM_PASSTHROUGH_BYTES` | `2000` | outputs of at most this many bytes come back verbatim with no model call; `0` turns pass-through off; a malformed or negative value keeps the default |
+| `IGORLM_BASH` | `bash` on PATH (Linux); Git for Windows' `bin\bash.exe` (Windows) | the bash that runs the script, as a full path. On Windows a bare `bash` is the WSL launcher, which is never used: without Git for Windows (and without this variable) the tool fails loud and says so. A path that is not a file means "no bash", never another one |
 
 Paths and windows. The shared daemon (`--transport http`, as `install.sh` runs it) has its
 own working directory, not your project's, so `digest`, `search`, `draft` and
