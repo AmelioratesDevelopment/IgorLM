@@ -2,15 +2,15 @@
 """
 igorlmctl — control the IgorLM MCP daemon (local-LLM offload for Claude).
 
-IgorLM runs as ONE persistent HTTP MCP server on 127.0.0.1:1236 (systemd user
-service), shared by every Claude Code session on the machine. This tool is the
-"simple terminal interface": run with no arguments for an interactive menu, or one of the
-verbs below. Help: every verb takes -h/--help anywhere after it (that verb's lines from this
+IgorLM runs as ONE persistent HTTP MCP server on 127.0.0.1:1236 (a systemd user
+service on Linux, a per-user scheduled task on Windows), shared by every Claude Code
+session on the machine. This tool is the "simple terminal interface": run with no
+arguments for an interactive menu, or one of the verbs below. Help: every verb takes -h/--help anywhere after it (that verb's lines from this
 list; nothing is run), and a verb listed with no arguments refuses any (exit 2):
 
-  igorlmctl install        run this checkout's ./install.sh (the ONE installer);
-                           flags pass straight through, e.g. --check, --force,
-                           --skip-models, --no-hook, --no-doctrine
+  igorlmctl install        run this checkout's ./install.sh (install.cmd on Windows: the
+                           ONE installer); flags pass straight through, e.g. --check,
+                           --force, --skip-models, --no-hook, --no-doctrine
   igorlmctl status         service / port / registration / savings at a glance
   igorlmctl version        version facts (version= kind= channel=), then the deployed
                            commit / branch / dirty / ahead-behind (scriptable);
@@ -58,9 +58,11 @@ list; nothing is run), and a verb listed with no arguments refuses any (exit 2):
                            suite (RED BLOCKS THE PUSH), commit on a branch, push it.
                            -m "message" [-b branch]
   igorlmctl start|stop|restart
-                           start, stop or restart the daemon's systemd user unit
-                           (igorlm.service), then show the status
-  igorlmctl logs           follow the daemon's journal
+                           start, stop or restart the daemon's unit, then show the status
+                           (Linux: the systemd user unit igorlm.service; Windows: the
+                           scheduled task igorlm)
+  igorlmctl logs           follow the daemon's log (Linux: its journal; Windows: the unit's
+                           log file under ~/.local/state/igorlm/services)
   igorlmctl doctor         check + repair igorlm's own requirements (vision
                            model auto-download/load); doctor --no-fix to inspect
   igorlmctl setup          is LM Studio installed, and can IgorLM use it: the read-only
@@ -193,8 +195,10 @@ list; nothing is run), and a verb listed with no arguments refuses any (exit 2):
                            refused beside an unmarked or duplicate doctrine); settings puts
                            them back (./install.sh --claude-only --settings; earlier
                            --no-hook/--no-doctrine choices are not kept). Install the plugin first
-  igorlmctl launcher       (re)install the app-grid launcher (~/.local/share/applications),
-                           rendered from assets/igorlm.desktop.in; it runs `igorlmctl open`
+  igorlmctl launcher       (re)install the app launcher, rendered from
+                           assets/igorlm.desktop.in; it runs `igorlmctl open` (Linux: the
+                           app-grid entry in ~/.local/share/applications; Windows: the
+                           Start Menu shortcut IgorLM)
   igorlmctl uninstall      stop + disable both units + unregister + remove the legacy tray
                            autostart entry + launcher + this checkout's five Claude Code hooks +
                            the install pointer + the report refresh timer + the
