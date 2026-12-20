@@ -43,9 +43,6 @@ test_igorlmctl_help
 test_igorlmctl_release
 test_igorlmctl_update
 test_index_rebuild
-test_install_check
-test_install_probe
-test_install_release
 test_launch   # two cases left: a release layout's path forms (rt03, fr15)
 test_launch_entry
 test_launch_execute
@@ -79,10 +76,9 @@ test_setup_cli
 test_setup_verify_chat
 test_tier_approval
 test_tier_candidates
-test_tier_installer
 test_tier_report
 test_transcripts
-test_tray_removal
+test_tray_removal   # three cases left: they run bin/igorlmctl (uninstall, launcher, status), which is bash and calls python3
 test_tui_cli
 test_update_job
 test_update_result
