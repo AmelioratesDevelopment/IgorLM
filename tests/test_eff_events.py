@@ -332,6 +332,63 @@ def rt02_a_glob_without_paths_or_cwd_has_no_target():
     assert "gl" not in blob_bash("ls -la", agent_id="a-1")
 
 
+def powershell(cmd, cwd):
+    return use("PowerShell", {"command": cmd}, cwd=cwd)
+
+
+def ps01_a_powershell_call_is_a_shell_call_with_the_bash_fields():
+    """PS-1: Claude Code's PowerShell tool is the other shell tool. Its call is summarised
+    with the Bash call's own keys and the Bash intake category (one shell channel), `nm`
+    keeps the real tool name, and what it read and searched comes from the gate's parser:
+    a view is a read ([path, ranged], with its line range), a whole file piped on is a ranged
+    read, a recursive Select-String or findstr /s is a grep with a directory target, a
+    program (rg, git grep) is read as in Bash. `# direct`, its reason and category are the
+    one grammar's. Paths are this system's, so the same case holds on Linux and Windows."""
+    assert ev.SHELL_TOOLS == {"Bash", "PowerShell"}
+    assert ev.intake_category("PowerShell") == "Bash"
+    assert ev.intake_category("PowerShell", direct=True) == "Bash_direct"
+    with tempfile.TemporaryDirectory() as d:
+        d = os.path.realpath(d)
+        os.mkdir(os.path.join(d, "src"))
+        f, sub = os.path.join(d, "f.c"), os.path.join(d, "src", "g.c")
+        u = powershell("Get-Content f.c", d)
+        assert (u["nm"], u["cat"], u["cmd"]) == ("PowerShell", "Bash", "Get-Content f.c"), u
+        assert u["br"] == [[f, False]] and u["lr"] == [[1, ev.BIG_LINE]], u
+        u = powershell("Get-Content f.c | Select-Object -Skip 4 -First 5", d)
+        assert u["br"] == [[f, True]] and u["lr"] == [[5, 9]] and u["bw"] == "bounded_pipe", u
+        u = powershell("cd src; (gc g.c)[9..29]", d)
+        assert u["br"] == [[sub, True]] and u["lr"] == [[10, 30]], u
+        u = powershell("Get-Content f.c -Tail 50", d)
+        assert u["br"] == [[f, True]] and "lr" not in u, "the last lines have no numbers"
+        u = powershell("Get-Content f.c | Select-String foo", d)
+        assert u["br"] == [[f, True]] and "gr" not in u, "a whole file piped on: a ranged read"
+        u = powershell("Get-ChildItem src -Recurse | Select-String 'foo_bar' | select -First 5", d)
+        assert u["gr"] == [[[os.path.join(d, "src")], "foo_bar", True]] and "br" not in u, u
+        u = powershell("findstr /s /n foo_bar *.c", d)
+        assert u["gr"] == [[[d], "foo_bar", True]], u
+        u = powershell("gci -r | sls foo # direct: need every raw hit to quote", d)
+        assert u["gr"] and u["dr"] and u["rs"] and u["cat"] == "Bash_direct", u
+        assert (u["rt"], u["rc"]) == ("need every raw hit to quote", "verbatim"), u
+        u = powershell("Get-ChildItem # direct", d)
+        assert u["dr"] and not u.get("rs") and u["rc"] == "bare" and u["cat"] == "Bash_direct"
+        u = powershell("Get-ChildItem # directory listing", d)
+        assert not u.get("dr") and u["cat"] == "Bash", u
+        assert powershell("git diff HEAD~1", d).get("gd")
+        assert powershell("pytest -q | Select-Object -Last 20", d)["bw"] == "bounded_pipe"
+        u = powershell("rg foo_bar", d)                # a program: read as Bash reads it
+        assert u["gr"] == [[[d], "foo_bar", True]], u
+        for cmd in ("Get-Content $f", "foreach ($x in 1) { gc f.c }", "gc 'unbalanced",
+                    "", "Get-ChildItem"):
+            u = powershell(cmd, d)                      # not itemised, counted all the same
+            assert (u["nm"], u["cat"]) == ("PowerShell", "Bash") and "br" not in u, (cmd, u)
+    block = {"type": "tool_use", "id": "toolu_p1", "name": "PowerShell",
+             "input": {"command": "Get-ChildItem -Recurse | Select-String foo"}}
+    u = ev.use_summary(block, blob_row(block))          # a row with no cwd
+    assert u["cat"] == "Bash" and "gr" not in u and "br" not in u, u
+    u = use("PowerShell", {"command": 7}, cwd="/w")     # a malformed input degrades
+    assert u["cat"] == "Bash" and "cmd" not in u, u
+
+
 def t_a40_new_denial_kinds_come_from_the_gates_own_texts():
     """T-A40 (feature_igorlm_share_boost FR-12): read:range and bash:view are recognised
     from the very texts the gates print (gate_kinds' builders), every redirect still carries
@@ -440,6 +497,7 @@ TESTS = [t06_igorlm_scope_per_tool_and_generic_keys_for_unknown_tools,
          t09c_malformed_rows_degrade_instead_of_raising,
          ep_t05_answer_signals_come_from_the_body_not_the_evidence_block,
          ab02_a_result_counts_its_bare_line_refs,
+         ps01_a_powershell_call_is_a_shell_call_with_the_bash_fields,
          rt01_a_recursive_grep_without_a_cwd_has_no_target_and_never_raises,
          rt02_a_glob_without_paths_or_cwd_has_no_target]
 

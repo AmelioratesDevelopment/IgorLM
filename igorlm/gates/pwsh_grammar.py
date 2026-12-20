@@ -927,6 +927,14 @@ def bounded(lines):
     return any(_bounding(stage) for stages in lines for stage in stages[1:])
 
 
+def is_bounded(cmd):
+    """bounded() of a command line; False for one that cannot be read."""
+    try:
+        return bounded(statements(cmd))
+    except ValueError:
+        return False
+
+
 # ---- facts -------------------------------------------------------------------------------------
 _OWN_NAMES = (CONTENT_NAMES | PAGER_NAMES | SELECT_NAMES | CHILDITEM_NAMES | STRING_NAMES
               | FINDSTR_NAMES | _CD_NAMES | _PUSH_NAMES | _POP_NAMES | _PASS_NAMES

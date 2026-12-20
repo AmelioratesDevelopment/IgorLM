@@ -595,6 +595,60 @@ def t28_intake_by_category():
                    "Task": (1, 70), "IgorLM": (1, 40)}, got
 
 
+# --- the shell channel: Bash and PowerShell --------------------------------------------------
+GATE_PWSH = ("PreToolUse:PowerShell hook error: `Get-ChildItem /w/src -Recurse | Select-String "
+             "foo` is a recursive search whose raw hits would land in context. Machine policy: "
+             'offload it to the local LLM — call mcp__igorlm__search(pattern: "foo", paths: '
+             '["/w/src"], question: "...") instead')
+
+
+def ps02_powershell_calls_are_counted_with_the_bash_ones():
+    """PS-2: a PowerShell tool call is a shell call. A session that ran its commands through
+    PowerShell gives the figures the same session gives through Bash: the M9a census (calls,
+    `# direct`, pre-emptive or after a redirect, reasons), the M15 intake categories (so R4's
+    direct reads), and the M8 gate response classes; the gate record's `tool` keeps the real
+    tool name. A mixed session is the sum."""
+    def session(shell, sweep, tail, gate_text):
+        s = Seg()
+        s.add(shell, {"command": sweep}, gate_text, err=True)           # redirected
+        s.add(shell, {"command": sweep + "  # direct: need every raw hit"}, "y" * 50)
+        s.add(shell, {"command": tail}, "z" * 30)
+        s.filler(4)
+        s.add(shell, {"command": tail + "  # direct"}, "w" * 20)        # pre-emptive, bare
+        return s
+    bash = session("Bash", "grep -rn foo /w/src", "git status", GATE_BASH)
+    pwsh = session("PowerShell", "Get-ChildItem /w/src -Recurse | Select-String foo",
+                   "git status", GATE_PWSH)
+    census = {}
+    for name, s in (("Bash", bash), ("PowerShell", pwsh)):
+        recs = s.classify()
+        census[name] = t = total(recs["bash"])
+        assert (t["bash"], t["direct"], t["direct_after"], t["direct_pre"], t["direct_reason"],
+                t["direct_bare"]) == (4, 2, 1, 1, 1, 1), (name, t)
+        gate = recs["gate"]
+        assert [(g["gate"], g["tool"], g["resp"]) for g in gate] == \
+            [("bash:grep", name, "direct")], (name, gate)
+        by = cl.rollup(cl.bucket_increments(recs, DIMS), "intake", by="cat")
+        got = {k: (v["n"], v["chars"]) for k, v in by.items() if k.startswith("Bash")}
+        assert got == {"Bash_direct": (2, 70), "Bash": (2, len(GATE_BASH if name == "Bash"
+                                                                else GATE_PWSH) + 30)}, got
+        assert [r["rt"] for r in recs["dreason"]] == ["need every raw hit"], recs["dreason"]
+    assert census["Bash"] == census["PowerShell"], census
+    # After a redirect of a PowerShell command, a rewritten PowerShell command is the
+    # "rewritten" response, bounded when it pipes into Select-Object.
+    s = Seg()
+    s.add("PowerShell", {"command": "Get-ChildItem /w/src -Recurse | Select-String foo"},
+          GATE_PWSH, err=True)
+    s.add("PowerShell", {"command": "Get-ChildItem /w/src -Recurse | Select-String foo | "
+                                    "Select-Object -First 20"})
+    assert s.classify()["gate"][0]["resp"] == "bash_rewritten:bounded_pipe"
+    # run_and_digest answered, then the same script run raw in PowerShell: the M5 re-run.
+    rad = lambda s: s.ms("run_and_digest", {"script": "python -m pytest tests -q",   # noqa: E731
+                                            "question": "did it pass"}, "exit code: 1")
+    got = fallback(rad, lambda s: s.add("PowerShell", {"command": "python -m pytest tests -q"}))
+    assert got[:2] == ({"rerun"}, 1), got
+
+
 # --- D13: the ledger join -------------------------------------------------------------------
 def joined(seg, rows, used=frozenset()):
     recs = seg.classify()
@@ -1565,6 +1619,7 @@ TESTS = [t10_reread_within_k_and_anywhere,
          t26_flagged_vs_no_flag_calls,
          t27_doctrine_fit_and_question_style,
          t28_intake_by_category,
+         ps02_powershell_calls_are_counted_with_the_bash_ones,
          t29_timestamp_join_window_note_greedy_used_and_skew,
          t30_exact_call_id_join_wins_and_others_fall_back,
          t31_net_avoided_arithmetic,

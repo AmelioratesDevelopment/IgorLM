@@ -527,7 +527,9 @@ def _busy(path):
 # next performance run rebuild it (its fingerprint, recorded in `rebuilt`, no longer matches).
 CODE_FILES = [os.path.join(_PKG_DIR, n) for n in (
     "transcripts.py", "effectiveness.py", "eff_classify.py", "eff_events.py",
-    "answer_signals.py", "briefing_log.py", "evidence.py", "gate_kinds.py")]
+    "answer_signals.py", "briefing_log.py", "evidence.py", "gate_kinds.py",
+    # eff_events reads a PowerShell tool call with the gate's own parser
+    os.path.join("gates", "pwsh_grammar.py"))]
 
 
 def code_fingerprint():

@@ -287,6 +287,10 @@ def cases(work, big, indexed):
         ("bash", direct("bash"),
          {"session_id": "s-1", "tool_name": "Bash",
           "tool_input": {"command": 'grep -rn "clock_trust" components/'}, "cwd": work}, work),
+        ("powershell", direct("powershell"),      # the same sweep in the PowerShell tool
+         {"session_id": "s-1", "tool_name": "PowerShell",
+          "tool_input": {"command": "Get-ChildItem components -Recurse | "
+                                    "Select-String 'clock_trust'"}, "cwd": work}, work),
         ("clew", direct("clew"),
          {"session_id": "s-1", "tool_name": "mcp__plugin_clew_clew__dossier",
           "tool_input": {"subject": "power_mgr_tick"}, "cwd": os.path.join(indexed, "src"),

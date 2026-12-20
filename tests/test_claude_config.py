@@ -989,7 +989,7 @@ def s4_the_two_libs_carry_the_same_launcher():
             assert not used, f"{os.path.basename(lib)} still runs {tool}: {used}"
 
 
-TESTS = [h1_the_table_lists_the_four_hooks,
+TESTS = [h1_the_table_lists_the_five_hooks,
          h2_what_is_registered_is_launch_pys_statement,
          h3_a_registered_entry_starts_its_script,
          h4_a_hook_is_registered_once_and_backed_up_once,
