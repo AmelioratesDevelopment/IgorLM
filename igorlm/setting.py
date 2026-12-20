@@ -20,7 +20,6 @@ at call time (routing_mode keeps its path in a module attribute that tests re-po
 Stdlib only: the gates and `igorlmctl` import it on the system python3.
 """
 import os
-import tempfile
 
 
 def int_between(low, high):
@@ -89,6 +88,7 @@ class Setting:
         path = self.path
         directory = os.path.dirname(path)
         os.makedirs(directory, exist_ok=True)
+        import tempfile            # here, not at the top: the gate hooks only ever read
         fd, tmp = tempfile.mkstemp(dir=directory, prefix=f".{os.path.basename(path)}.")
         try:
             with os.fdopen(fd, "w") as f:

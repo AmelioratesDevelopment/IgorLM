@@ -16,12 +16,12 @@ them through this append-only file in the state dir (~/.local/state/igorlm):
 A record is {"t": epoch, "k": kind, "p": realpath, "a": first line, "b": last line,
 "s": session, "h": input hash}, the absent ones left out: paths and numbers, never content.
 One O_APPEND write per call, mode 0600, rotated at 512 KB to `.1` with briefing_log's flock
-pattern. Readers scan the last 128 KB across the rotation and skip partial or corrupt lines;
+pattern. Paths are compared through same_path() and under(), the one place that knows a
+Windows path matches whatever its case or its separators (on Linux both are exact, as ever). Readers scan the last 128 KB across the rotation and skip partial or corrupt lines;
 no journal means no records, an unreadable one means None (the gates then allow). The
 daemon writes before its tool returns, so a record is on disk before Claude's next call.
 Stdlib only: the gates import it on the system python3.
 """
-import hashlib
 import json
 import os
 import time
@@ -37,6 +37,7 @@ GRANT_WINDOW_S = 10 * 60
 INSIST_WINDOW_S = 120
 INSIST_MIN_AGE_S = 1.0          # a repeat comes a model turn later; a parallel twin does not
 _GLOB_CHARS = "*?["
+_SEPARATORS = tuple(c for c in (os.sep, os.altsep) if c)      # "/" | "\\" and "/"
 
 
 def journal_path(state=None):
@@ -46,6 +47,21 @@ def journal_path(state=None):
 
 def _real(path):
     return os.path.realpath(os.path.expanduser(path))
+
+
+def same_path(a, b):
+    """True when `a` and `b` spell one path on this system: exactly equal on Linux; equal
+    whatever the case and the separators on Windows (os.path.normcase is the rule)."""
+    return isinstance(a, str) and isinstance(b, str) and os.path.normcase(a) == os.path.normcase(b)
+
+
+def under(path, root):
+    """True when `path` is `root` or lies below it, by same_path()'s rule. A root that only
+    shares a name prefix (`/src` and `/srcx`) is not above."""
+    if not (isinstance(path, str) and isinstance(root, str)):
+        return False
+    p, r = os.path.normcase(path), os.path.normcase(root)
+    return p == r or p.startswith(r.rstrip(os.sep) + os.sep)
 
 
 def record(kind, path=None, lo=None, hi=None, session=None, key=None, now=None):
@@ -83,12 +99,13 @@ def grant_root(path):
     p = os.path.expanduser(path)
     cut = min((p.index(c) for c in _GLOB_CHARS if c in p), default=None)
     if cut is not None:
-        p = p[:cut] if p[:cut].endswith("/") else os.path.dirname(p[:cut])
+        p = p[:cut] if p[:cut].endswith(_SEPARATORS) else os.path.dirname(p[:cut])
     return _real(p or "/")
 
 
 def input_key(*parts):
     """A 16-hex-digit key for one tool input (the insist escape matches it exactly)."""
+    import hashlib                 # here, not at the top: most hook runs never need a key
     return hashlib.sha1(json.dumps(parts, default=str).encode()).hexdigest()[:16]
 
 
@@ -155,19 +172,15 @@ def cited_covers(records, path, lo, hi, now, window=CITE_WINDOW_S, slack=CITE_SL
     """True when a cite of `path` from the last `window` seconds holds lines lo..hi, give or
     take `slack` lines at either end."""
     p = _real(path)
-    return any(_fresh(r, CITE, now, window) and r.get("p") == p and _covers(r, lo, hi, slack)
-               for r in records)
-
-
-def _under(path, root):
-    return isinstance(root, str) and (path == root or path.startswith(root.rstrip("/") + "/"))
+    return any(_fresh(r, CITE, now, window) and same_path(r.get("p"), p)
+               and _covers(r, lo, hi, slack) for r in records)
 
 
 def has_grant(records, path, now, window=GRANT_WINDOW_S):
     """True when a grant from the last `window` seconds covers `path` (the path itself, or a
     directory or root above it)."""
     p = _real(path)
-    return any(_fresh(r, GRANT, now, window) and _under(p, r.get("p")) for r in records)
+    return any(_fresh(r, GRANT, now, window) and under(p, r.get("p")) for r in records)
 
 
 def denied_recently(records, key, now, window=INSIST_WINDOW_S, min_age=INSIST_MIN_AGE_S):

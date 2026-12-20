@@ -33,21 +33,14 @@ Created: 2026-08-26
 """
 import json
 import os
+import collections
 import re
 import shlex
 import sys
-from typing import NamedTuple
 
-# "Is this repo clew-indexed" must be the SAME rule clew_digest accepts (igorlm/
-# clew_state.lookup), or the gate redirects grep to a tool that then refuses. Imported with
-# the repo root appended to sys.path. Any failure (gate copied alone, broken checkout) means
-# "not indexed": no clew redirect, never a crash — a gate that raises blocks Bash outright.
+# The package is imported with the repo root appended to sys.path.
 _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.append(_REPO)                            # after the stdlib, never ahead of it
-try:
-    from igorlm import clew_state
-except Exception:
-    clew_state = None
 # The view rule, the message texts and the health probe. Without them (the gate copied
 # alone) every command passes: fail open.
 try:
@@ -72,17 +65,10 @@ class _Inert(Exception):
     """IgorLM is not there to take the work (daemon or balancer down): allow everything."""
 
 
-class Seg(NamedTuple):
-    """One simple command of the line, as rules A-F judge it: its text, the producer's argv
-    (cut at a bare `|`), its tool, options and other args, the cwd after any `cd`, and
-    whether the whole line pipes into an output-limiting tool."""
-    text: str
-    argv: list
-    tool: str
-    opts: list
-    args: list
-    cwd: str
-    bounded: bool
+# One simple command of the line, as rules A-F judge it: its text, the producer's argv (cut
+# at a bare `|`), its tool, options and other args, the cwd after any `cd`, and whether the
+# whole line pipes into an output-limiting tool. (collections, not typing: see view_policy.)
+Seg = collections.namedtuple("Seg", "text argv tool opts args cwd bounded")
 
 
 class Gate:
@@ -108,7 +94,9 @@ def q(s):
 
 
 def _resolve(seg, arg):
-    return os.path.join(seg.cwd, os.path.expanduser(arg))
+    """The file or directory `arg` names in `seg` (view_policy.resolve: the one rule, which
+    also reads Git Bash's `/c/dir` spelling on Windows)."""
+    return view_policy.resolve(seg.cwd, arg)
 
 
 def clew_repo_for(path):
@@ -117,12 +105,18 @@ def clew_repo_for(path):
     call — callers, callees, definition, threads, locks — where grep returns hits.
     "Has an index" is clew_state.lookup: a registry entry for THIS path with its
     clew.db present. (The basename-prefix scan it replaces matched other checkouts'
-    indexes — lib_component vs its .2nd/.3rd/.4th twins, verified 2026-10-09.)"""
+    indexes — lib_component vs its .2nd/.3rd/.4th twins, verified 2026-10-09.)
+    It must be the SAME rule clew_digest accepts, or the gate redirects grep to a tool that
+    then refuses. clew_state is imported here, when a recursive grep found a git root, not at
+    the top: only this rule needs it, and every Bash call would pay for it. Any failure (the
+    gate copied alone, a broken checkout) means "not indexed": no clew redirect, never a
+    crash — a gate that raises blocks Bash outright."""
     p = os.path.abspath(path)
     while True:
         if os.path.isdir(os.path.join(p, ".git")):
             try:
-                return p if clew_state is not None and clew_state.lookup(p).indexed else None
+                from igorlm import clew_state
+                return p if clew_state.lookup(p).indexed else None
             except Exception:
                 return None
         nxt = os.path.dirname(p)
@@ -156,7 +150,7 @@ def segments(cmd, cwd, bounded):
     for text in _SEGMENT_RE.split(cmd):
         argv = _producer_argv(text.strip())
         if argv[:1] == ["cd"] and len(argv) > 1:
-            cwd = os.path.join(cwd, os.path.expanduser(argv[1]))
+            cwd = view_policy.resolve(cwd, argv[1])
         elif argv:
             yield _seg(text.strip(), argv, cwd, bounded)
 
@@ -352,7 +346,7 @@ def reason(inp):
 def main():
     """Read the hook input, print a deny when a rule fires; never raise, never block."""
     try:
-        text = reason(json.load(sys.stdin))
+        text = reason(json.load(sys.stdin.buffer))  # bytes: UTF-8 on every system
     except Exception:                             # _Inert included: never block Bash
         return
     if text:

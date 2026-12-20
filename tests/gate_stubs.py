@@ -14,12 +14,113 @@ suite has used since its first version (tests/test_igorlm_bash_gate.py:32-83):
     and the payload a top-level `waiting` count (feature_offset_gaps_phase5, TM-5A: the
     capacity footer reads them).
 
+The gate suites also share, from here, what makes one test the same on Linux and on Windows:
+
+  * hook_argv(gate) / script_argv(path): the argument vector that starts a hook the way
+    Claude Code starts it on this system (igorlm/gates/launch.py, the one statement of the
+    registered commands: the script's own path on Linux, `python <script>` on Windows, where
+    no file starts by its path),
+  * shell_form_argv(command, plugin_root): the argument vector Claude Code runs a shell-form
+    hook `command` with (the plugin's hooks.json): `sh -c` on Linux, Git Bash on Windows,
+    with ${CLAUDE_PLUGIN_ROOT} already substituted as Claude Code substitutes it,
+  * home_env(home): an environment whose home directory is `home` (HOME on Linux,
+    USERPROFILE on Windows; both are set, so one call serves both),
+  * bash_spelling(path): a path as Git Bash spells it on Windows (`/c/dir/f.c`), which is the
+    path itself on Linux,
+  * budget_ms(ms): a hook's wall-time budget on this machine: the budget itself on a
+    workstation, on Linux and on Windows alike, times IGORLM_TEST_CPU_SCALE where a workflow
+    declares its machines slower (tests/run_all.py and .github/workflows/tests.yml: the one
+    factor, which tests/test_bench_compare.py reads too),
+  * unusable_dir(path): a place where no directory can be made and no file written, on
+    either system and for root too (a regular file stands there). Windows has no permission
+    bits to take away, so the read-only-directory cases of these suites keep their chmod
+    where modes are enforced and use this everywhere.
+
 Not a suite: run-tests.sh runs tests/test_*.py only.
 """
 import http.server
 import json
+import os
+import shutil
 import socket
+import sys
 import threading
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+from igorlm.gates import launch  # noqa: E402
+from igorlm.hostos import files as hostfiles  # noqa: E402
+from igorlm.hostos import shell  # noqa: E402
+from igorlm.hostos import tools  # noqa: E402
+
+# True where a test can take a directory's or a file's permission away with chmod and see the
+# system refuse: modes are enforced (not on Windows) and this user is not root.
+CHMOD_BINDS = hostfiles.MODES_ENFORCED and getattr(os, "geteuid", lambda: 1)() != 0
+
+
+CPU_SCALE_ENV = "IGORLM_TEST_CPU_SCALE"
+
+
+def budget_ms(ms):
+    """The wall-time budget `ms` as this machine must meet it: unchanged unless the
+    environment declares the machine slower than a workstation by a factor."""
+    return ms * float(os.environ.get(CPU_SCALE_ENV) or 1)
+
+
+def hook_argv(gate, root=ROOT):
+    """The argument vector that starts hook `gate` ("read", "bash", "clew", "subagent") of
+    the checkout at `root` as settings.json registers it on this system."""
+    return launch.argv(gate, root)
+
+
+def script_argv(path):
+    """The argument vector that starts the hook script at `path` (a copy of one in a
+    throwaway checkout) as Claude Code starts a script on this system."""
+    return shell.script_argv(path)
+
+
+def shell_form_argv(command, plugin_root, slashed=False):
+    """The argument vector Claude Code runs the shell-form hook `command` with on this system
+    (its hooks reference: "`sh -c` on macOS and Linux, Git Bash on Windows"; measured on
+    Windows with Claude Code 2.1.353: `<Git>\\bin\\bash.exe -c <command>`), after it put the
+    plugin's directory where the command says ${CLAUDE_PLUGIN_ROOT}. On Windows that directory
+    arrived with backslashes in the measured run (a plugin loaded with --plugin-dir), while
+    the plugins reference says "most substituted paths use forward slashes": `slashed` picks
+    the second spelling, and a command has to work with both. `sh` is whatever this system
+    calls sh (dash on Ubuntu), so a command that needs bash fails here as it would there."""
+    sh = shutil.which("sh") or tools.bash()
+    assert sh, tools.BASH_FIX
+    root = tools.slashed(plugin_root) if slashed else plugin_root
+    return [sh, "-c", command.replace("${CLAUDE_PLUGIN_ROOT}", root)]
+
+
+def home_env(home, base=None, **extra):
+    """A copy of `base` (default: this process's environment) whose home directory is
+    `home` on either system, plus `extra`."""
+    env = dict(os.environ if base is None else base)
+    env.update(HOME=home, USERPROFILE=home)
+    env.update(extra)
+    return env
+
+
+def bash_spelling(path):
+    """`path` as Claude Code's Bash tool may spell it on this system besides the native way:
+    `/c/dir/f.c` for `C:\\dir\\f.c` on Windows (Git Bash); the path itself where it has no
+    drive letter."""
+    drive, rest = os.path.splitdrive(path)
+    if len(drive) == 2 and drive[1] == ":":
+        return "/" + drive[0].lower() + rest.replace("\\", "/")
+    return path
+
+
+def unusable_dir(path):
+    """Put a regular file at `path`, so that nothing can be created under it and it cannot be
+    made a directory, whatever the system and the user. Returns `path`."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("a file where a directory is wanted\n")
+    return path
 
 
 def start_stub_daemon():

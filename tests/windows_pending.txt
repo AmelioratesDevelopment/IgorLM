@@ -29,7 +29,6 @@ test_catalog_jobs
 test_clew_build
 test_clew_digest
 test_clew_explore
-test_clew_gate
 test_clew_state
 test_context_fit
 test_context_overflow
@@ -55,12 +54,10 @@ test_engine_mix
 test_evidence
 test_evidence_wiring
 test_export_public
-test_gate_journal
 test_gather_directories
 test_history_scan
 test_history_scan_api
 test_hooks_lib
-test_igorlm_bash_gate
 test_igorlmctl_help
 test_igorlmctl_release
 test_igorlmctl_update
@@ -89,12 +86,9 @@ test_model_selection
 test_perf_job
 test_performance
 test_performance_refresh
-test_plugin_entry
-test_plugin_package
 test_product_name
 test_profiles_api
 test_profiles_routes
-test_read_gate
 test_release_build
 test_release_channel
 test_release_dashboard
@@ -117,7 +111,6 @@ test_setup_check_keeper   # one case left: keeper.keeper_alive() reads /proc (rt
 test_setup_cli
 test_setup_verify_chat
 test_statefile
-test_subagent_brief
 test_tier_approval
 test_tier_candidates
 test_tier_installer
@@ -128,6 +121,5 @@ test_tui_cli
 test_update_job
 test_update_result
 test_version
-test_view_policy
 test_vision_resolution   # one timing case is unreliable: a 2 s cap measured 3.0 s
 test_vram_tiers
