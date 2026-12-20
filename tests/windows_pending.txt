@@ -110,7 +110,6 @@ test_scan_cadence
 test_search_engine
 test_search_hits
 test_search_output
-test_service_control
 test_settings_api
 test_settings_client
 test_settings_tabs

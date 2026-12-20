@@ -723,7 +723,9 @@ def t48_launch_and_service_control_import_on_every_os():
     # the failure page's tab icon costs the launcher no platform module.
     launch_local = {"igorlm.service_control", "igorlm.release", "igorlm.favicon"}
     assert "igorlm.favicon" in _top_level_imports(LAUNCH_PY), "the tab icon's one helper"
-    for path, allowed_local in ((SC_PY, set()), (LAUNCH_PY, launch_local)):
+    # service_control reaches Task Scheduler through igorlm.hostos (services), the host layer
+    # that imports on every OS by contract: stdlib only, its platform modules behind WINDOWS.
+    for path, allowed_local in ((SC_PY, {"igorlm.hostos"}), (LAUNCH_PY, launch_local)):
         names = _top_level_imports(path)
         assert not names & (POSIX_ONLY | WINDOWS_ONLY), (path, names)
         local = {n for n in names if n.startswith("igorlm")}

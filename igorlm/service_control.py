@@ -1,9 +1,22 @@
-"""The one place that knows systemd (feature_dashboard NFR-5).
+"""The one place that knows systemd (feature_dashboard NFR-5), and the one interface to
+IgorLM's services on every system.
 
-Every new module asks this one about IgorLM's user units, so feature_cross_platform's
-ServiceBackend later replaces this body and none of its callers. Stdlib only, and it imports on
-every OS: off Linux (or with no `systemctl` on PATH) each function answers with a reason that
-starts "unsupported" or names the missing tool, and runs nothing.
+Every module asks this one about IgorLM's user units. Two service managers are behind it,
+with one contract:
+
+  Linux     systemd's user manager, through the `systemctl --user` and `systemd-run --user`
+            calls below. This file is the only one that may name systemctl.
+  Windows   per-user Task Scheduler tasks, through igorlm/hostos/services.py: the unit
+            `igorlm.service` is the task `igorlm`, whose action runs a supervisor
+            (igorlm/hostos/supervise.py) that keeps the unit file's promises (Restart=always,
+            RestartSec, RestartPreventExitStatus, the control-group stop, the log).
+
+Which of the two a platform has is igorlm.hostos.services.manager()'s answer, so no function
+here tests the operating system itself. Each function's description below gives the systemd
+call; "On Windows" at the end of this text gives what the same function does there. Stdlib
+only, and it imports on every OS: where neither manager can be driven (another system, no
+`systemctl` or no `schtasks.exe` on PATH) each function answers with a reason that starts
+"unsupported" or names the missing tool, and runs nothing.
 
   unit_facts(unit)    what `systemctl --user show` says: loaded, active, ExecStart's argv,
                       MainPID and when the unit last entered active (the launcher's facts)
@@ -51,6 +64,31 @@ call means systemd took the job and is now stopping this process: it is reported
 The unit names are igorlm.service and igorlm-balancer.service, or IGORLM_DAEMON_UNIT and
 IGORLM_BALANCER_UNIT (the daemon already reads the latter), so a test can point every call at
 a unit that does not exist.
+
+On Windows (igorlm/hostos/services.py has the mechanism; the answers are the same):
+
+  unit_facts(unit)    loaded: the task exists; active, MainPID and the start time: the
+                      supervisor's state file; ExecStart's argv: the command the task's
+                      supervisor runs
+  managed_self()      this process is the main process the unit's live supervisor started,
+                      or the interpreter that process runs when it is a virtual
+                      environment's python.exe (read from the state file: no process is run)
+  restart_self(), stop_units()
+                      the supervisor's restart or stop event is set: queued, and the caller
+                      can still answer. The stop ends every process of the unit (its Job
+                      Object), as the cgroup stop does. No call is killed by its own stop, so
+                      SELF_STOP_QUEUED never appears; the own unit is still stopped last
+  start(unit)         `schtasks /Run`, then a wait until the supervisor reports the command
+                      running; a unit that already runs is left alone
+  is_enabled(), set_enabled()
+                      the task's logon trigger; switching it registers the task again and
+                      never touches the running service
+  run_transient()     a supervisor of its own for the command, started outside the caller's
+                      Job Object; transient_status() reads its state, and reads "not-found"
+                      once it has ended, as a collected systemd unit does. Of `properties`
+                      only RuntimeMaxSec is understood; any other is refused, not dropped
+  manager_environment()
+                      the user's logon environment, which is what a task is started with
 """
 import dataclasses
 import os
@@ -60,6 +98,8 @@ import signal
 import subprocess
 import sys
 import time
+
+from igorlm.hostos import services as hostservices
 
 DAEMON_UNIT = "igorlm.service"
 BALANCER_UNIT = "igorlm-balancer.service"
@@ -198,6 +238,34 @@ def login_units() -> tuple[str, str]:
     return balancer_unit(), daemon_unit()
 
 
+def _tasks(platform: str | None) -> bool:
+    """Whether `platform`'s service manager is Task Scheduler, which igorlm/hostos/services.py
+    drives. (systemd's calls are this module's own.)"""
+    return hostservices.manager(platform) == hostservices.TASK_SCHEDULER
+
+
+def _on_tasks(platform: str | None) -> bool:
+    """Whether a call for `platform` goes to Task Scheduler: it is that platform's manager
+    and it can be driven from this host. When it is the manager but cannot be driven, the
+    caller's own unsupported_reason() check answers."""
+    return _tasks(platform) and hostservices.unsupported_reason(platform) is None
+
+
+def manager(platform: str | None = None) -> str | None:
+    """The service manager IgorLM's units run under here: "systemd" on Linux (whether or not
+    systemctl answers right now), "task-scheduler" on a Windows host that has it, and None
+    where this code drives none (another system, or Windows named from a host that is not
+    Windows).
+
+    Args:
+        platform: A sys.platform value; defaults to this interpreter's.
+    """
+    kind = hostservices.manager(platform)
+    if kind == hostservices.TASK_SCHEDULER and not _on_tasks(platform):
+        return None
+    return kind
+
+
 def unsupported_reason(platform: str | None = None) -> str | None:
     """Why this host cannot control IgorLM's units, or None when it can.
 
@@ -205,8 +273,11 @@ def unsupported_reason(platform: str | None = None) -> str | None:
         platform: A sys.platform value; defaults to this interpreter's.
     """
     platform = sys.platform if platform is None else platform
-    if not platform.startswith("linux"):
-        return f"unsupported: service control needs systemd, and this is {platform}"
+    if _tasks(platform):
+        return hostservices.unsupported_reason(platform)
+    if hostservices.manager(platform) != hostservices.SYSTEMD:
+        return ("unsupported: service control needs systemd (Linux) or Task Scheduler "
+                f"(Windows), and this is {platform}")
     if shutil.which(SYSTEMCTL) is None:
         return "systemctl not found on PATH: service control needs systemd's user manager"
     return None
@@ -303,6 +374,8 @@ def unit_facts(unit: str, *, platform: str | None = None) -> UnitFacts:
     why = unsupported_reason(platform)
     if why:
         return UnitFacts(unit=unit, error=why)
+    if _tasks(platform):
+        return UnitFacts(unit=unit, **hostservices.facts(unit)._asdict())
     args = [SYSTEMCTL, "--user", "show", unit]
     for prop in SHOW_PROPERTIES:
         args += ["-p", prop]
@@ -321,10 +394,14 @@ def managed_self(pid: int | None = None, unit: str | None = None, *,
     """
     pid = os.getpid() if pid is None else pid
     unit = unit or daemon_unit()
-    facts = unit_facts(unit, platform=platform)
-    if facts.error:
-        return Managed(False, facts.error)
-    if facts.main_pid != pid:
+    if _on_tasks(platform):
+        mine, error = hostservices.is_main(unit, pid)
+    else:
+        facts = unit_facts(unit, platform=platform)
+        mine, error = facts.main_pid == pid, facts.error
+    if error:
+        return Managed(False, error)
+    if not mine:
         return Managed(False, f"this IgorLM (pid {pid}) was not started by {unit}; restart it "
                               "where you started it")
     return Managed(True, None)
@@ -353,6 +430,8 @@ def _call(argv: list[str], timeout: float, platform: str | None,
 
 def start(unit: str, *, platform: str | None = None) -> Outcome:
     """Start `unit` (`systemctl --user start`). Returns once systemd has started it, or failed."""
+    if _on_tasks(platform):
+        return Outcome(*hostservices.start(unit))
     return _call(start_argv(unit), START_TIMEOUT_S, platform)
 
 
@@ -363,6 +442,8 @@ def restart_self(unit: str | None = None, *, platform: str | None = None) -> Out
     did not start. When the unit is the daemon's own, a SIGTERM exit of systemctl is ok with
     SELF_STOP_QUEUED (module docstring).
     """
+    if _on_tasks(platform):
+        return Outcome(*hostservices.restart(unit or daemon_unit()))
     own = (unit or daemon_unit()) == daemon_unit()
     return _call(restart_self_argv(unit), RESTART_TIMEOUT_S, platform, own_unit=own)
 
@@ -382,9 +463,13 @@ def stop_units_argvs(units: list[str] | tuple[str, ...]) -> list[list[str]]:
     """The argvs stop_units() runs, in order: one call per unit, with the daemon's own unit
     (daemon_unit()) last whatever its place in `units`, because its stop kills the caller's
     systemctl (module docstring)."""
+    return [stop_unit_argv(u) for u in _own_last(units)]
+
+
+def _own_last(units: list[str] | tuple[str, ...]) -> list[str]:
+    """`units` in stop order: the daemon's own unit (daemon_unit()) after every other."""
     own = daemon_unit()
-    ordered = [u for u in units if u != own] + [u for u in units if u == own]
-    return [stop_unit_argv(u) for u in ordered]
+    return [u for u in units if u != own] + [u for u in units if u == own]
 
 
 def stop_units(units: list[str] | tuple[str, ...], *, platform: str | None = None) -> Outcome:
@@ -403,8 +488,11 @@ def stop_units(units: list[str] | tuple[str, ...], *, platform: str | None = Non
     if not units:
         return Outcome(False, (), "no unit to stop was named; nothing was stopped")
     own = daemon_unit()
-    outcomes = [_call(argv, RESTART_TIMEOUT_S, platform, own_unit=argv[-1] == own)
-                for argv in stop_units_argvs(units)]
+    if _on_tasks(platform):
+        outcomes = [Outcome(*hostservices.stop(u)) for u in _own_last(units)]
+    else:
+        outcomes = [_call(argv, RESTART_TIMEOUT_S, platform, own_unit=argv[-1] == own)
+                    for argv in stop_units_argvs(units)]
     failed = [o for o in outcomes if not o.ok]
     if not failed:
         return outcomes[-1]
@@ -420,14 +508,15 @@ def stop_self(*, platform: str | None = None) -> Outcome:
 # ---- transient units (feature_dashboard Phase 9, FR-51, FR-52) ------------------------------
 def transient_argv(unit: str, command: list[str] | tuple[str, ...], *, log_path: str,
                    description: str, properties: tuple[str, ...] = (),
-                   env: dict[str, str] | None = None) -> list[str]:
+                   env: dict[str, str] | None = None, cwd: str | None = None) -> list[str]:
     """The argv run_transient() runs: `command` as the transient user unit `unit`, collected
     once it ends (--collect: a failed run is not left behind), its stdout and stderr appended
-    to `log_path`, with `properties` (Key=Value) and `env` set on it. `--` ends the options, so
-    the command is never read as one."""
+    to `log_path`, with `properties` (Key=Value) and `env` set on it, in the working directory
+    `cwd` when one is given. `--` ends the options, so the command is never read as one."""
     argv = [SYSTEMD_RUN, "--user", f"--unit={unit}", "--collect", f"--description={description}",
             f"--property=StandardOutput=append:{log_path}",
             f"--property=StandardError=append:{log_path}"]
+    argv += [f"--working-directory={cwd}"] if cwd else []
     argv += [f"--property={p}" for p in properties]
     argv += [f"--setenv={k}={v}" for k, v in sorted((env or {}).items())]
     return argv + ["--", *command]
@@ -435,7 +524,8 @@ def transient_argv(unit: str, command: list[str] | tuple[str, ...], *, log_path:
 
 def run_transient(unit: str, command: list[str] | tuple[str, ...], *, log_path: str,
                   description: str, properties: tuple[str, ...] = (),
-                  env: dict[str, str] | None = None, platform: str | None = None) -> Outcome:
+                  env: dict[str, str] | None = None, cwd: str | None = None,
+                  platform: str | None = None) -> Outcome:
     """Start `command` in the transient user unit `unit` (transient_argv()) and return once
     systemd has started it. The unit belongs to the user manager, not to the caller's cgroup,
     so it outlives a stop or restart of the caller's own unit.
@@ -444,8 +534,12 @@ def run_transient(unit: str, command: list[str] | tuple[str, ...], *, log_path: 
         ok with systemd-run's message, or not ok with why nothing runs (off Linux, no
         systemctl or no systemd-run on PATH, a failed call).
     """
+    if _on_tasks(platform):
+        return Outcome(*hostservices.run_transient(
+            unit, command, log_path=log_path, description=description,
+            properties=properties, env=env, cwd=cwd))
     argv = transient_argv(unit, command, log_path=log_path, description=description,
-                          properties=properties, env=env)
+                          properties=properties, env=env, cwd=cwd)
     why = unsupported_reason(platform)
     if why:
         return Outcome(False, tuple(argv), why)
@@ -481,6 +575,8 @@ def manager_environment(*, platform: str | None = None) -> tuple[dict[str, str],
     why = unsupported_reason(platform)
     if why:
         return {}, why
+    if _tasks(platform):
+        return hostservices.environment()
     ok, out = _run(manager_environment_argv(), SHOW_TIMEOUT_S)
     return (parse_environment(out), None) if ok else ({}, out)
 
@@ -516,6 +612,8 @@ def transient_status(unit: str, *, platform: str | None = None) -> TransientStat
     why = unsupported_reason(platform)
     if why:
         return TransientStatus(unit=unit, error=why)
+    if _tasks(platform):
+        return TransientStatus(unit=unit, **hostservices.transient_status(unit)._asdict())
     ok, out = _run(transient_show_argv(unit), SHOW_TIMEOUT_S)
     if not ok:
         return TransientStatus(unit=unit, error=out)
@@ -554,6 +652,8 @@ def is_enabled(unit: str, *, platform: str | None = None) -> Enabled:
     why = unsupported_reason(platform)
     if why:
         return Enabled(unit=unit, error=why)
+    if _tasks(platform):
+        return Enabled(unit=unit, **hostservices.enabled(unit)._asdict())
     r = _exec(is_enabled_argv(unit), SHOW_TIMEOUT_S)
     if isinstance(r, str):
         return Enabled(unit=unit, error=r)
@@ -562,6 +662,8 @@ def is_enabled(unit: str, *, platform: str | None = None) -> Enabled:
 
 def set_enabled(unit: str, on: bool, *, platform: str | None = None) -> Outcome:
     """Enable or disable `unit` at login (`systemctl --user enable|disable`, never --now)."""
+    if _on_tasks(platform):
+        return Outcome(*hostservices.set_enabled(unit, on))
     return _call(set_enabled_argv(unit, on), ENABLE_TIMEOUT_S, platform)
 
 
