@@ -32,6 +32,7 @@ The servers are real loopback HTTP servers; ForgejoReleases is TM-2 (APPROVED 20
 Run: python3 tests/test_release_channel.py
 """
 import os
+import pathlib
 import socket
 import sys
 import tempfile
@@ -39,10 +40,11 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_fixture as fx  # noqa: E402
 from release_client_fixture import ForgejoReleases, StaticServer, release_json  # noqa: E402
-from release_fixture import ROOT  # noqa: E402
+from release_fixture import ROOT, symlink  # noqa: E402
 from test_release_transport import Recorder  # noqa: E402
 
 sys.path.insert(0, ROOT)
+from igorlm.hostos import files as hostfiles  # noqa: E402
 from igorlm.release import channel, tree  # noqa: E402
 
 TOKEN = "s3cret-token-value"
@@ -112,7 +114,8 @@ def t_the_token_file_is_0600_and_written_atomically():
     with tempfile.TemporaryDirectory() as tmp:
         channel.write_token(tmp, TOKEN)
         path = os.path.join(tmp, channel.TOKEN_FILE)
-        assert os.stat(path).st_mode & 0o777 == 0o600, oct(os.stat(path).st_mode)
+        if hostfiles.MODES_ENFORCED:      # Windows: private by its place in the profile, no mode
+            assert os.stat(path).st_mode & 0o777 == 0o600, oct(os.stat(path).st_mode)
         assert sorted(os.listdir(tmp)) == [channel.TOKEN_FILE], os.listdir(tmp)
         assert channel.read_token(tmp, {}) == TOKEN
         channel.clear_token(tmp)
@@ -207,10 +210,13 @@ def fr5_the_built_in_token_is_only_for_the_built_in_channel_origin():
 def ec2_a_loose_built_in_token_is_made_private_not_refused():
     with tempfile.TemporaryDirectory() as tmp:
         root = built_in_tree(tmp, mode=0o644)
-        c = channel.resolve(defaults(), tmp, {}, system="linux", release_root=root)
+        c = channel.resolve(defaults(), tmp, {}, release_root=root)     # this system's rule
         assert c.token == BUILT_IN, c.token_state
         mode = os.stat(tree.embedded_token_path(root)).st_mode & 0o777
-        assert mode == 0o600, oct(mode)
+        assert mode == 0o600 or not hostfiles.MODES_ENFORCED, oct(mode)
+        # the POSIX rule asked for by name takes the token on any host too (never a refusal)
+        assert channel.resolve(defaults(), tmp, {}, system="linux",
+                               release_root=root).token == BUILT_IN
 
 
 def t_a_built_in_token_that_is_a_link_is_refused():
@@ -218,7 +224,7 @@ def t_a_built_in_token_that_is_a_link_is_refused():
         root = built_in_tree(tmp)
         path = tree.embedded_token_path(root)
         os.rename(path, os.path.join(tmp, "elsewhere"))
-        os.symlink(os.path.join(tmp, "elsewhere"), path)
+        symlink(os.path.join(tmp, "elsewhere"), path)
         refused(lambda: channel.resolve(defaults(), tmp, {}, release_root=root), "config", "link")
 
 
@@ -294,7 +300,7 @@ def t_static_head_over_loopback_and_from_a_directory():
             assert head.version is None
         finally:
             srv.stop()
-        for base in (tmp, "file://" + tmp):
+        for base in (tmp, pathlib.Path(tmp).as_uri()):          # file:///tmp/x, file:///C:/x
             c = cfg(base, source="static")
             head = channel.find_head(c)
             assert channel.fetch(c, head.manifest_url, max_bytes=10) == b"{}", base

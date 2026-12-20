@@ -43,25 +43,41 @@ def release_tree(tmp: str, doc: dict | None = None, raw: str | None = None) -> s
 
 
 class GitSpy:
-    """Put a `git` first on PATH that only records that it ran (then fails), for T-1's
-    "no git call": a real program on PATH, not a patched function."""
+    """Record whether any `git` ran, for T-1's "no git call", with git's own recorder and no
+    stand-in: while the block runs GIT_TRACE names a file, and the real git appends a line to
+    it each time it starts. (A fake `git` first on PATH is not seen on Windows: a program
+    named without a path is looked up as `git.exe`, and a script cannot be one.)"""
 
     def __init__(self, tmp: str) -> None:
-        self.bin, self.marker = os.path.join(tmp, "spybin"), os.path.join(tmp, "git-ran")
-        write_files(self.bin, {"git": f'#!/bin/sh\necho "$@" >> "{self.marker}"\nexit 1\n'},
-                    executable=("git",))
-        self._old = os.environ["PATH"]
+        self.marker = os.path.join(tmp, "git-ran")
+        self._old = os.environ.get("GIT_TRACE")
 
     def __enter__(self) -> "GitSpy":
-        os.environ["PATH"] = self.bin + os.pathsep + self._old
+        os.environ["GIT_TRACE"] = self.marker
         return self
 
     def __exit__(self, *exc: object) -> None:
-        os.environ["PATH"] = self._old
+        if self._old is None:
+            del os.environ["GIT_TRACE"]
+        else:
+            os.environ["GIT_TRACE"] = self._old
 
     @property
     def ran(self) -> bool:
-        return os.path.exists(self.marker)
+        return os.path.exists(self.marker) and os.path.getsize(self.marker) > 0
+
+
+@contextlib.contextmanager
+def no_git_on_path(tmp: str):
+    """While the block runs, PATH holds one empty directory: there is no `git` to start."""
+    empty = os.path.join(tmp, "empty-path")
+    os.makedirs(empty, exist_ok=True)
+    old = os.environ["PATH"]
+    os.environ["PATH"] = empty
+    try:
+        yield
+    finally:
+        os.environ["PATH"] = old
 
 
 def t1_a_release_tree_reports_its_release_facts_without_git():
@@ -70,7 +86,9 @@ def t1_a_release_tree_reports_its_release_facts_without_git():
         git(tmp, "init", "-q", root)               # also a git repo: RELEASE.json still wins
         with GitSpy(tmp) as spy:
             f = version.facts(root)
-        assert not spy.ran, "version.facts ran git on a release tree"
+            assert not spy.ran, "version.facts ran git on a release tree"
+            version.git_facts(root)                # the same spy does see a git call
+            assert spy.ran, "the spy records nothing: the case above proved nothing"
         assert (f.kind, f.version, f.commit, f.channel, f.dirty) == \
             ("release", "0.9.4", SHA, "pilot", False), f
         assert f.line() == f"version=0.9.4 kind=release commit={SHA} channel=pilot", f.line()
@@ -97,8 +115,13 @@ def t2_a_git_checkout_whose_git_fails_reports_commit_unknown():
     with tempfile.TemporaryDirectory() as tmp:
         repo = os.path.join(tmp, "work")
         git_repo(repo, {"igorlm/VERSION": "0.9.3\n"})
-        with GitSpy(tmp):
+        with no_git_on_path(tmp):                  # no git to start
             f = version.facts(repo)
+        assert (f.kind, f.version, f.commit, f.dirty) == ("git", "0.9.3", None, None), f
+        assert version.facts(repo).commit, "the precondition: git answers for this checkout"
+        with open(os.path.join(repo, ".git", "HEAD"), "w") as fh:
+            fh.write("not a ref\n")                # the real git now fails in this checkout
+        f = version.facts(repo)
         assert (f.kind, f.version, f.commit, f.dirty) == ("git", "0.9.3", None, None), f
 
 

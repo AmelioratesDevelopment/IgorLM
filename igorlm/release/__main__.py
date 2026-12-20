@@ -125,9 +125,25 @@ def _dispatch(args: argparse.Namespace, ctx: updater.Context, stdin: TextIO) -> 
                              token=token, clear_token=args.clear_token)
 
 
+def _plain_output() -> None:
+    """stdout and stderr as `igorlmctl` writes them (igorlm/ctl.py _plain_output), since both
+    updaters' lines go to the same update.log and are read back as UTF-8: UTF-8 whatever the
+    locale, and "\\n" line ends. A detached update runs this file with `python -I`, which
+    ignores PYTHONUTF8, so on Windows its output was in the console's code page: an
+    installer's failure text (it holds a ✗) or a path outside that code page then ended the
+    run with UnicodeEncodeError on the very line that says how it ended. A stream that
+    cannot be reconfigured (a test's StringIO) is left alone."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace", newline="\n")
+        except (AttributeError, ValueError):
+            pass
+
+
 def main(argv: list[str], ctx: updater.Context | None = None,
          stdin: TextIO | None = None) -> int:
     """Run one command; `ctx` defaults to this host's (updater.default_context)."""
+    _plain_output()
     args = _parser().parse_args(argv)
     if args.command == "adopt":
         return _adopt(args.directory)

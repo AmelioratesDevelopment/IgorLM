@@ -26,8 +26,9 @@ The Update and Roll back RUNS (a transient unit that stops and starts the servic
 manual half on the laptop: starting one here would stop the host's live IgorLM.
 
 MOCKING (RULE 5): none. A real scratch release install, a real loopback static channel
-(StaticServer) with real signatures; the Dashboard is built with the real systemd control port
-and only routes that never call systemctl, or call it read-only (managed()), are exercised.
+(StaticServer) with real signatures; the Dashboard is built with the real service-control port
+and only routes that never call the service manager, or call it read-only (managed()), are
+exercised, with the units named IgorLM-test-... so that even the read is of nobody's units.
 
 Run: <venv>/bin/python tests/test_release_dashboard.py
 """
@@ -48,8 +49,15 @@ from release_fixture import ROOT, MinisignKey  # noqa: E402
 
 sys.path.insert(0, ROOT)
 from igorlm import dashboard_api, perf_job, update_source  # noqa: E402
+from igorlm.hostos import files as hostfiles  # noqa: E402
 from igorlm.release import (channel, health, layout, service_ops, state, tree,  # noqa: E402
                               updater, verify)
+
+# The Dashboard below is built with the real service-control port. Every route exercised
+# refuses before it would act, and the one read it makes (is this process the daemon unit's?)
+# is of units that are nobody's: never the IgorLM that may be installed on this machine.
+os.environ["IGORLM_DAEMON_UNIT"] = f"IgorLM-test-p{os.getpid()}-daemon.service"
+os.environ["IGORLM_BALANCER_UNIT"] = f"IgorLM-test-p{os.getpid()}-balancer.service"
 
 KEY = MinisignKey()
 RING = verify.keyring([KEY.public_text()])
@@ -65,7 +73,7 @@ class Install:
         self.app = os.path.join(tmp, "app")
         self.lay = layout.Layout(self.app)
         fake_complete_version(self.lay.versions, "0.9.3")
-        os.symlink(os.path.join("versions", "0.9.3"), self.lay.current)
+        layout.switch(self.lay, "0.9.3")
         state.save(self.lay.state_file, state.ReleaseState(current="0.9.3"))
         self.config, self.state = os.path.join(tmp, "config"), os.path.join(tmp, "state")
         os.makedirs(self.config)
@@ -91,7 +99,7 @@ class Install:
 @contextlib.contextmanager
 def install():
     with tempfile.TemporaryDirectory() as tmp:
-        i = Install(tmp)
+        i = Install(os.path.realpath(tmp))        # the spelling the release source resolves to
         try:
             yield i
         finally:
@@ -106,7 +114,7 @@ def t26_the_token_route_answers_only_set_or_not_set():
             facts = i.source.facts()
         assert (code, reply) == (200, {"token": "set"}), (code, reply)
         path = os.path.join(i.config, "release-token")
-        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600 or not hostfiles.MODES_ENFORCED
         with open(path) as f:
             assert f.read().strip() == TOKEN
         assert facts["token"] == "set", facts
@@ -191,8 +199,9 @@ def it5_check_finds_a_newer_version_and_refuses_a_lower_channel():
 def fr13_update_and_rollback_run_the_resolved_version():
     with install() as i:
         argv = i.source.update_argv()
-        assert argv[0] == os.path.join(i.lay.version_dir("0.9.3"), ".venv", "bin", "python")
-        assert argv[-1] == "update" and "/current" not in " ".join(argv), argv
+        assert argv[0] == tree.venv_python(i.lay.version_dir("0.9.3")), argv
+        # no argument goes through `current` (the job switches it under itself)
+        assert argv[-1] == "update" and layout.CURRENT not in " ".join(argv), argv
         assert i.source.rollback_refusal() is not None, "rollback offered with no previous"
         fake_complete_version(i.lay.versions, "0.9.4")
         layout.switch(i.lay, "0.9.4")
