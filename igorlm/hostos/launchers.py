@@ -8,6 +8,7 @@ desktop's list of applications.
                            (`install.sh` | `install.cmd` beside it)
   script_argv(path)        the argument vector that starts that script, or None when this
                            system cannot start it
+  python_utf8(env)         make the Python programs started with `env` read and write UTF-8
   CTL_NAME                 the name of the `igorlmctl` entry in ~/.local/bin
   NOT_A_LINK               the words for a file there that is no entry of IgorLM's
   link_text(path)          what the entry `path` stands for (its text), or None when `path`
@@ -37,6 +38,12 @@ extension. script_argv() is how a program starts one without a shell: the script
 Linux, when this user may execute it; on Windows the `.cmd` beside it, and for a script that
 has none (a test's stand-in, an older tree) Git for Windows' bash with the script, which is
 the bash IgorLM's scripts run in there (hostos.tools.bash()). None when neither is there.
+
+UTF-8 for the programs a command starts. IgorLM's programs print "—" and "⚠" and read each
+other's output as UTF-8. A Linux Python writes UTF-8 in every locale this project supports
+(a C locale is coerced to it). A Windows Python writes a pipe or a file in the legacy code
+page unless it is told otherwise, and fails on a character that page lacks, so there
+python_utf8() sets PYTHONUTF8=1 for the children (the user's own setting of it stands).
 
 `igorlmctl` on PATH. Linux: the symbolic link ~/.local/bin/igorlmctl, whose text is
 <tree>/bin/igorlmctl. An ordinary Windows account may not create symbolic links, so there
@@ -187,6 +194,14 @@ if WINDOWS:
             return [shell, hosttools.slashed(path)]
         return None
 
+    def python_utf8(env=None):
+        """Make the Python programs started with `env` (default: this process's own
+        environment, changed in place) use UTF-8 for their text: PYTHONUTF8=1, unless the
+        variable is already set. Returns `env`."""
+        env = os.environ if env is None else env
+        env.setdefault("PYTHONUTF8", "1")
+        return env
+
     def link_text(path):
         """What the launcher `path` stands for (its TARGET_MARK line), or None when `path`
         is no launcher of IgorLM's: missing, or any other file."""
@@ -282,6 +297,11 @@ else:
         """The argument vector that starts the tree's shell script `path`: the script, when
         this user may execute it; else None."""
         return [path] if hosttools.is_program(path) else None
+
+    def python_utf8(env=None):
+        """Nothing to set: a Python here writes UTF-8 already (module docstring). Returns
+        `env` (default: this process's own environment)."""
+        return os.environ if env is None else env
 
     def link_text(path):
         """What the symbolic link `path` names (its own text), or None when `path` is no

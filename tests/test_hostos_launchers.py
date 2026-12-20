@@ -10,6 +10,9 @@ Pinned:
     system's naming, and script_argv(): an argument vector that really starts the tree's
     own scripts (bin/igorlmctl answers `headless`-style read-only verbs through it), None
     for a script that is not there;
+  * python_utf8(): a Python started with the environment it returns writes "—" and "⚠" to
+    a pipe as UTF-8, from an environment that names no encoding at all; a PYTHONUTF8 the
+    user set is left as it is;
   * the entry on PATH: link_write() then link_text() gives the target back, as text (a
     relative one too); a regular file, a script without the mark, a directory and a missing
     path are no entry (None); a second link_write() replaces the first; link_twins() names
@@ -87,6 +90,20 @@ def t01_a_trees_launchers_are_named_and_started_as_this_system_does():
                            env=ctl_fixture.env(home))
     assert r.returncode == 0 and "igorlmctl start|stop|restart" in r.stdout, (r.stdout, r.stderr)
     assert launchers.script_argv(os.path.join(ROOT, "bin", "no-such-script.sh")) is None
+
+
+def t01b_a_python_child_writes_utf8_to_a_pipe():
+    bare = {k: v for k, v in os.environ.items()
+            if k.upper() in ("SYSTEMROOT", "WINDIR", "PATH", "TEMP", "TMP")}
+    env = launchers.python_utf8(dict(bare))
+    assert {k: v for k, v in env.items() if k != "PYTHONUTF8"} == bare, "only that one variable"
+    r = subprocess.run([sys.executable, "-c", "print('\u2014 \u26a0 \u2500')"], env=env,
+                       capture_output=True, timeout=60)
+    assert r.returncode == 0 and r.stdout.decode("utf-8").split() == ["\u2014", "\u26a0",
+                                                                      "\u2500"], (r.stdout,
+                                                                                  r.stderr)
+    kept = launchers.python_utf8({**bare, "PYTHONUTF8": "0"})
+    assert kept["PYTHONUTF8"] == "0", "the user's own setting stands"
 
 
 # ---- the entry on PATH -----------------------------------------------------------------------
@@ -221,6 +238,7 @@ def t09_a_pseudo_terminal_is_one():
 
 
 TESTS = [t01_a_trees_launchers_are_named_and_started_as_this_system_does,
+         t01b_a_python_child_writes_utf8_to_a_pipe,
          t02_a_link_states_its_target_and_nothing_else_is_a_link,
          t03_the_target_mark_is_read_in_the_first_four_lines_only,
          t04_points_into_needs_the_tree_and_a_separator,

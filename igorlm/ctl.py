@@ -1664,6 +1664,7 @@ def main(argv=None):
     """Run `igorlmctl ARGV`; the exit code."""
     words = list(sys.argv[1:] if argv is None else argv)
     _plain_output()
+    launchers.python_utf8()         # the programs the verbs start write UTF-8 too
     # BUG A's guard: -h/--help anywhere after a verb this command handles itself prints that
     # verb's help and runs nothing (`restart --help` used to restart the daemon, `uninstall
     # --help` to uninstall, `models reset --help` to delete the saved model list). It wins
