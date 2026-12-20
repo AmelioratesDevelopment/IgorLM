@@ -738,11 +738,12 @@ def p6_a_noisy_powershell_command_is_handed_over_as_a_bash_script():
 def p7_the_powershell_path_costs_what_the_bash_path_costs():
     """P-7: 20 runs each, interleaved, of the gate as registered for each tool, on a view it
     must read a file for and then allow (IgorLM down). Printed, and judged against the Bash
-    path measured in the same run: at most a quarter more plus 15 ms. (Measured on a quiet
-    workstation: the same to within 2 ms with Python's bytecode cache, as an install has it;
-    about 5 ms more where the cache is off, as in this suite's runs, since the parser is
-    then compiled on every call.) A machine under load slows both paths alike, so it does
-    not fail this; an import that does not belong on the path does."""
+    path measured in the same run: at most a quarter more plus 15 ms. (Measured on Windows:
+    with Python's bytecode cache, as an install has it, the parser's import is 1.4 ms and a
+    parse 0.04 ms, and the medians are equal within the noise; where the cache is off, as in
+    this suite's runs, the parser is compiled on every call, 6 ms.) A machine under load
+    slows both paths alike, so it does not fail this; an import that does not belong on the
+    path does."""
     times = {BASH: [], POWERSHELL: []}
     commands = {BASH: "sed -n '100,400p' big.c",
                 POWERSHELL: "Get-Content big.c | Select-Object -Skip 99 -First 301"}
