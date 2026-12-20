@@ -48,17 +48,20 @@ no handler for it exits at once (the default, as for SIGTERM); one with a handle
 --timeout-stop-sec to finish. Then the job is ended. A program with no console (pythonw, a
 GUI program) cannot be asked, and is ended at once.
 
-Control. Three named events, which exist exactly while the supervisor runs:
-Global\\IgorLM-<user SID>-<directory>-<name>-stop, ...-restart and ...-start (<directory> is a
-digest of --dir, so only a caller that reads the same state directory reaches a supervisor:
-a process with another home, a test's say, cannot stop the user's real service by its name).
-Setting `stop` stops the
-command and ends the supervisor. Setting `restart` stops the command and starts it again at
-once. Setting `start` means "be running": it is nothing to a command that runs, ends the wait
-before a restart by starting now, and, set while a stop is under way, starts the command
-again after that stop (as `systemctl start` replaces a pending stop job; `restart` set then
-does the same). Creating the `stop` event is also the single-instance check: a second
-supervisor of the same name exits with EXIT_BUSY.
+Control. Two named events, which exist exactly while the supervisor runs:
+Global\\IgorLM-<user SID>-<directory>-<name>-stop and ...-restart (<directory> is a digest of
+--dir, so only a caller that reads the same state directory reaches a supervisor: a process
+with another home, a test's say, cannot stop the user's real service by its name). Setting
+`stop` stops the command and ends the supervisor. Setting `restart` stops the command and
+starts it again at once (during the wait before a restart: starts it now; set while a stop is
+under way: starts it again after that stop). Creating the `stop` event is also the
+single-instance check: a second supervisor of the same name exits with EXIT_BUSY.
+
+The task's definition. systemd runs a unit as it is loaded at that moment, so a unit file
+changed and reloaded takes effect at the unit's next start. Here, before every start of the
+command but the first, the supervisor reads its own scheduled task again and takes the
+command, its working directory and its restart settings from it as registered NOW (a
+supervisor that has no task, a transient run, keeps what it was given).
 
 State. <dir>/<name>.json, rewritten at every change: this supervisor's pid, the command's
 pid (the unit's MainPID), each with its start time so that a reused pid is never mistaken
@@ -91,7 +94,7 @@ ACTIVATING, ACTIVE, DEACTIVATING = "activating", "active", "deactivating"
 INACTIVE, FAILED = "inactive", "failed"
 FINAL_STATES = (INACTIVE, FAILED)
 SUCCESS, EXIT_CODE, TIMEOUT, SIGNAL = "success", "exit-code", "timeout", "signal"
-STOP, RESTART, START = "stop", "restart", "start"
+STOP, RESTART = "stop", "restart"
 EXIT_EXEC = 203                # systemd's status for a command that could not be started
 # The supervisor's own exit codes. The command's exit code is in the state file and the log,
 # never here: 0 means the supervisor did its work, whatever became of the command.
@@ -242,17 +245,38 @@ def _same_process(pid, born):
     return hostprocs.valid_pid(pid) and born is not None and hostprocs.started(pid) == born
 
 
+def _redirector(pid):
+    """Whether `pid` runs a Python virtual environment's python.exe: on Windows that
+    program only starts the real interpreter as its child, with its own command line, and
+    waits for it (the directory above a venv's python holds pyvenv.cfg)."""
+    exe = hostprocs.exe(pid)
+    return bool(exe) and os.path.isfile(os.path.join(
+        os.path.dirname(os.path.dirname(exe)), "pyvenv.cfg"))
+
+
 def main_process(pid):
-    """The process that does the work of the command started as `pid`: `pid` itself, or
-    its one child that has the very same command line. A Python virtual environment's
-    python.exe on Windows is a redirector: it starts the real interpreter as its child
-    with its own command line and waits for it, so the program a service runs (the one
-    that asks "am I this unit's main process?") is that child."""
-    argv = hostprocs.cmdline(pid)
-    if not argv:
+    """The process that does the work of the command started as `pid`: `pid` itself, or,
+    when `pid` is a virtual environment's redirector, its one child with the very same
+    command line (the real interpreter). Costs a process snapshot in that case only."""
+    if not hostprocs.valid_pid(pid) or not _redirector(pid):
         return pid
-    same = [c for c in hostprocs.children(pid) if hostprocs.cmdline(c) == argv]
+    argv = hostprocs.cmdline(pid)
+    same = [c for c in hostprocs.children(pid) if hostprocs.cmdline(c) == argv] if argv else []
     return same[0] if len(same) == 1 else pid
+
+
+def is_main(main, pid, parent=None):
+    """Whether `pid` is the main process of a command started as `main`: `main` itself, or
+    the interpreter a virtual environment's redirector `main` runs (its child, with the
+    same command line). `parent` is `pid`'s parent when the caller knows it (os.getppid()
+    for itself, which costs nothing); otherwise it is looked up."""
+    if not hostprocs.valid_pid(main) or not hostprocs.valid_pid(pid):
+        return False
+    if pid == main:
+        return True
+    parent = hostprocs.parent(pid) if parent is None else parent
+    return parent == main and _redirector(main) and \
+        hostprocs.cmdline(pid) == hostprocs.cmdline(main)
 
 
 def view(record):
@@ -262,8 +286,9 @@ def view(record):
     never there (found False), one that had ended in a final state keeps it, and one whose
     supervisor went without writing its end (killed, a logoff, a power cut) reads "failed"
     with the result "signal". A live supervisor's record is taken at its word; its main pid
-    is given only while the process the record names is that one, and is main_process() of
-    it (the interpreter behind a virtual environment's redirector).
+    (the process the supervisor started: see main_process() and is_main() for the
+    interpreter behind a virtual environment's redirector) is given only while that
+    process is the one the record names.
     """
     gone = View(False, False, INACTIVE, None, None, SUCCESS, None, None, (), False)
     if not record:
@@ -279,8 +304,6 @@ def view(record):
         main = record.get("main_pid")
         if state != ACTIVE or not _same_process(main, record.get("main_born")):
             main = None
-        else:
-            main = main_process(main)
         since = record.get("since") if isinstance(record.get("since"), (int, float)) else None
         return View(True, True, state, main, since if main else None, result, status, error,
                     argv, collect)
@@ -437,7 +460,7 @@ if WINDOWS:
     _ntdll.NtResumeProcess.restype = ctypes.c_long
 
     def event_name(directory, name, what):
-        """The kernel name of the `what` event (STOP, RESTART, START) of the service `name`
+        """The kernel name of the `what` event (STOP or RESTART) of the service `name`
         whose state is under `directory`: this user's, in the Global namespace so that
         every session of the user reaches it."""
         return (f"Global\\IgorLM-{hostprocs.me()}-{directory_id(directory)}-{key(name)}"
@@ -506,8 +529,9 @@ if WINDOWS:
             self.log = None if opts.direct_log else Log(
                 opts.log or log_path(self.dir, self.name), opts.log_max_bytes)
             self.born = hostprocs.started(os.getpid())
-            self.stop_event = self.restart_event = self.start_event = self.job = None
+            self.stop_event = self.restart_event = self.job = None
             self.proc = self.handle = self.pump = None
+            self.cwd, self.attempts = None, 0
             self.main_born, self.since, self.starts = None, None, 0
             self.result, self.exit_status, self.error = SUCCESS, None, None
 
@@ -584,9 +608,42 @@ if WINDOWS:
                     break
                 self.log.write(data)
 
+        def _reload(self):
+            """Take the command, its working directory and its restart settings from this
+            service's scheduled task as it is registered now (module docstring). Anything
+            unexpected (no task, a task that is not this supervisor's) leaves them alone."""
+            from igorlm.hostos import services      # late: services imports this module
+            try:
+                text, _error = services.definition(self.name)
+                if text is None:
+                    return
+                task = services.parse_task(text)
+                line = [task.command, *services.split_command_line(task.arguments)]
+                if supervised(line) is None:
+                    return
+                new = parse_args(line[2:])
+                if key(new.name) != key(self.name) or \
+                        directory_id(new.dir) != directory_id(self.dir):
+                    return
+            except (ValueError, OSError, SystemExit):       # argparse leaves by SystemExit
+                return
+            if new.command != self.opts.command:
+                self.note("the task was registered anew; its command is now "
+                          + subprocess.list2cmdline(new.command))
+            for name in ("command", "restart", "restart_sec", "restart_prevent_exit_status",
+                         "success_exit_status", "timeout_stop_sec", "runtime_max_sec"):
+                setattr(self.opts, name, getattr(new, name))
+            self.policy = Policy(new.restart, max(0.0, new.restart_sec),
+                                 frozenset(new.restart_prevent_exit_status),
+                                 frozenset(new.success_exit_status))
+            self.cwd = task.cwd or None
+
         def spawn(self):
             """Start the command inside the job. True when it runs; False with self.error
             set when it could not be started."""
+            if self.attempts:
+                self._reload()
+            self.attempts += 1
             env = dict(os.environ)
             env[DIR_ENV] = self.dir
             out_fd = None
@@ -599,7 +656,7 @@ if WINDOWS:
                 self.proc = subprocess.Popen(
                     self.opts.command, stdin=subprocess.DEVNULL,
                     stdout=out_fd if out_fd is not None else subprocess.PIPE,
-                    stderr=subprocess.STDOUT, env=env, close_fds=True,
+                    stderr=subprocess.STDOUT, env=env, cwd=self.cwd, close_fds=True,
                     creationflags=CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
                     | CREATE_SUSPENDED)
             except (OSError, ValueError) as e:
@@ -626,7 +683,6 @@ if WINDOWS:
             self.main_born = hostprocs.started(self.proc.pid)
             self.since, self.error = time.time(), None
             self.result, self.exit_status = SUCCESS, None
-            _signalled(self.start_event)        # it runs: an earlier "be running" is met
             self.starts += 1
             if self.proc.stdout is not None:
                 self.pump = threading.Thread(target=self._pump, args=(self.proc.stdout,),
@@ -688,7 +744,6 @@ if WINDOWS:
                 return "timeout"
             why = STOP if got == 1 else RESTART
             self.note(f"{why} requested")
-            _signalled(self.start_event)        # only a start asked DURING the stop counts
             self.exit_status, self.result = self.stop_command(), SUCCESS
             return why
 
@@ -702,8 +757,6 @@ if WINDOWS:
                 return EXIT_BUSY
             self.restart_event = _k32.CreateEventW(
                 None, False, False, event_name(self.dir, self.name, RESTART))
-            self.start_event = _k32.CreateEventW(
-                None, False, False, event_name(self.dir, self.name, START))
             try:
                 return self._serve()
             finally:
@@ -714,8 +767,7 @@ if WINDOWS:
         def _serve(self):
             while True:
                 why = self._run_once()
-                if why == STOP and not (_signalled(self.restart_event)
-                                        | _signalled(self.start_event)):
+                if why == STOP and not _signalled(self.restart_event):
                     return self._ended(INACTIVE)
                 if why == RESTART and _signalled(self.stop_event):
                     return self._ended(INACTIVE)
@@ -729,8 +781,7 @@ if WINDOWS:
                     return self._ended(INACTIVE if good else FAILED)
                 self.note(f"restarting in {self.policy.restart_sec:g} s")
                 self.write(ACTIVATING)
-                got = _wait([self.stop_event, self.restart_event, self.start_event],
-                            self.policy.restart_sec)
+                got = _wait([self.stop_event, self.restart_event], self.policy.restart_sec)
                 if got == 0:
                     self.note("stop requested")
                     self.result = SUCCESS

@@ -26,9 +26,12 @@ supervisor to stop or restart through its named events, and reads its state file
 
   facts(unit)            the task (does it exist, what does it run) and the supervisor's
                          state: active, the main pid, when it started
-  main_pid(unit)         the unit's main pid alone, with no schtasks call (managed_self())
+  main_pid(unit)         the unit's main pid alone, with no schtasks call
+  is_main(unit, pid)     whether `pid` is the unit's main process (managed_self()): a
+                         small file read and, asked about the caller itself, no snapshot
   start(unit)            `schtasks /Run`, then wait until the supervisor reports the command
-                         running; nothing to do when it already runs
+                         running; nothing to do when it already runs; a supervisor whose
+                         command does not run is seen out first
   stop(unit)             set the supervisor's stop event: queued, returns at once
   restart(unit)          set its restart event (queued); a unit that is down is started
   enabled(unit)          whether the task's logon trigger is enabled
@@ -613,19 +616,38 @@ def facts(unit):
                  active=view.live and view.state in RUNNING_STATES,
                  state=view.state if view.found else supervise.INACTIVE,
                  exec_argv=task_argv(task) if task is not None else view.argv,
-                 started=view.since, main_pid=view.main_pid)
+                 started=view.since,
+                 main_pid=supervise.main_process(view.main_pid) if view.main_pid else None)
 
 
 def main_pid(unit):
-    """(the pid of the unit's main process or None, error). Reads the supervisor's state
-    only: no process is started, so it costs what a small file read costs."""
+    """(the pid of the unit's main process or None, error): the process its supervisor
+    started, or the interpreter behind it when that is a virtual environment's redirector.
+    No schtasks call."""
     why = _off_windows()
     if why:
         return None, why
     try:
-        return _view(unit).main_pid, None
+        main = _view(unit).main_pid
     except ValueError as e:
         return None, str(e)
+    return (supervise.main_process(main) if main else None), None
+
+
+def is_main(unit, pid):
+    """(whether `pid` is the unit's main process, error): "systemd's MainPID is me". True
+    for the process the unit's live supervisor started and, when that is a virtual
+    environment's redirector, for the interpreter it runs. Reads the supervisor's state
+    file; asked about the calling process itself it takes no process snapshot."""
+    why = _off_windows()
+    if why:
+        return False, why
+    try:
+        main = _view(unit).main_pid
+    except ValueError as e:
+        return False, str(e)
+    parent = os.getppid() if pid == os.getpid() else None
+    return bool(main) and supervise.is_main(main, pid, parent), None
 
 
 def _fresh(record, since):
@@ -641,8 +663,9 @@ def _who(record):
 
 def start(unit, wait_s=START_WAIT_S):
     """Start the unit and return once its supervisor reports the command running (or says
-    why it is not). A unit that runs is left as it is; one waiting to restart starts now;
-    one that is stopping starts again after its stop.
+    why it is not). A unit that runs is left as it is. An earlier supervisor whose command
+    does not run (it waits to restart, or is being stopped) is seen out first, and the
+    task is then run afresh: a start always runs the task as it is registered now.
 
     ok means the command was started, as for `systemctl start` of a simple unit: one that
     then exits is the unit's later state (facts()), not a failed start. Not ok: no such
@@ -657,30 +680,29 @@ def start(unit, wait_s=START_WAIT_S):
     why = _off_windows()
     if why:
         return Result(False, argv, why)
-    began, ran_at, before = time.time(), None, None
+    ran_at, before = None, None
     deadline = time.monotonic() + wait_s
     while True:
         record = supervise.read(directory(), task)
         view = supervise.view(record)
+        ours = ran_at is not None and _who(record) != before    # the one this call started
         if view.live and view.state == supervise.ACTIVE:
             return Result(True, argv, "")
-        if view.live:
-            if view.error and _fresh(record, began):
-                return Result(False, argv, view.error)
-            supervise.request(directory(), task, supervise.START)
-        elif (ran_at is not None and view.found and _fresh(record, began)
-              and _who(record) != before):
-            # The supervisor this call started is over already. A command that could not
-            # be started at all is a failed start; one that ran and has ended (a oneshot,
-            # or an exit code that is never restarted) WAS started, as `systemctl start`
-            # reports a simple unit whose process exits at once.
-            if view.error:
-                return Result(False, argv, view.error)
+        if view.live and not ours:
+            supervise.request(directory(), task, supervise.STOP)
+        elif ours and view.error:
+            return Result(False, argv, view.error)
+        elif ours and view.live and record.get("starts"):
+            return Result(True, argv, "")       # it ran, ended, and waits to be restarted
+        elif ours and view.found and not view.live:
+            # Over already: a oneshot that did its work, or an exit code that is never
+            # restarted. The command WAS started.
             done = view.state == supervise.INACTIVE and view.result == supervise.SUCCESS
             return Result(True, argv, "" if done else (
                 f"{unit} ran and ended at once (result {view.result}, exit code "
                 f"{view.exit_status}); it is not restarted"))
-        elif ran_at is None or time.monotonic() - ran_at >= RERUN_AFTER_S:
+        elif not view.live and (ran_at is None
+                                or time.monotonic() - ran_at >= RERUN_AFTER_S):
             rc, text = _schtasks(*args)
             if rc != 0:
                 return Result(False, argv, _failed(args, rc, text))

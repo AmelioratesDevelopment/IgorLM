@@ -70,8 +70,9 @@ On Windows (igorlm/hostos/services.py has the mechanism; the answers are the sam
   unit_facts(unit)    loaded: the task exists; active, MainPID and the start time: the
                       supervisor's state file; ExecStart's argv: the command the task's
                       supervisor runs
-  managed_self()      this process is the main process the unit's live supervisor started
-                      (read from the state file alone: no process is run)
+  managed_self()      this process is the main process the unit's live supervisor started,
+                      or the interpreter that process runs when it is a virtual
+                      environment's python.exe (read from the state file: no process is run)
   restart_self(), stop_units()
                       the supervisor's restart or stop event is set: queued, and the caller
                       can still answer. The stop ends every process of the unit (its Job
@@ -394,13 +395,13 @@ def managed_self(pid: int | None = None, unit: str | None = None, *,
     pid = os.getpid() if pid is None else pid
     unit = unit or daemon_unit()
     if _on_tasks(platform):
-        main_pid, error = hostservices.main_pid(unit)
-        facts = UnitFacts(unit=unit, main_pid=main_pid, error=error)
+        mine, error = hostservices.is_main(unit, pid)
     else:
         facts = unit_facts(unit, platform=platform)
-    if facts.error:
-        return Managed(False, facts.error)
-    if facts.main_pid != pid:
+        mine, error = facts.main_pid == pid, facts.error
+    if error:
+        return Managed(False, error)
+    if not mine:
         return Managed(False, f"this IgorLM (pid {pid}) was not started by {unit}; restart it "
                               "where you started it")
     return Managed(True, None)

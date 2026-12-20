@@ -41,7 +41,7 @@ and W-12 run the supervisor directly; W-9..W-11 go through the real Task Schedul
   * W-5  when the supervisor itself is killed, Windows ends the whole service with it (the
          Job Object's kill-on-close), and the unit then reads "failed", not active,
   * W-6  a restart request ends the old command with its tree and starts a new one at
-         once; a start request during the wait before a restart starts it now; a second
+         once, and during the wait before a restart starts it now; a second
          supervisor of the same name refuses to run (EXIT_BUSY); a request made for
          another state directory does not reach the supervisor (a process with another
          home cannot stop this user's services by their name),
@@ -59,7 +59,9 @@ and W-12 run the supervisor directly; W-9..W-11 go through the real Task Schedul
          Scheduler's store; set_enabled() switches it and back,
   * W-10 start() through Task Scheduler runs the command (main pid, start time); starting
          again changes nothing; set_enabled() while it runs leaves it running; stop();
-         unregister() of a missing task is done already,
+         unregister() of a missing task is done already; start() of a unit that waits to
+         restart runs it now; a task registered anew takes effect at the unit's next
+         start, by restart() too, without a stop in between (as a reloaded unit file does),
   * W-11 environment() is the user's logon environment,
   * W-13 the safety net of these suites themselves: what a suite that was KILLED left
          behind (a registered task, a running supervisor and its command) is found by its
@@ -441,6 +443,7 @@ def p11_off_windows_nothing_runs():
     unit = "igorlm-test-no-such-unit-hs.service"
     assert hs.facts(unit).error.startswith("unsupported") and not hs.facts(unit).loaded
     assert hs.main_pid(unit)[0] is None and hs.main_pid(unit)[1].startswith("unsupported")
+    assert hs.is_main(unit, os.getpid())[1].startswith("unsupported")
     assert hs.enabled(unit).error.startswith("unsupported")
     assert hs.transient_status(unit).error.startswith("unsupported")
     assert hs.environment()[0] == {} and hs.environment()[1].startswith("unsupported")
@@ -574,13 +577,14 @@ def w6_restart_start_now_and_single_instance():
     assert second.returncode == sv.EXIT_BUSY, second.returncode
     assert st.state(name).main_pid == first["pid"], "the first is untouched"
     elsewhere = os.path.join(st.dir, "another-home", "services")
-    for what in (sv.STOP, sv.RESTART, sv.START):
+    for what in (sv.STOP, sv.RESTART):
         assert sv.request(elsewhere, name, what) is False, what
     saved = os.environ[hs.DIR_ENV]
     os.environ[hs.DIR_ENV] = elsewhere          # service_control's view from another home
     try:
         assert hs.stop(name + ".service").message == hs.NOT_RUNNING
         assert hs.main_pid(name + ".service") == (None, None)
+        assert hs.is_main(name + ".service", first["pid"]) == (False, None)
     finally:
         os.environ[hs.DIR_ENV] = saved
     time.sleep(0.5)
@@ -592,15 +596,12 @@ def w6_restart_start_now_and_single_instance():
     assert time.monotonic() - began < 10, "a restart does not wait RestartSec"
     assert _gone([first["pid"], first["child"], first["loose"]], 5), "the old tree is gone"
     assert sf.wait_for(lambda: st.state(name).main_pid == starts[1]["pid"], 5)
-    assert sv.request(st.services, name, sv.START), "be running: nothing to do"
-    time.sleep(0.5)
-    assert len(st.events("again", "start")) == 2 and st.state(name).main_pid == starts[1]["pid"]
     assert sv.request(st.services, name, sv.STOP) and proc.wait(10) == 0
-    # a start request during the wait before a restart starts the command now
+    # a restart request during the wait before a restart starts the command now
     name, proc = st.supervise("soon", "exit", 1, 0.1, restart=sv.ALWAYS, restart_sec=60)
     st.started("soon")
     assert sf.wait_for(lambda: st.state(name).state == sv.ACTIVATING, 10), st.state(name)
-    assert sv.request(st.services, name, sv.START)
+    assert sv.request(st.services, name, sv.RESTART)
     st.started("soon", 2, seconds=10)
     assert sv.request(st.services, name, sv.STOP) and proc.wait(10) == 0
 
@@ -656,9 +657,15 @@ def w12_a_command_run_by_a_virtual_environments_python():
     assert not hostprocs.same_exe(hostprocs.exe(start["pid"]), venv), \
         "the interpreter is another program, started by the venv's python.exe"
     assert sv.read(st.services, name)["main_pid"] == redirector, "what the supervisor started"
-    assert st.state(name).main_pid == start["pid"], \
+    assert st.state(name).main_pid == redirector and \
+        hs.main_pid(name) == (start["pid"], None), \
         "the unit's main process is the interpreter that runs the command"
+    assert sv.main_process(redirector) == start["pid"]
     assert sv.main_process(start["pid"]) == start["pid"], "a child of its own is not it"
+    assert sv.is_main(redirector, start["pid"]) and sv.is_main(redirector, redirector)
+    assert hs.is_main(name, start["pid"]) == (True, None)
+    for other in (sub["pid"], sub["parent"], loose["pid"], os.getpid()):
+        assert hs.is_main(name, other) == (False, None), other
     pids = [redirector, start["pid"], sub["pid"], sub["parent"], loose["pid"], loose["parent"]]
     assert all(hostprocs.alive(p) for p in pids), pids
     assert sv.request(st.services, name, sv.STOP) and proc.wait(10) == 0
@@ -819,6 +826,32 @@ def w10_start_stop_and_the_switch_through_task_scheduler():
     assert sf.wait_for(lambda: hs.facts(bad).state == sv.FAILED, 10), hs.facts(bad)
     assert not hs.facts(bad).active and len(st.events("refused", "start")) == 1, \
         (hs.facts(bad), st.events("refused", "start"))
+    # a unit waiting out a long RestartSec: start() runs it now
+    slow = st.register("slow", "exit", 1, 0.1, restart_sec=60)
+    assert hs.start(slow).ok
+    st.started("slow")
+    assert sf.wait_for(lambda: hs.facts(slow).state == sv.ACTIVATING, 10), hs.facts(slow)
+    began = time.monotonic()
+    assert hs.start(slow).ok
+    assert len(st.started("slow", 2, seconds=10)) >= 2 and time.monotonic() - began < 10
+    assert hs.stop(slow).ok and sf.wait_for(lambda: not st.state(slow).live, 10)
+    # the task registered anew while its unit runs: the running command is left alone, and
+    # the next start of the command (here a restart) is the new one
+    unit = st.register("reload-old", "sleep")
+    assert hs.start(unit).ok
+    old = st.started("reload-old")[0]
+    again = hs.register(hs.ServiceSpec(unit=unit, argv=st.command("reload-new", "sleep"),
+                                       restart_sec=1.0, cwd=st.out), service_dir=st.services)
+    assert again.ok and hs.facts(unit).exec_argv == st.command("reload-new", "sleep")
+    time.sleep(0.3)
+    assert hs.main_pid(unit)[0] == old["pid"], "registering does not touch what runs"
+    assert hs.restart(unit).message == hs.QUEUED
+    new = st.started("reload-new")[0]
+    assert _gone([old["pid"]], 5) and sf.wait_for(lambda: hs.main_pid(unit)[0] == new["pid"], 5)
+    assert os.path.normcase(new["cwd"]) == os.path.normcase(st.out), new["cwd"]
+    assert len(st.events("reload-old", "start")) == 1
+    assert "the task was registered anew" in st.log(unit), st.log(unit)
+    assert hs.stop(unit).ok and sf.wait_for(lambda: not st.state(unit).live, 10)
     absent = st.register("absent", "sleep")
     assert hs.register(hs.ServiceSpec(unit=absent, argv=(os.path.join(st.dir, "no.exe"),),
                                       restart_sec=30), service_dir=st.services).ok
