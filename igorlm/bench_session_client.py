@@ -36,8 +36,6 @@ Stdlib only (NFR-5).
 from __future__ import annotations
 
 import atexit
-import os
-import signal
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -49,6 +47,7 @@ from igorlm import lmstudio_jobs as lj
 from igorlm import model_profiles
 from igorlm import settings_client
 from igorlm import version
+from igorlm.hostos import procs as hostprocs
 
 ROUTE = bench_session.ROUTE
 STATE_ROUTE = "/settings/api/state"    # an old route every Settings API answers (EC-C14 probe)
@@ -64,11 +63,14 @@ class SessionError(Exception):
 
 
 def _interrupt_main(_why: str) -> None:
-    """The default `on_lost`: SIGTERM to this process. bench_cli holds every session inside
-    its _interruptible(), whose own handler turns SIGTERM into KeyboardInterrupt in the main
-    thread (a real signal also ends a blocking wait), so the run stops as interrupted; SIGINT
-    is not used because a launcher may have set it to be ignored."""
-    os.kill(os.getpid(), signal.SIGTERM)
+    """The default `on_lost`: the system's stop signal (SIGTERM) to this process, delivered
+    so that its own handler runs (hostprocs.signal_self). bench_cli holds every session
+    inside its _interruptible(), whose own handler turns it into KeyboardInterrupt in the
+    main thread (on Linux a real signal, which also ends a blocking wait; on Windows the
+    handler runs when the main thread's current wait, at most a poll long, is over), so the
+    run stops as interrupted; SIGINT is not used because a launcher may have set it to be
+    ignored."""
+    hostprocs.signal_self(hostprocs.stop_signals()[0])
 
 
 def older_daemon(where: str) -> str:

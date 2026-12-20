@@ -45,6 +45,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_fixture as fx  # noqa: E402
 from igorlm import bench_run as br  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
 
 FACTS = {"igorlm": {"commit": "a" * 40, "dirty": False},
          "hardware": {"os": "linux", "gpus": [{"name": "GPU", "vram_mib": 16380}],
@@ -207,7 +208,8 @@ def t_path_arguments_resolve_under_the_staged_corpus():
         kw = br.prepare_task(_task("run-dig-1"), ws)
         assert kw["paths"] == [os.path.join(fx.FIXTURE, "sources", "notes.py")], kw
         kw = br.prepare_task(_task("run-rad-1"), ws)
-        assert kw["script"] == f"python3 {fx.FIXTURE}/scripts/count.py", kw
+        # a script is bash's: the corpus root as a Unix tool is given a path
+        assert kw["script"] == f"python3 {hosttools.slashed(fx.FIXTURE)}/scripts/count.py", kw
         kw = br.prepare_task(_task("run-clw-1"), ws)
         assert kw["target"] == os.path.join(fx.FIXTURE, "sources") and kw["subject"], kw
         kw = br.prepare_task(_task("run-dra-1"), ws)
@@ -254,6 +256,19 @@ def t_answers_are_stored_with_relative_corpus_paths():
     text = "/tmp/st-x/corpus/sources/notes.py:3-4 and /tmp/st-x/work/run-dra-1/out/c.json"
     want = "{corpus}/sources/notes.py:3-4 and {stage}/work/run-dra-1/out/c.json"
     assert br.relativize(text, ws) == want, br.relativize(text, ws)
+    with tempfile.TemporaryDirectory() as tmp:        # a real stage path, as this system
+        ws = _ws(tmp)                                 # and as a script spell it
+        work = os.path.join(ws.work, "run-dra-1", "out", "c.json")
+        text = (f"{os.path.join(ws.corpus, 'sources', 'notes.py')}:3-4 and {work}; "
+                f"python3 {hosttools.slashed(ws.corpus)}/scripts/count.py")
+        want = ("{corpus}/sources/notes.py:3-4 and {stage}/work/run-dra-1/out/c.json; "
+                "python3 {corpus}/scripts/count.py")
+        assert br.relativize(text, ws) == want, br.relativize(text, ws)
+        # and as bash prints a folder (`pwd`): a drive path is /c/... in Git for Windows
+        printed = hosttools.slashed(ws.work)
+        if printed[1:3] == ":/":
+            printed = f"/{printed[0].lower()}{printed[2:]}"
+        assert br.relativize(f"{printed}\n", ws) == "{stage}/work\n", br.relativize(printed, ws)
 
 
 def t_the_path_argument_names_match_bench_corpus():
@@ -499,6 +514,20 @@ def _git_out(repo, *args):
     return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
 
 
+def _marker_above(path):
+    """Whether a folder above `path` holds a repository marker. The temp folder lies under
+    the user's profile on Windows, and a profile that is itself a git work tree makes clew
+    refuse the unmarked copy for another reason than "not a repository"."""
+    folder = os.path.dirname(os.path.realpath(path))
+    while True:
+        if any(os.path.exists(os.path.join(folder, m)) for m in br.CLEW_MARKERS):
+            return True
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            return False
+        folder = parent
+
+
 def rt_b1_the_staged_corpus_repo_becomes_a_buildable_git_work_tree():
     from igorlm import clew_state
     with _Sandbox() as tmp:
@@ -506,7 +535,9 @@ def rt_b1_the_staged_corpus_repo_becomes_a_buildable_git_work_tree():
         relay = os.path.join(ws.corpus, "repos", "relay")
         limit = clew_state.build_max_files()
         before = clew_state.build_eligible(relay, max_files=limit)
-        assert not before.ok and before.code == "not_repo", f"the defect as shipped: {before}"
+        assert not before.ok, f"the defect as shipped: {before}"
+        if not _marker_above(relay):
+            assert before.code == "not_repo", f"the defect as shipped: {before}"
         assert br.ensure_clew_repo(relay, ws.corpus) is None
         after = clew_state.build_eligible(relay, max_files=limit)
         assert after.ok and after.code == "ok" and after.files == 7, after

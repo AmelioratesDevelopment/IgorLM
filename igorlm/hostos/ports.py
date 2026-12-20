@@ -2,6 +2,7 @@
 
   port_open(port)      True when a connection to this machine's loopback `port` would be
                        accepted, False when not; never slower than PROBE_TIMEOUT_S
+  is_loopback(host)    whether a host name or address is this machine's loopback
   tcp_table(family)    Windows only: the system's table of listening TCP sockets, raw
 
 "Is the daemon up" is asked by every Claude Code hook that is about to steer Claude to
@@ -18,7 +19,12 @@ IgorLM, so the answer has to cost about a millisecond whether the port is open o
            IPv6 only or on another address of this machine) falls back to the bounded
            connection attempt, so the answer is never a guess.
 
-Only `host` = 127.0.0.1 is answered from the table; any other host is the connection attempt.
+The table answers for this machine's loopback only (is_loopback: 127.0.0.0/8, ::1 and the
+name localhost, as a caller's URL may carry any of them): a port no socket listens on at all
+is closed for each of them at once; an IPv4 loopback listener answers True for 127.0.0.1 and
+for localhost, an IPv6 one for ::1 and for localhost. Any other host is the connection
+attempt. "Is it down" is this function's "no": there is no second probe (hostos.net's
+loopback_down() is port_open() for the address in a URL).
 
 This module is kept apart from hostos.net (which re-exports port_open) because the hooks pay
 its import on every firing: importing it loads nothing else, and a probe loads `socket` on
@@ -28,7 +34,21 @@ from igorlm.hostos import WINDOWS
 
 PROBE_TIMEOUT_S = 0.25
 LOOPBACK = "127.0.0.1"
+LOCALHOST, LOOPBACK6 = "localhost", "::1"
 AF_INET, AF_INET6 = 2, 23         # Windows' numbers for the two address families
+
+
+def is_loopback(host):
+    """Whether `host` (as a URL carries it) is this machine's loopback: the name localhost,
+    ::1, or an address in 127.0.0.0/8. Pure: nothing is looked up, and no module is loaded."""
+    if not isinstance(host, str):
+        return False
+    host = host.lower()
+    if host in (LOCALHOST, LOOPBACK6):
+        return True
+    parts = host.split(".")
+    return len(parts) == 4 and parts[0] == "127" and \
+        all(p.isdigit() and int(p) < 256 for p in parts)
 
 
 def _connects(port, host, timeout):
@@ -51,6 +71,7 @@ if WINDOWS:
     # MIB_TCPROW_OWNER_PID and MIB_TCP6ROW_OWNER_PID. The port is in network byte order.
     _LAYOUT = {AF_INET: (24, 4, 4, 8), AF_INET6: (56, 0, 16, 20)}
     _ANY4, _LOOP4 = b"\0\0\0\0", 127
+    _ANY6, _LOOP6 = b"\0" * 16, b"\0" * 15 + b"\1"
 
     def tcp_table(family):
         """The system's table of listening TCP sockets of one address family (AF_INET or
@@ -90,23 +111,32 @@ if WINDOWS:
                 found.append(raw[row + addr_at:row + addr_at + addr_len])
         return found
 
-    def _listening(port):
-        """True when the table shows a listener a loopback connection reaches, False when it
-        shows none on `port` at all, None when the table does not settle it."""
+    def _listening(port, host):
+        """True when the table shows a listener a connection to the loopback `host` reaches,
+        False when it shows none on `port` at all, None when the table does not settle it
+        (it could not be read, `host` is not this machine's loopback, or the only listeners
+        are on addresses `host` may not reach)."""
         if isinstance(port, bool) or not isinstance(port, int) or not 0 < port < 65536:
             return False
+        if not is_loopback(host):
+            return None
         v4 = _addresses(AF_INET, port)
         if v4 is None:
             return None
-        if any(a == _ANY4 or a[0] == _LOOP4 for a in v4):
+        name = host.lower()
+        if name in (LOOPBACK, LOCALHOST) and any(a == _ANY4 or a[0] == _LOOP4 for a in v4):
             return True
         v6 = _addresses(AF_INET6, port)
-        return False if v6 == [] and not v4 else None
+        if v6 is None:
+            return None
+        if name in (LOOPBACK6, LOCALHOST) and any(a in (_ANY6, _LOOP6) for a in v6):
+            return True
+        return False if not v4 and not v6 else None
 
     def port_open(port, host=LOOPBACK, timeout=PROBE_TIMEOUT_S):
         """Whether something accepts a TCP connection on `host`:`port` (default: this
         machine's loopback), answered within `timeout` seconds. An unusable port is False."""
-        known = _listening(port) if host == LOOPBACK else None
+        known = _listening(port, host)
         return _connects(port, host, timeout) if known is None else known
 else:
     def port_open(port, host=LOOPBACK, timeout=PROBE_TIMEOUT_S):

@@ -78,6 +78,9 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bench_fixture as fx  # noqa: E402
+from igorlm.hostos import files as hostfiles  # noqa: E402
 from igorlm import bench_host as bh  # noqa: E402
 from igorlm import catalog  # noqa: E402
 from igorlm import lmstudio_jobs as lj  # noqa: E402
@@ -174,7 +177,8 @@ def t_put_back_restores_bytes_and_absence():
         assert bs.put_back(saved) == []
         with open(kept, "rb") as f:
             assert f.read() == b'{"load": {"fields": []}}\n', "the bytes are put back"
-        assert oct(os.stat(kept).st_mode & 0o777) == oct(0o640), "and the mode"
+        if hostfiles.MODES_ENFORCED:            # where a mode is what keeps a file private
+            assert oct(os.stat(kept).st_mode & 0o777) == oct(0o640), "and the mode"
         assert not os.path.exists(new), "a file the session created is removed"
         assert bs.put_back(saved) == [], "putting back twice is harmless"
 
@@ -358,6 +362,8 @@ import json, os, sys, time
 sys.path.insert(0, sys.argv[1]); sys.path.insert(0, os.path.join(sys.argv[1], "tests"))
 import balancer_stage as st
 files = st.stage("igorlm-benchsess-gate-")
+if "USERPROFILE" in os.environ:        # Windows: `~` reads this; stage() moved HOME
+    os.environ["USERPROFILE"] = os.environ["HOME"]
 closed = st.closed_url()
 files.write_toml(st.toml_engine("local", closed, "box-test-local", budget=65536))
 nowhere = os.path.join(files.root if hasattr(files, "root") else os.environ["HOME"], "nowhere")
@@ -393,6 +399,7 @@ def _hermetic_env(home):
     os.makedirs(runtime, mode=0o700)
     os.makedirs(empty_bin)
     keep = {k: v for k, v in os.environ.items() if k in ("LANG", "LC_ALL", "TZ")}
+    keep.update(fx.system_env(home, temp=home))      # what a Windows process needs to start
     return dict(keep, HOME=home, PATH=empty_bin, XDG_RUNTIME_DIR=runtime, TMPDIR=home,
                 XDG_CONFIG_HOME=os.path.join(home, ".config"),
                 XDG_STATE_HOME=os.path.join(home, ".local", "state"),

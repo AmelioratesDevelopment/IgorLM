@@ -50,6 +50,7 @@ catalog_jobs.sha256_file (test_catalog_jobs.py's PORTS note).
 Run: .venv/bin/python tests/test_catalog_api.py (from the repo root)
 """
 import ast
+import atexit
 import contextlib
 import copy
 import json
@@ -66,6 +67,7 @@ FIXTURES = os.path.join(ROOT, "tests", "fixtures")
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
+import sparse_file  # noqa: E402
 import catalog_candidate  # noqa: E402
 
 FILES = st.stage("igorlm-catalog-api-")
@@ -76,6 +78,7 @@ TWO = (st.toml_engine("local", LOCAL_URL, LOCAL_MODEL, budget=65536)
 FILES.write_toml(TWO)
 _NOWHERE = os.path.join(tempfile.gettempdir(), "no-such-dir-igorlm-catalog-api-test")
 _LMS_HOME = tempfile.mkdtemp(prefix="igorlm-catalog-api-lms-home-")
+atexit.register(shutil.rmtree, _LMS_HOME, True)     # it holds the placeholder model files
 os.environ.update({
     "IGORLM_LMS": os.path.join(_NOWHERE, "lms"),
     "IGORLM_NVIDIA_SMI": os.path.join(_NOWHERE, "nvidia-smi"),
@@ -181,8 +184,7 @@ def verified_chat_files():
     for pin in chat["files"]:
         path = os.path.join(models_dir(), *pin["path"].split("/"))
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as f:
-            f.truncate(pin["size"])
+        sparse_file.make(path, pin["size"])
         made.append(path)
         s = os.stat(path)
         rows[path] = {"size": s.st_size, "mtime_ns": s.st_mtime_ns, "sha256": pin["sha256"],
@@ -472,8 +474,7 @@ def t_vision_with_its_files_present_offers_verify_and_reaches_verified():
         for pin in vision["files"]:
             path = os.path.join(models, *pin["path"].split("/"))
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "wb") as f:
-                f.truncate(pin["size"])
+            sparse_file.make(path, pin["size"])
             cache[path] = catalog.cache_row(os.stat(path), pin["sha256"], "2026-11-22")
         card = _card(vision, machine(), models_dir=models)
         assert card["install"]["label"] == "Verify" and card["install"]["enabled"], \
@@ -826,8 +827,7 @@ def ec15_hashing_a_large_file_does_not_block_the_event_loop():
         runner = _blocked_runner(d, content=b"\0", hasher=slow_hasher)
         entry = catalog.load(os.path.join(d, "catalog.json"))[0][0]
         path = os.path.join(d, "models", *entry["files"][0]["path"].split("/"))
-        with open(path, "wb") as f:
-            f.truncate(big)                          # sparse: 256 MB of zeros
+        sparse_file.make(path, big)                          # sparse: 256 MB of zeros
         entry["files"][0].update(size=big, sha256=zeros.hexdigest())
         with open(os.path.join(d, "catalog.json"), "w") as f:
             json.dump({"schema": 1, "entries": [entry]}, f)
@@ -855,15 +855,13 @@ def install_card_states_follow_state_of_and_the_job():
         path = os.path.join(models, *pin["path"].split("/"))
         os.makedirs(os.path.dirname(path))
         part = catalog.partial_path(models, pin)
-        with open(part, "wb") as f:
-            f.truncate(1000)
+        sparse_file.make(part, 1000)
         inst = _card(chat, machine(), models_dir=models)["install"]
         assert inst["enabled"] and inst["label"] == "Install", inst
         assert inst["download_bytes"] == pin["size"] - 1000, inst
         assert "continue" in inst["note"], inst
         os.unlink(part)
-        with open(path, "wb") as f:
-            f.truncate(pin["size"])
+        sparse_file.make(path, pin["size"])
         card = _card(chat, machine(), models_dir=models)
         assert card["state"]["state"] == catalog.UNVERIFIED
         inst = card["install"]
@@ -878,8 +876,7 @@ def install_card_states_follow_state_of_and_the_job():
         card = _card(chat, machine(), models_dir=models, hash_cache=cache)
         assert card["state"]["state"] == catalog.HASH_MISMATCH
         assert card["install"]["enabled"] is False and path in card["install"]["reason"], card
-        with open(path, "wb") as f:
-            f.truncate(pin["size"] - 5)
+        sparse_file.make(path, pin["size"] - 5)
         card = _card(chat, machine(), models_dir=models)
         assert card["state"]["state"] == catalog.WRONG_SIZE, card["state"]
         inst = card["install"]
@@ -1172,8 +1169,7 @@ def t_cat3b_the_cards_add_and_load_now_states():
     with tempfile.TemporaryDirectory() as models:
         path = os.path.join(models, *CHAT_FILE.split("/"))
         os.makedirs(os.path.dirname(path))
-        with open(path, "wb") as f:
-            f.truncate(chat["files"][0]["size"])
+        sparse_file.make(path, chat["files"][0]["size"])
         cache = {path: catalog.cache_row(os.stat(path), chat["files"][0]["sha256"], "x")}
         rule = cp.LocationRule(server._catalog_identity, models, cache, [])
         base = dict(models_dir=models, hash_cache=cache, ps_rows=[],
@@ -1258,8 +1254,7 @@ def t_review_round_route_decision_and_card_rules():
         for pin in vision["files"]:
             path = os.path.join(models, *pin["path"].split("/"))
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "wb") as f:
-                f.truncate(pin["size"])
+            sparse_file.make(path, pin["size"])
         assert cp.install_decision(vision, facts, shown) is None
         assert cp.install_decision(vision, facts, {CHAT_ID}) == cp.HIDDEN_REFUSAL
         state = {"state": catalog.VERIFIED, "identifier": "box-v", "listed": True}

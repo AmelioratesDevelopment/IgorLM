@@ -36,9 +36,10 @@ not mistaken for a busy lock: the launch goes on without it, and the page falls 
 dir. With no desktop (an ssh session, no display) nothing is opened:
 the URL, or the failure, is printed with the TUI hint, as `igorlmctl settings` does.
 
-Stdlib only: it runs on the system python3 with no venv (NFR-4). The igorlm modules that are
-bound to a platform (statefile's flock, the browser opener) are imported where they are used, so
-this module imports on every OS (NFR-5).
+Stdlib only: it runs on the system python3 with no venv (NFR-4). What differs by operating
+system (the bounded "is the daemon's port up" probe, who this user is) comes from igorlm.hostos,
+which imports on every OS; the heavier igorlm modules (statefile, the report's desktop rule and
+opener) are imported where they are used, so importing this module stays cheap (NFR-5).
 """
 import argparse
 import dataclasses
@@ -61,6 +62,8 @@ if __package__ in (None, ""):          # run as a file: make `igorlm` importable
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from igorlm import favicon  # noqa: E402
 from igorlm import service_control  # noqa: E402
+from igorlm.hostos import net as hostnet  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
 from igorlm.release import layout  # noqa: E402
 
 PAGE = "/dashboard?checkout={checkout}#home"   # FR-24: the checkout, url-encoded
@@ -235,7 +238,10 @@ def answer_from(doc: object) -> Answer:
 
 def probe(base: str, timeout: float = PROBE_TIMEOUT_S) -> Answer:
     """GET <base>/settings/api/home once. Any HTTP answer means the daemon is up; a 200 also
-    says what answer_from() reads. A refused or timed-out connect is "down"."""
+    says what answer_from() reads. A refused or timed-out connect is "down", and a loopback
+    port nothing listens on is down at once (hostnet.loopback_down), on both systems."""
+    if hostnet.loopback_down(base):
+        return Answer(False)
     try:
         with _OPENER.open(base + PROBE_PATH, timeout=timeout) as r:
             body = r.read(1024 * 1024)
@@ -410,9 +416,10 @@ def _render_error_page(step: str, detail: str, url: str, notes: list[str]) -> st
 
 
 def _fallback_name() -> str:
-    """The failure page's name in the shared temp dir: per user where there are uids (L9)."""
-    uid = os.getuid() if hasattr(os, "getuid") else None
-    return f"igorlm-{uid}-{ERROR_PAGE_NAME}" if uid is not None else f"igorlm-{ERROR_PAGE_NAME}"
+    """The failure page's name in the temp dir, which several users may share: per user, by
+    the identity hostprocs.me() gives (the uid on Linux, the SID on Windows) (L9)."""
+    who = hostprocs.me()
+    return f"igorlm-{who}-{ERROR_PAGE_NAME}" if who is not None else f"igorlm-{ERROR_PAGE_NAME}"
 
 
 def write_error_page(state: str, step: str, detail: str, url: str,

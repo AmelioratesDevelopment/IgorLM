@@ -2,6 +2,11 @@
 
   private(fd, mode)     chmod an open file to `mode` where permission bits mean something
   replace(src, dst)     os.replace that outlasts a reader holding `dst` open for a moment
+  create_temp(directory, prefix, suffix)
+                        tempfile.mkstemp in `directory`, which fails at once where the
+                        directory refuses the file
+  create_temp_dir(directory, prefix, suffix)
+                        tempfile.mkdtemp in `directory`, with the same promise
   open_append(path, mode)
                         a descriptor whose every write lands whole at the end of the file,
                         and which does not stop the file being renamed while it is open
@@ -18,6 +23,17 @@ fails with PermissionError while another process has the destination open withou
 sharing, which is how Python opens files. IgorLM's readers hold a state file for milliseconds,
 so `replace` tries again for a short, bounded time before it lets the error through.
 
+Temporary files. Every atomic write starts with a uniquely named file beside its target.
+tempfile.mkstemp does that on Linux and fails at once in a directory that refuses writes. On
+Windows it does not: a refusal there may also mean "that name is taken by a directory", so
+mkstemp (and mkdtemp) tries the next name, up to os.TMP_MAX (2^31) of them, whenever
+os.access() calls the directory writable. os.access() reads only the read-only flag on
+Windows, never the access list, so in a directory whose access list refuses new files the
+caller hung (measured: still running after 15 s, against 0.2 ms for the refusal itself).
+`create_temp` and `create_temp_dir` are the same loop with the same kind of name, mode and
+flags, and they stop at the second refusal on both systems: the caller gets the
+PermissionError it already handles.
+
 Appending. IgorLM's logs (the gate journal, the subagent briefing log) are appended to by
 several processes at once and rotated by renaming the full file while writers still hold it.
 On Linux that is O_APPEND: each write is placed at the end atomically, and a rename never
@@ -29,6 +45,7 @@ which lets it be renamed while open.
 
 Stdlib only.
 """
+import errno
 import os
 import time
 
@@ -41,6 +58,9 @@ REPLACE_POLL_S = 0.02
 # os.open on Windows opens in text mode unless this is given: os.write(fd, b"a\n") would store
 # "a\r\n". Every os.open of a file IgorLM writes bytes to carries it.
 O_BINARY = getattr(os, "O_BINARY", 0)
+TEMP_NAME_TRIES = 100           # unused names create_temp() looks for before it gives up
+_TEMP_FLAGS = os.O_RDWR | os.O_CREAT | os.O_EXCL | O_BINARY | getattr(os, "O_NOFOLLOW", 0)
+_TEMP_NAME_BYTES = 4            # 8 hex characters between prefix and suffix
 
 if WINDOWS:
     import _winapi
@@ -95,3 +115,40 @@ def replace(src, dst, wait_s=REPLACE_WAIT_S):
             if time.monotonic() >= deadline:
                 raise
             time.sleep(REPLACE_POLL_S)
+
+
+def _unused_name(directory, prefix, suffix, create):
+    """(create(path), path) for the first name `prefix` + 8 random characters + `suffix` in
+    `directory` that `create` can make. Raises PermissionError when the directory refuses
+    it, on both systems without delay (module docstring); FileNotFoundError when there is no
+    such directory; FileExistsError when TEMP_NAME_TRIES names in a row were taken."""
+    directory = os.path.abspath(directory)
+    refused = False
+    for _ in range(TEMP_NAME_TRIES):
+        path = os.path.join(directory, prefix + os.urandom(_TEMP_NAME_BYTES).hex() + suffix)
+        try:
+            return create(path), path
+        except FileExistsError:
+            continue
+        except PermissionError:
+            # Windows says this too for a name that is a directory, or a file being deleted:
+            # one more name tells that from a directory that refuses every file.
+            if refused:
+                raise
+            refused = True
+    raise FileExistsError(errno.EEXIST, "no unused temporary name was found", directory)
+
+
+def create_temp(directory, prefix="", suffix=""):
+    """A new, empty file in `directory`, as (descriptor, absolute path): what
+    tempfile.mkstemp returns, opened for reading and writing bytes, mode 0600, not inherited
+    by child processes. The caller closes the descriptor and removes or renames the file.
+    Raises as _unused_name() does: an unwritable directory is a prompt PermissionError."""
+    return _unused_name(directory, prefix, suffix,
+                        lambda path: os.open(path, _TEMP_FLAGS, 0o600))
+
+
+def create_temp_dir(directory, prefix="", suffix=""):
+    """A new, empty directory in `directory`, mode 0700, as its absolute path: what
+    tempfile.mkdtemp returns. The caller removes it. Raises as _unused_name() does."""
+    return _unused_name(directory, prefix, suffix, lambda path: os.mkdir(path, 0o700))[1]

@@ -147,6 +147,44 @@ RECORD_COPIES = ("keeper_pid", "keeper_started", "keeper_start_ticks", "tick", "
                  "unit", "first_by", "error", "error_at")
 
 
+def _text(who):
+    """An identity in words, or "-" when there is none."""
+    return "-" if who is None else hostpaths.owner_text(who)
+
+
+def _resolved(path):
+    """How `path` resolves, in few characters: "same", or the front of the resolved path up
+    to where it meets the one given again, then "..." (a short name or a junction changes
+    the front: `D:\\TEMPOR~1\\x\\y` -> `D:\\temporary\\...`)."""
+    real = os.path.realpath(path)
+    if os.path.normcase(real) == os.path.normcase(path):
+        return "same"
+    given, got = path.split(os.sep), real.split(os.sep)
+    while len(given) > 1 and len(got) > 1 and \
+            os.path.normcase(given[-1]) == os.path.normcase(got[-1]):
+        given.pop()
+        got.pop()
+    return os.sep.join(got + ["..."]) if len(got) < len(real.split(os.sep)) else real
+
+
+def _owner_facts(path, asked=None):
+    """The facts keeper_lease's ownership rule decides on for `path`, as ONE compact line
+    (about 160 characters): the owner in words, whether it is the administrator, this user,
+    who else asked, and the path as given and as resolved."""
+    owner = hostpaths.owner(path)
+    other = "" if asked is None or asked == ME else " asked=another"
+    return (f"facts: owner={_text(owner)} admin={hostpaths.administrator(owner)} "
+            f"me={_text(ME)}{other} path={path} real={_resolved(path)}")
+
+
+def check(ok, message, facts):
+    """Assert `ok`. A failure's message ENDS with one line of the facts the rule decided on
+    (`facts`, or what it returns when it is callable): the hosted runs show only the first
+    and the last line of a failing case."""
+    if not ok:
+        raise AssertionError(f"{message}\n{facts() if callable(facts) else facts}")
+
+
 def lease_cfg(**kw):
     base = dict(ack_file="/run/test-keeper-ack.json", partners=(TIMER,))
     base.update(kw)
@@ -356,8 +394,15 @@ def t_k34_lease_path():
             "empty: unset"
         assert kl.lease_path(lease_cfg(), {"XDG_RUNTIME_DIR": "rel\\dir", **profile}, ME) == \
             default, "relative: invalid, so unset"
-        assert kl.lease_path(lease_cfg(), {"XDG_RUNTIME_DIR": "/run/user/77", **profile},
-                             ME) == default, "no drive: not an absolute path here"
+        # A path with no drive (or a drive and no root) depends on where the daemon stands:
+        # never absolute, whatever this Python's own isabs says (3.11 and 3.12 call the
+        # first two absolute, 3.13 does not): hostpaths.absolute is the one rule.
+        for loose in ("/run/user/77", "\\rt", "D:rt"):
+            got = kl.lease_path(lease_cfg(), {"XDG_RUNTIME_DIR": loose, **profile}, ME)
+            check(got == default, f"{loose!r} is not an absolute path here",
+                  f"facts: python={sys.version_info[0]}.{sys.version_info[1]} given={loose!r} "
+                  f"absolute={hostpaths.absolute(loose)} isabs={os.path.isabs(loose)} "
+                  f"got={got}")
         assert "S-1-" not in default, "the identity is no part of the path there"
     # the same rule on both: an absolute runtime directory of this system, then igorlm/
     with tempfile.TemporaryDirectory() as runtime:
@@ -752,8 +797,20 @@ def t_k36_read_ack():
         else:
             print("NOTE t_k36_read_ack: this user may not make symbolic links on this "
                   "machine, so the link case did not run")
-        ack, why = kl.read_ack(path, _stranger(uid), NOW)
-        assert ack is None and "owned by" in why, "owned by neither root nor the user: " + why
+        # Someone else asks for the file this test wrote. Whose file that is depends on who
+        # runs the test: this user's own, or the administrator's when the test runs as root
+        # or in an elevated Windows session (there a new file belongs to the Administrators
+        # group). The rule is judged on the owner the file really has; both of its halves are
+        # pinned for every owner by t_port_the_ownership_rule_for_every_owner.
+        stranger = _stranger(uid)
+        ack, why = kl.read_ack(path, stranger, NOW)
+        if hostpaths.administrator(hostpaths.owner(path)):
+            check(ack == ACK, "the administrator's file passes whoever asks: " + why,
+                  lambda: _owner_facts(path, stranger))
+        else:
+            check(ack is None and "owned by" in why,
+                  "owned by neither root nor the user: " + why,
+                  lambda: _owner_facts(path, stranger))
         with _never_answers(tmp) as fifo:
             t0 = time.monotonic()
             ack, why = kl.read_ack(fifo, uid, NOW)
@@ -2139,22 +2196,162 @@ def t_port_the_server_reads_the_lease_files_without_raising_on_any_system():
     assert not hasattr(server, "LEASE_UNREADABLE"), "the stopgap of the first port is gone"
 
 
-def _access_entries(path):
-    """Windows: the entries of `path`'s access list as (who, flags), from the system's own
-    icacls ("NT AUTHORITY\\SYSTEM", "(I)(OI)(CI)(F)")."""
-    out = subprocess.run(["icacls", path], check=True, capture_output=True, text=True).stdout
-    return re.findall(r"^\s*(\S[^:\n]*):((?:\([A-Za-z,]+\))+)\s*$", out.replace(path, "", 1),
-                      re.M)
+# ---- who may write the lease (Windows: the access list; Linux: the modes) -------------------
+# Trustees of an access entry that are never "someone else": the Administrators group, SYSTEM,
+# and the two names the system uses for "whoever owns this" (OWNER RIGHTS, CREATOR OWNER), as
+# the system's own text form of an access list (SDDL) writes them: by alias, or by number.
+_OWN_TRUSTEES = frozenset({"BA", "SY", "OW", "CO", "S-1-3-4", "S-1-3-0"})
+
+
+def _allowed(sddl):
+    """The trustees of the allow entries in an access list's text form (SDDL), in order:
+    "D:P(A;OICI;FA;;;SY)(A;OICIID;FA;;;S-1-5-21-...)" -> ["SY", "S-1-5-21-..."]. Deny entries
+    admit nobody and are left out. Pure."""
+    return [who for kind, who in re.findall(r"\(([A-Z]+);[^;()]*;[^;()]*;[^;()]*;[^;()]*;"
+                                            r"([^;()]+)\)", sddl) if kind == "A"]
+
+
+def _admitted_beyond(made, above, me):
+    """THE RULE for what IgorLM creates on Windows, over plain texts: the trustees that the
+    access list `made` (SDDL) admits although the list of the directory `above` does not, and
+    who are neither this user (`me`, a SID), nor an administrator identity, nor the owner's
+    own names. Empty when IgorLM widened nothing. Whether an entry is marked as inherited is
+    deliberately not asked: a system may mark the entries it takes from the directory above,
+    or copy them unmarked (GitHub's hosted Windows machines do), and a directory made with
+    mode 0700 carries the three entries Python itself writes (SYSTEM, Administrators, the
+    owner). What matters is whom the list lets in. Pure."""
+    known = set(_allowed(above)) | _OWN_TRUSTEES | {me}
+    return [who for who in _allowed(made)
+            if who not in known and not hostpaths.administrator(who)]
+
+
+def _sddl(path):
+    """Windows: the access list of `path` in the system's own text form, from the system's
+    own icacls (`/save`: no account names, so no language and no name lookup in it)."""
+    with tempfile.TemporaryDirectory() as out:
+        saved = os.path.join(out, "acl.txt")
+        subprocess.run(["icacls", path, "/save", saved], check=True, capture_output=True)
+        with open(saved, encoding="utf-16-le") as f:
+            lines = [line.strip() for line in f.read().lstrip("\ufeff").splitlines()]
+    return [line for line in lines if line][-1]
+
+
+def _who(sddl):
+    """An access list's allow trustees in few characters: each once, this user as "me", any
+    other account by the last part of its number ("..-1002")."""
+    short = []
+    for who in _allowed(sddl):
+        name = "me" if who == ME else (".." + who[who.rindex("-"):] if "-" in who else who)
+        if name not in short:
+            short.append(name)
+    return ",".join(short)
+
+
+def _write_facts(made, above):
+    """One compact line (about 160 characters) of what the write rule decided on for `made`:
+    its owner, whether that is the administrator, this user, whom its access list admits and
+    whom the list of the directory above admits."""
+    owner = hostpaths.owner(made)
+    return (f"facts: {os.path.basename(made)} owner={_text(owner)} "
+            f"admin={hostpaths.administrator(owner)} me={_text(ME)} "
+            f"admits={_who(_sddl(made))} above={_who(_sddl(above))}")
+
+
+def t_port_the_write_rule_over_plain_access_lists():
+    """_admitted_beyond(), the rule t_port_who_may_write_the_lease applies to the real
+    directory, over access lists written out here, so every case is judged on every machine
+    (this test cannot become an administrator): the two lists GitHub's hosted Windows
+    machines showed for `igorlm/` (entries copied from the directory above without the
+    inherited mark: under Python 3.13 the three of a 0700 directory, under 3.11 SYSTEM,
+    Administrators and the account), an elevated creator under a CREATOR OWNER entry, the
+    ordinary marked case, and three lists that DO let someone else in. Pure: SIDs and SDDL
+    are plain text, so it runs on Linux too."""
+    me, other = "S-1-5-21-1-2-3-1001", "S-1-5-21-1-2-3-1002"
+    py313 = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)"
+    account = f"(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{me})"
+    marked = f"D:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;{me})"
+    quiet = [("hosted, 3.13: unmarked copies of a 0700 directory's entries",
+              "D:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)", py313, other),
+             ("hosted, 3.11: unmarked copies, the account's own entry", "D:" + account,
+              "D:AI" + account, me),
+             ("the same list for another user: the directory above admits that account",
+              "D:" + account, "D:AI" + account, other),
+             ("marked as inherited (a standard account)", marked, marked, me),
+             ("the lease file: no inheritance flags",
+              f"D:AI(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FA;;;{me})", marked, me),
+             ("an elevated creator under CREATOR OWNER: the owner is Administrators",
+              "D:AI(A;ID;FA;;;BA)(A;OICIIOID;GA;;;CO)(A;OICIID;FA;;;SY)",
+              "D:AI(A;OICIIO;GA;;;CO)(A;OICI;FA;;;SY)", me),
+             ("this user's own entry, not in the list above", f"D:(A;;FA;;;{me})",
+              "D:(A;OICI;FA;;;SY)", me),
+             ("a deny entry admits nobody", "D:(D;;FA;;;WD)(A;;FA;;;SY)", "D:(A;;FA;;;SY)", me)]
+    for name, made, above, who in quiet:
+        assert _admitted_beyond(made, above, who) == [], (name, _admitted_beyond(made, above,
+                                                                                 who))
+    loud = [("everyone", "D:(A;;FA;;;WD)(A;;FA;;;SY)", "D:(A;OICI;FA;;;SY)", ["WD"]),
+            ("the users group", f"{py313}(A;OICI;0x1301bf;;;BU)", py313, ["BU"]),
+            ("another account", f"D:(A;;FA;;;{other})(A;;FA;;;{me})", f"D:(A;;FA;;;{me})",
+             [other])]
+    for name, made, above, want in loud:
+        assert _admitted_beyond(made, above, me) == want, (name, _admitted_beyond(made, above,
+                                                                                 me))
+    assert _allowed("O:BAG:SYD:PAI(A;OICI;FA;;;SY)(D;;FA;;;WD)(A;ID;0x1200a9;;;S-1-5-32-545)") \
+        == ["SY", "S-1-5-32-545"]
+
+
+def t_port_the_write_rule_on_real_access_lists():
+    """The same rule over real directories whose access lists this test changes with the
+    system's own icacls, as a standard account may on what it owns (Windows; on Linux the
+    modes are the guarantee and t_port_who_may_write_the_lease pins them):
+
+      * a directory whose entries are COPIES of the ones above, not marked as inherited
+        (`/inheritance:d` makes exactly the list GitHub's hosted machines showed for
+        `igorlm/`): nobody is admitted beyond the directory above;
+      * the same directory once it also admits everyone: the rule names them;
+      * a lease published into the copied-entries directory admits nobody beyond it, and
+        IgorLM reads it back."""
+    if hostfiles.MODES_ENFORCED:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = os.path.join(tmp, kl.DIR_NAME)
+        os.mkdir(folder)
+        subprocess.run(["icacls", folder, "/inheritance:d"], check=True, capture_output=True)
+        made, above = _sddl(folder), _sddl(tmp)
+        marks = re.findall(r"\(A;([A-Z]*);", made)
+        check(marks and not any("ID" in flags for flags in marks),
+              "staging: the entries are copies, none marked as inherited: " + made,
+              lambda: _write_facts(folder, tmp))
+        check(_admitted_beyond(made, above, ME) == [],
+              f"copied entries read as someone new: {_admitted_beyond(made, above, ME)}",
+              lambda: _write_facts(folder, tmp))
+        path = os.path.join(folder, kl.FILE_NAME)
+        w = kl.Writer(lease_cfg(), path, [].append)
+        assert w.at(kp.LEASE_START, record(), target(), NOW) is True, w.error
+        check(_admitted_beyond(_sddl(path), made, ME) == [], "the lease admits someone new",
+              lambda: _write_facts(path, folder))
+        check(kl.read_lease(path, ME)[0] is not None, "the lease is not read back",
+              lambda: _owner_facts(path))
+        subprocess.run(["icacls", folder, "/grant", "*S-1-1-0:(RX)"], check=True,
+                       capture_output=True)
+        try:
+            check(_admitted_beyond(_sddl(folder), above, ME) == ["WD"],
+                  "everyone was admitted and the rule did not say so",
+                  lambda: _write_facts(folder, tmp))
+        finally:
+            subprocess.run(["icacls", folder, "/remove:g", "*S-1-1-0"], check=True,
+                           capture_output=True)
 
 
 def t_port_who_may_write_the_lease():
     """Who may write the lease is decided by its directory, by each system's own means.
     Linux: IgorLM makes `igorlm/` 0755 and the lease 0644 whatever the umask (the unchanged
-    guarantee, here under a umask of 077). Windows has no mode bits: the directory IgorLM
-    makes and the lease in it carry no access rule of their own, only what they inherit from
-    the directory above (every entry of the system's list is marked inherited), so under the
-    user profile they admit whom the profile admits; and their owner is this user (or the
-    administrators' group, in an elevated session). Real files, the system's own icacls."""
+    guarantee, here under a umask of 077). Windows has no mode bits, and IgorLM sets no
+    access rule: the directory it makes and the lease in it admit nobody beyond whom the
+    directory above admits, this user and the administrator (_admitted_beyond over the
+    system's own text of the three access lists), and their owner is whom the system makes
+    the creator: this user, or the Administrators group when the suite runs elevated. Both
+    owners read the lease back. Real files, the system's own icacls. A failure ends with the
+    facts the rule decided on."""
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, kl.DIR_NAME, kl.FILE_NAME)
         saved = os.umask(0o077)
@@ -2168,19 +2365,64 @@ def t_port_who_may_write_the_lease():
             assert stat.S_IMODE(os.stat(folder).st_mode) == 0o755, oct(os.stat(folder).st_mode)
             assert stat.S_IMODE(os.stat(path).st_mode) == 0o644, oct(os.stat(path).st_mode)
         else:
-            for made in (folder, path):
-                entries = _access_entries(made)
-                assert entries, f"no access list read for {made}"
-                own = [e for e in entries if "(I)" not in e[1]]
-                assert not own, f"{made} has access rules of its own: {own}"
-            assert {who for who, _ in _access_entries(folder)} == \
-                {who for who, _ in _access_entries(tmp)}, "whom the directory above admits"
-        for made in (folder, path):
+            for made, above in ((folder, tmp), (path, folder)):
+                beyond = _admitted_beyond(_sddl(made), _sddl(above), ME)
+                check(not beyond, f"{made} admits someone the directory above does not: "
+                                  f"{beyond}", lambda: _write_facts(made, above))
+        for made, above in ((folder, tmp), (path, folder)):
             owner = hostpaths.owner(made)
-            assert owner == ME or hostpaths.administrator(owner), (made, owner)
+            check(kl.owner_problem(owner, ME) == "", f"{made} is not this user's to read back",
+                  (lambda: _write_facts(made, above)) if WINDOWS
+                  else (lambda: _owner_facts(made)))
         # and IgorLM reads its own lease back through the same door as an ack
         doc, why = kl.read_lease(path, ME)
-        assert doc is not None and why == "" and doc["state"] == "starting", (doc, why)
+        check(doc is not None and why == "" and doc["state"] == "starting",
+              f"the lease IgorLM wrote is not read back: {why}", lambda: _owner_facts(path))
+
+
+def t_port_the_ownership_rule_for_every_owner():
+    """keeper_lease.owner_problem(), the one ownership rule of FR-K27, with the identities as
+    arguments, so the administrator's half is judged on a machine where this test is no
+    administrator (and the plain user's half where it is one: GitHub's hosted Windows
+    account is an elevated administrator, whose new files belong to the Administrators
+    group). A file may be read when its owner is the asking user or an administrator
+    identity of this system; a person's own file passes for that person under either owner.
+    Pure; then the same rule on a real file this test wrote, whoever its owner is here."""
+    stranger = _stranger(ME)
+    admins = (("S-1-5-32-544", "S-1-5-18",
+               "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")
+              if WINDOWS else (0,))
+    for admin in admins:
+        for asked in (ME, stranger):
+            assert kl.owner_problem(admin, asked) == "", (admin, asked)
+    assert kl.owner_problem(ME, ME) == "" and kl.owner_problem(stranger, stranger) == ""
+    for owner, asked in ((stranger, ME), (ME, stranger)):
+        if hostpaths.administrator(owner):          # this suite runs as root: uid 0 is ME
+            continue
+        why = kl.owner_problem(owner, asked)
+        assert why == (f"owned by {hostpaths.owner_text(owner)}, not by "
+                       f"{hostpaths.owner_text(asked)} or the system's administrator"), why
+    assert kl.owner_problem(None, ME) == "its owner could not be read"
+    if WINDOWS:
+        # membership is not ownership: an account is never itself "the administrator", and
+        # the users' group and everyone are not either
+        for owner in ("S-1-5-32-545", "S-1-1-0", "S-1-5-21-1-2-3-500", "S-1-5-32-5440"):
+            assert kl.owner_problem(owner, ME).startswith("owned by "), owner
+    else:
+        assert kl.owner_problem(False, 1000).startswith("owned by "), "False is not uid 0"
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "ack.json")
+        _write_ack(path, ACK)
+        owner = hostpaths.owner(path)
+        check(kl.owner_problem(owner, ME) == "", "this test's own file is refused to itself",
+              lambda: _owner_facts(path))
+        ack, why = kl.read_ack(path, ME, NOW)
+        check(ack == ACK, "this test's own ack is not read: " + why,
+              lambda: _owner_facts(path))
+        refused = kl.owner_problem(owner, stranger)
+        ack, why = kl.read_ack(path, stranger, NOW)
+        check((ack is None) == bool(refused) and refused in why,
+              "the reader and the rule disagree: " + why, lambda: _owner_facts(path, stranger))
 
 
 # A file of the operating system's own: owned by its administrator, readable by everyone.
@@ -2302,7 +2544,10 @@ TESTS = [t_k32_the_keeping_document_exactly,
          rt_b4_bench_and_setup_reads_are_unchanged,
          rtm_b1_the_keeper_line_and_the_lease_agree_on_every_check,
          t_port_the_server_reads_the_lease_files_without_raising_on_any_system,
+         t_port_the_write_rule_over_plain_access_lists,
+         t_port_the_write_rule_on_real_access_lists,
          t_port_who_may_write_the_lease,
+         t_port_the_ownership_rule_for_every_owner,
          t_port_whose_file_an_ack_may_be]
 
 if __name__ == "__main__":

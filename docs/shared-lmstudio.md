@@ -580,9 +580,9 @@ with the same care on Windows (see the table), but with no unit to name as a par
 |---|---|---|
 | Never read through a link | `O_NOFOLLOW` | The path is opened as itself; a reparse point (symbolic link, junction) is refused. |
 | A file that would block is refused | A FIFO opens at once and is not a regular file. | A pipe or a device opens at once and is not a regular file. |
-| Whose file it may be | root or IgorLM's user | Administrators, SYSTEM, TrustedInstaller, or IgorLM's user |
+| Whose file it may be | root or IgorLM's user | The Administrators group, SYSTEM, TrustedInstaller, or IgorLM's user. A file you create from an elevated prompt (or as an administrator with UAC off) belongs to the Administrators group, not to you: it passes too, so IgorLM reads its own lease whether or not it runs elevated. |
 | At most 4096 bytes | yes | yes |
-| Who may write the lease | `igorlm/` is 0755 inside the user's 0700 runtime directory; the file is 0644. | No mode bits. The directory and the file inherit the access list of the directory above: under your profile that is you, SYSTEM and administrators. |
+| Who may write the lease | `igorlm/` is 0755 inside the user's 0700 runtime directory; the file is 0644. | No mode bits, and IgorLM sets no access rule. The directory and the file get the access list of the directory above and their creator as owner: under your profile that is you, SYSTEM and administrators. |
 | Default place | `$XDG_RUNTIME_DIR/igorlm/` (in memory: gone after a reboot) | `%USERPROFILE%\.local\state\igorlm\` (on disk: after a reboot the old lease is still there, expired) |
 
 ## A loopback address for a bridge-bound LM Studio

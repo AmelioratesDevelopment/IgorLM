@@ -38,6 +38,7 @@ T-26, T-40 and T-42 use no stand-in: rows and HTTP errors are plain data.
 Run: .venv/bin/python tests/test_catalog_healer.py (from the repo root)
 """
 import ast
+import atexit
 import contextlib
 import copy
 import io
@@ -65,6 +66,7 @@ LOCAL_URL = st.closed_url()
 FILES.write_toml(st.toml_engine("local", LOCAL_URL, "box-test-local", budget=65536))
 _NOWHERE = os.path.join(tempfile.gettempdir(), "no-such-dir-igorlm-cat3b-test")
 _LMS_HOME = tempfile.mkdtemp(prefix="igorlm-cat3b-lms-home-")
+atexit.register(shutil.rmtree, _LMS_HOME, True)     # it holds the placeholder model files
 CLOSED_LMSTUDIO = st.closed_url() + "/v1"
 os.environ.update({
     "IGORLM_LMS": os.path.join(_NOWHERE, "lms"),

@@ -134,7 +134,7 @@ from igorlm import profiles_api        # the model profiles' dashboard block (st
 from igorlm.credit import CREDIT       # the author credit, doctor's last line (D-8)
 from igorlm.hostos import files as hostfiles    # replacing a file a reader may hold open
 from igorlm.hostos import paths as hostpaths    # a path as text: absolute, compared, printed
-from igorlm.hostos import net as hostnet        # the bounded loopback probe (port_closed)
+from igorlm.hostos import net as hostnet        # the bounded loopback probe (loopback_down)
 from igorlm.hostos import procs as hostprocs    # process facts and stops (Linux | Windows)
 from igorlm.hostos import session as hostsession    # is there a desktop to show a window in
 from igorlm.hostos import tools as hosttools    # external programs: names, bash, libraries
@@ -4018,19 +4018,12 @@ def _autoload_load_keys(model):
 
 def _loopback_closed(url):
     """Whether `url` names a port of THIS machine that accepts no connection now
-    (hostnet.port_closed: a tenth of a millisecond on Linux, about one on Windows, where the
-    refused loopback connect itself costs 2 s and the healer asks "is it up" at every step;
-    never more than hostnet.port_open's quarter second). False for every other host and for
-    a URL with no readable port: those are asked the usual way, with the caller's own
-    timeout."""
-    if not _lmstudio.is_loopback_url(url):
-        return False
-    try:
-        parts = urllib.parse.urlsplit(url)
-        port = parts.port or (443 if parts.scheme == "https" else 80)
-    except ValueError:
-        return False
-    return hostnet.port_closed(port, parts.hostname)
+    (hostnet.loopback_down, the host layer's one answer: a tenth of a millisecond on Linux,
+    about one on Windows, where the refused loopback connect itself costs 2 s and the healer
+    asks "is it up" at every step; never more than hostnet.port_open's quarter second). False
+    for every other host and for a URL with no readable port: those are asked the usual way,
+    with the caller's own timeout."""
+    return hostnet.loopback_down(url)
 
 
 def _open_local(url, timeout):

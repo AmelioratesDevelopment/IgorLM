@@ -1043,6 +1043,35 @@ def t_port_a_table_that_names_units_is_refused_where_there_is_no_systemd():
         write_cfg()
 
 
+def t_port_a_path_in_the_table_names_one_place():
+    """`external_hold_files`, and the lease's `ack_file` and `file`, must be absolute paths.
+    "Absolute" is the host layer's one rule (hostpaths.absolute), not this Python's own
+    os.path.isabs, which changed between versions: on Windows a path with no drive ("/run/x",
+    "\\x") or with a drive and no root ("C:x") depends on where the daemon stands, so it is
+    refused on Python 3.11 and 3.13 alike; with its drive it is accepted, in either slash. On
+    Linux the rule is what it was. Pure."""
+    from igorlm.hostos import WINDOWS
+    base = {"owner": "system:lmstudio.service", "conflicting_units": [PARTNER]}
+
+    def refused(path):
+        hold = lo.parse({"external_hold_files": [path]}).problems
+        lease = lo.parse({**base, "lease": {"ack_file": path, "partners": [PARTNER]}}).problems
+        named = lo.parse({**base, "lease": {"ack_file": host_abs("/run/a.json"), "file": path,
+                                            "partners": [PARTNER]}}).problems
+        assert bool(hold) == bool(lease) == bool(named), (path, hold, lease, named)
+        return bool(hold)
+    for relative in ("hold", "run/hold", "./hold", ""):
+        assert refused(relative), relative
+    assert not refused(host_abs("/run/lmstudio-hold"))
+    if WINDOWS:
+        for loose in ("/run/lmstudio-hold", "\\run\\hold", "C:hold", "C:"):
+            assert refused(loose), f"{loose!r} has no drive or no root: not absolute here"
+        for whole in ("C:\\run\\hold", "c:/run/hold", "\\\\server\\share\\hold"):
+            assert not refused(whole), whole
+    else:
+        assert not refused("/run/lmstudio-hold") and refused("C:\\run\\hold")
+
+
 def _a_services_process():
     """(pid, the owner detection must name) of a real process that the system itself records
     as a service's and not IgorLM's, or None when this machine shows none. Windows: the
@@ -1126,6 +1155,7 @@ TESTS = [t_k1_this_host_is_loopback_or_the_explicit_lmstudio_host,
          t_n1_an_unreadable_partner_fails_closed,
          rt_d3_sentences_keep_the_owner_text_and_labels_keep_the_ref,
          t_port_a_table_that_names_units_is_refused_where_there_is_no_systemd,
+         t_port_a_path_in_the_table_names_one_place,
          t_port_detection_reads_what_this_system_records]
 
 if __name__ == "__main__":

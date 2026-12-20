@@ -26,6 +26,7 @@ import tempfile
 import threading
 import time
 
+import sparse_file                     # beside this file: a big placeholder that stores nothing
 import standin                         # tests/ is on sys.path of every suite that uses this
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
@@ -111,8 +112,7 @@ class FakeLMStudio:
         with open(self.path, "wb") as f:
             f.write(self.content)
         for path, size in self.extra:
-            with open(path, "wb") as f:
-                f.truncate(size)
+            sparse_file.make(path, size)
 
     def status(self, job_id):
         self.polls += 1

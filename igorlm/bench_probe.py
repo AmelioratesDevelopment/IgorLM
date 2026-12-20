@@ -6,7 +6,9 @@ run records the hardware, the LM Studio runtime, the model file (name, size, sha
 entry), the profile and the IgorLM commit. Facts gathering lives here, out of the runner.
 
   * snapshot_from(Facts) is pure: fixed nvidia-smi, /proc/meminfo, /etc/os-release and cpuinfo
-    texts plus LM Studio facts give the FR-8 hardware fields. The accelerator is parsed by
+    texts plus LM Studio facts give the FR-8 hardware fields. read_facts() takes the three
+    texts from the host layer (hostos.procs.meminfo, hostos.machine.os_release and cpuinfo),
+    which gives them in that form on Linux and on Windows. The accelerator is parsed by
     lmstudio_locate.parse_nvidia_smi (H5, the card with the most memory, EC-9), from the same
     query extended by one field (the driver). The GPU class is model_profiles.gpu_class(),
     never re-spelled here (null when the accelerator is unknown, EC-8). The LM Studio block
@@ -43,6 +45,16 @@ entry), the profile and the IgorLM commit. Facts gathering lives here, out of th
     Sampler's summary carries it) and feeds the memory guard (FR-7), which the runner asks
     through Sampler.memory_pressure(). engine_processes() lists the llama-servers in /proc
     with their --model path and RSS (begin's freed memory, FR-8). Every path is a parameter.
+  * Where the host's facts come from. Each reader's source defaults to HOST: this machine,
+    read through igorlm.hostos.procs (which processes run, a process's command line and its
+    memory as a /proc/<pid>/status text, the host's memory as a /proc/meminfo text, its
+    memory pressure), so a run samples the same facts on Linux and on Windows. A test gives
+    a /proc-shaped tree or a file of its own instead. Two facts have no Windows source and
+    read "not known" there, as on a Linux kernel without them: memory pressure (PSI:
+    hostos.procs.memory_pressure is None, so `psi_full_avg10_max` is null and the guard's
+    pressure rule never fires; its MemAvailable and swap rules work), and the split of a
+    process's memory into anonymous and file pages (hostos.procs.status has VmRSS and VmHWM
+    only, so an engine's freeable memory is its whole working set).
   * profile_snapshot(): the profile id, status, effective settings and their sha256 from
     model_profiles.resolve() over the REAL state's overrides (FR-8, EC-10).
   * git_state(): the commit and whether the tree is dirty (EC-4).
@@ -78,6 +90,8 @@ from igorlm import lmstudio_power
 from igorlm import model_profiles
 from igorlm import model_select
 from igorlm import version
+from igorlm.hostos import machine as hostmachine
+from igorlm.hostos import procs as hostprocs
 
 GPU_QUERY = ("--query-gpu=name,memory.total,driver_version", "--format=csv,noheader,nounits")
 SAMPLE_INTERVAL_S = 1.0
@@ -96,6 +110,9 @@ PS_UNREAD = "`lms ps` did not answer"
 TWO_LOCAL_LLMS = "two or more models are loaded on this machine and the run names none"
 
 Reader = Callable[[], "float | int | None"]
+# A reader's source "this machine" (the default): read through igorlm.hostos. Anything else
+# is a path: a /proc-shaped tree, or a file in /proc's format (what the tests write).
+HOST = None
 
 
 class Facts(NamedTuple):
@@ -540,9 +557,9 @@ class FootprintReader:
     never raises).
 
     engine_gone() (bug_bench_host_ram_and_dead_session Task 1.2) says the chat engine exited:
-    every engine pid the reader saw, and saw alive under `proc_root` (/proc), is gone. A pid
-    /proc never showed (another pid namespace, a host without /proc) never counts, so the
-    signal can only stop a run whose engine really exited.
+    every engine pid the reader saw, and saw alive under `proc_root` (HOST: this machine's
+    processes), is gone. A pid the source never showed (another pid namespace) never counts,
+    so the signal can only stop a run whose engine really exited.
 
     `model_path` (bug_cli_help_keeper_tick_lows M5): the session's model file, absolute or
     relative to the models folder (a catalog pin). Given, only engines whose --model is that
@@ -552,7 +569,7 @@ class FootprintReader:
 
     def __init__(self, smi: str | None,
                  run: Callable[[list[str], float], tuple[int, str]] | None = None,
-                 proc_root: str = "/proc", model_path: str | None = None) -> None:
+                 proc_root: str | None = HOST, model_path: str | None = None) -> None:
         self._smi, self._run, self._proc = smi, run or lmstudio.run_cmd, proc_root
         self._model_path = model_path
         self.scope = ENGINE_SCOPE_MODEL if model_path else ENGINE_SCOPE_ALL
@@ -577,7 +594,7 @@ class FootprintReader:
         return None if apps is None else engine_mib(apps)
 
     def _alive(self, pid: int) -> bool:
-        return os.path.isdir(os.path.join(self._proc, str(pid)))
+        return _alive(self._proc, pid)
 
     def engine_gone(self) -> bool:
         """True when every engine pid seen alive is gone from proc_root (class docstring)."""
@@ -667,10 +684,15 @@ def footprint_block(summary: Mapping, reader: FootprintReader) -> dict:
             **details}
 
 
-def ram_used_reader(path: str = "/proc/meminfo") -> Reader:
+def ram_used_reader(path: str | None = HOST) -> Reader:
+    """A reader of the RAM in use (MiB) from this machine's memory, or from the
+    /proc/meminfo-format file `path`; it raises OSError when that cannot be read (the
+    Sampler records a reader that raises as null)."""
     def read() -> int | None:
-        with open(path, encoding="ascii", errors="replace") as f:
-            return ram_used_mib(f.read())
+        text = _meminfo(path)
+        if text is None:
+            raise OSError(f"the host's memory could not be read ({path or 'this machine'})")
+        return ram_used_mib(text)
     return read
 
 
@@ -695,18 +717,67 @@ def same_file(engine_path: str, row_path: str | None) -> bool:
     return a == b or a.endswith("/" + b)
 
 
-def _argv(proc_root: str, pid: int | str) -> list[str]:
-    """/proc/<pid>/cmdline as an argv ([""] when it is gone or unreadable)."""
+# ---- the process source: HOST (igorlm.hostos.procs), or a /proc-shaped tree ---------------------
+def _pids(proc_root: str | None) -> list[int]:
+    """Every pid in the source ([] when it cannot be listed)."""
+    if proc_root is HOST:
+        return hostprocs.pids()
+    try:
+        return [int(name) for name in os.listdir(proc_root) if name.isdigit()]
+    except OSError:
+        return []
+
+
+def _alive(proc_root: str | None, pid: int) -> bool:
+    if proc_root is HOST:
+        return hostprocs.alive(pid)
+    return os.path.isdir(os.path.join(proc_root, str(pid)))
+
+
+def _argv(proc_root: str | None, pid: int | str) -> list[str]:
+    """The command line of `pid` as an argv ([""] when it is gone or unreadable)."""
+    if proc_root is HOST:
+        return hostprocs.cmdline(int(pid)) or [""]
     return (_read(os.path.join(proc_root, str(pid), "cmdline")) or "").split("\0")
 
 
-def _engine_model(proc_root: str, pid: int) -> str | None:
-    """The --model path of process `pid` under `proc_root`, or None."""
+def _engine_model(proc_root: str | None, pid: int) -> str | None:
+    """The --model path of process `pid` in the source, or None."""
     return model_arg(_argv(proc_root, pid))
 
 
-def _status(proc_root: str, pid: int) -> str | None:
+def _status(proc_root: str | None, pid: int) -> str | None:
+    """The /proc/<pid>/status text of `pid` (hostprocs.status: VmRSS and VmHWM on every
+    system, RssAnon and RssShmem where the kernel splits them), or None."""
+    if proc_root is HOST:
+        return hostprocs.status(pid)
     return _read(os.path.join(proc_root, str(pid), "status"))
+
+
+def _meminfo(path: str | None) -> str | None:
+    """The host's memory as a /proc/meminfo text, or None."""
+    return hostprocs.meminfo() if path is HOST else _read(path)
+
+
+def _pressure(path: str | None) -> str | None:
+    """The host's memory pressure as a /proc/pressure/memory text, or None: not known
+    (Windows keeps no such figure; nor does a Linux kernel without PSI)."""
+    return hostprocs.memory_pressure() if path is HOST else _read(path)
+
+
+def meminfo_text(proc_root: str | None = HOST) -> str | None:
+    """The memory of the source `proc_root` as a /proc/meminfo text, or None: this machine's
+    (HOST), or <proc_root>/meminfo of a /proc-shaped tree. For a caller that reads the
+    engines from the same source (engine_processes)."""
+    return _meminfo(proc_root if proc_root is HOST else os.path.join(proc_root, "meminfo"))
+
+
+def pressure_text(proc_root: str | None = HOST) -> str | None:
+    """The memory pressure of the source `proc_root` as a /proc/pressure/memory text, or
+    None when it is not known (_pressure): this machine's (HOST), or
+    <proc_root>/pressure/memory of a /proc-shaped tree."""
+    return _pressure(proc_root if proc_root is HOST
+                     else os.path.join(proc_root, "pressure", "memory"))
 
 
 def _freeable_mib(text: str | None) -> int | None:
@@ -719,7 +790,7 @@ def _freeable_mib(text: str | None) -> int | None:
     return anon + (bench_host.status_mib(text, "RssShmem") or 0)
 
 
-def _rss_sums(proc_root: str, pids: Iterable[int]) -> tuple[int | None, int | None]:
+def _rss_sums(proc_root: str | None, pids: Iterable[int]) -> tuple[int | None, int | None]:
     """(Σ VmRSS, Σ max(VmRSS, VmHWM)) over `pids`, one status read each; VmHWM keeps a peak
     between two samples. None for a sum with nothing read."""
     now, peak = [], []
@@ -740,11 +811,12 @@ class HostReader:
     pids `engine_pids()` names (the footprint reader's; `engine_scope` records which engines
     those are, FootprintReader.scope) and of the stage's own CPU vision engine
     (watch_vision()), keeps FR-9's figures (details()) and feeds the memory guard (FR-7;
-    pressure()). Every path is a parameter, so tests read fixture files; an unreadable
-    source reads None and is recorded null, never 0."""
+    pressure()). Every source is a parameter (default HOST: this machine, through the host
+    layer), so tests read fixture files; an unreadable source reads None and is recorded
+    null, never 0. Memory pressure has no source on Windows: null there."""
 
-    def __init__(self, meminfo: str = "/proc/meminfo",
-                 pressure: str = "/proc/pressure/memory", proc_root: str = "/proc",
+    def __init__(self, meminfo: str | None = HOST, pressure: str | None = HOST,
+                 proc_root: str | None = HOST,
                  engine_pids: Callable[[], Iterable[int]] = tuple,
                  guard: bench_host.MemoryGuard | None = None,
                  engine_scope: str = ENGINE_SCOPE_ALL) -> None:
@@ -764,7 +836,7 @@ class HostReader:
         self._vision_pid = pid_of
 
     def __call__(self) -> int | None:
-        meminfo, psi = _read(self._meminfo), _read(self._pressure)
+        meminfo, psi = _meminfo(self._meminfo), _pressure(self._pressure)
         vision = self._vision_pid()
         engine_now, engine_peak = _rss_sums(self._proc, self._engine_pids())
         values = {"ram_used": bench_host.used_mib(meminfo),
@@ -821,22 +893,17 @@ class HostReader:
                     "psi_over_samples": psi_over}
 
 
-def engine_processes(proc_root: str = "/proc") -> dict[int, tuple[str | None, int | None]]:
+def engine_processes(proc_root: str | None = HOST) -> dict[int, tuple[str | None, int | None]]:
     """{pid: (its --model path, the MiB its exit frees: _freeable_mib)} of every llama-server
-    process in `proc_root` (begin's freed memory, FR-8: only /proc is read, never LM Studio,
-    NFR-5). A process that is gone or unreadable is left out."""
-    try:
-        names = os.listdir(proc_root)
-    except OSError:
-        return {}
+    process in `proc_root` (HOST: this machine's processes; begin's freed memory, FR-8: only
+    the process table is read, never LM Studio, NFR-5). A process that is gone or unreadable
+    is left out."""
     out = {}
-    for name in names:
-        if not name.isdigit():
-            continue
-        argv = _argv(proc_root, name)
+    for pid in _pids(proc_root):
+        argv = _argv(proc_root, pid)
         if not argv[0] or process_role(argv[0]) != ENGINE:
             continue
-        out[int(name)] = (model_arg(argv), _freeable_mib(_status(proc_root, int(name))))
+        out[pid] = (model_arg(argv), _freeable_mib(_status(proc_root, pid)))
     return out
 
 
@@ -888,7 +955,8 @@ def _app_version(lm: Mapping, system: str) -> str | None:
 
 
 def read_facts(env: Mapping[str, str]) -> Facts:
-    """The live inputs of snapshot_from(): bounded nvidia-smi, /proc and LM Studio's files."""
+    """The live inputs of snapshot_from(): bounded nvidia-smi, the host layer's memory,
+    system and processor texts, and LM Studio's files."""
     smi = lmstudio_locate._find_nvidia_smi(env)
     nvidia = None
     if smi is not None:
@@ -901,8 +969,8 @@ def read_facts(env: Mapping[str, str]) -> Facts:
         lm = {"supported": False}
     lm = {**lm, "version": _app_version(lm, _APP_OS_NAMES.get(system, system.lower()))}
     return Facts(system=system, kernel=platform.release(), nvidia=nvidia,
-                 meminfo=_read("/proc/meminfo"), os_release=_read("/etc/os-release"),
-                 cpuinfo=_read("/proc/cpuinfo"), lmstudio=lm)
+                 meminfo=hostprocs.meminfo(), os_release=hostmachine.os_release(),
+                 cpuinfo=hostmachine.cpuinfo(), lmstudio=lm)
 
 
 def api_answers(api: str | None) -> bool:
