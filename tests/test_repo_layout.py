@@ -264,6 +264,9 @@ STDLIB_GATE_SIDE = ("igorlm/gate_journal.py", "igorlm/view_policy.py",
                     # feature_claude_code_plugin: the plugin entry and the wiring-mode owner it
                     # imports run on the system python3 too (Phase 2 acceptance)
                     "igorlm/gates/plugin_entry.py", "igorlm/integration.py",
+                    # the edits to Claude Code's files that integration.py imports, and that
+                    # lib/hooks.sh and lib/doctrine.sh run on the system python3
+                    "igorlm/claude_config.py", "igorlm/hostos/scripts.py",
                     "igorlm/setting.py", "igorlm/statefile.py", "igorlm/clew_state.py",
                     "igorlm/routing_mode.py", "igorlm/backends.py",
                     "igorlm/gates/clew_gate.py", "igorlm/gates/subagent_brief.py")

@@ -59,7 +59,6 @@ test_gate_journal
 test_gather_directories
 test_history_scan
 test_history_scan_api
-test_hooks_lib
 test_igorlm_bash_gate
 test_igorlmctl_help
 test_igorlmctl_release
@@ -68,7 +67,6 @@ test_index_rebuild
 test_install_check
 test_install_probe
 test_install_release
-test_integration_mode
 test_keeper
 test_keeper_lease
 test_launch

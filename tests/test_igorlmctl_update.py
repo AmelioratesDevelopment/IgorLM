@@ -54,9 +54,16 @@ GIT_ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e",
 BEGIN = "<!-- IGORLM:BEGIN (managed by install.sh — do not hand-edit between these markers) -->"
 END = "<!-- IGORLM:END -->"
 UNMARKED = "# Mine\n\n## Prefer Igorlm for token-heavy work\n\nA hand-pasted doctrine body.\n"
+# What lib/doctrine.sh and lib/hooks.sh run: igorlm/claude_config.py (the one implementation of
+# the doctrine's classification and of the settings.json hook edits) and the host layer it
+# imports. Every fake checkout that carries the two libs carries these with them.
+CLAUDE_CONFIG_MODULES = ("__init__.py", "claude_config.py",
+                         os.path.join("hostos", "__init__.py"), os.path.join("hostos", "files.py"),
+                         os.path.join("hostos", "scripts.py"))
 # igorlm/integration.py and what it imports: enough to read the wiring mode in a fake checkout.
 INTEGRATION_MODULES = ("__init__.py", "integration.py", "setting.py", "briefing_log.py",
-                       "statefile.py", "version.py",
+                       "statefile.py", "version.py", "claude_config.py",
+                       os.path.join("hostos", "scripts.py"),
                        # the host layer briefing_log and statefile lock and write through
                        os.path.join("hostos", "__init__.py"), os.path.join("hostos", "files.py"),
                        os.path.join("hostos", "locks.py"),
@@ -97,8 +104,9 @@ def ctl(work, *args, env=None):
 
 
 def make_checkout(tmp, tests_exit=0, name="work", installer_says="", integration=False):
-    """A fake deployment: bin/igorlmctl, lib/doctrine.sh + docs/claude-instructions.md (what
-    update's doctrine check reads), a stub installer that records its invocation, a stub
+    """A fake deployment: bin/igorlmctl, lib/doctrine.sh + lib/hooks.sh with the module they
+    run (CLAUDE_CONFIG_MODULES) + docs/claude-instructions.md (what update's doctrine check
+    reads), a stub installer that records its invocation, a stub
     run-tests.sh with a chosen exit code, and a bare origin it tracks. `installer_says` is extra text the stub
     installer prints (what a real one would show). `integration` also deploys the real
     igorlm/integration.py and the modules it imports, so the Claude Code wiring mode
@@ -113,12 +121,11 @@ def make_checkout(tmp, tests_exit=0, name="work", installer_says="", integration
     os.makedirs(os.path.join(work, "docs"))
     shutil.copy2(DOCTRINE_SRC, os.path.join(work, "docs", "claude-instructions.md"))
     os.makedirs(os.path.join(work, "igorlm"))
-    if integration:
-        for mod in INTEGRATION_MODULES:
-            os.makedirs(os.path.dirname(os.path.join(work, "igorlm", mod)), exist_ok=True)
-            shutil.copy2(os.path.join(ROOT, "igorlm", mod), os.path.join(work, "igorlm", mod))
-        with open(os.path.join(work, ".gitignore"), "w") as f:
-            f.write("__pycache__/\n")       # as the real checkout's: reading the mode compiles
+    for mod in CLAUDE_CONFIG_MODULES + (INTEGRATION_MODULES if integration else ()):
+        os.makedirs(os.path.dirname(os.path.join(work, "igorlm", mod)), exist_ok=True)
+        shutil.copy2(os.path.join(ROOT, "igorlm", mod), os.path.join(work, "igorlm", mod))
+    with open(os.path.join(work, ".gitignore"), "w") as f:
+        f.write("__pycache__/\n")       # as the real checkout's: the libs' module compiles
     with open(os.path.join(work, "install.sh"), "w") as f:
         f.write('#!/usr/bin/env bash\necho "stub-installer ran $*" >> "$(dirname "$0")/installer.log"\n'
                 + (f"cat <<'SAYS'\n{installer_says}SAYS\n" if installer_says else ""))
@@ -625,9 +632,12 @@ def update_passes_only_no_doctrine_so_the_briefing_hook_deploys():
 
 
 # Real tools only, by symlink: everything `igorlmctl uninstall` runs under
-# IGORLM_SKIP_SERVICES=1, and deliberately no systemctl and no claude.
+# IGORLM_SKIP_SERVICES=1, and deliberately no systemctl and no claude. python3 is here since
+# lib/hooks.sh runs igorlm/claude_config.py (the one implementation of the settings.json
+# edits, shared with Windows): taking this checkout's hooks out needs the system Python, where
+# it used to need jq.
 SAFE_TOOLS = ("dirname", "readlink", "mktemp", "rm", "mkdir", "cp", "mv", "date", "basename",
-              "cat")
+              "cat", "python3")
 
 
 def safe_path(tmp, jq=True):
@@ -678,8 +688,8 @@ def uninstall_removes_all_four_hooks_and_the_pointer():
     """RT-3 (feature_claude_code_plugin, was IT-3 of feature_subagent_briefing): uninstall
     backs settings.json up once and removes this checkout's four hooks (the Read, Bash and
     clew gates and the SubagentStart briefing) and the install pointer. Someone else's hooks
-    are untouched, and with IGORLM_SKIP_SERVICES=1 no systemctl, claude or python command
-    is even attempted."""
+    are untouched, and with IGORLM_SKIP_SERVICES=1 no systemctl or claude command is even
+    attempted (the hooks step runs the system python3: lib/hooks.sh)."""
     with tempfile.TemporaryDirectory() as tmp:
         work, _ = make_checkout(tmp)
         settings = os.path.join(home_of(work), ".claude", "settings.json")

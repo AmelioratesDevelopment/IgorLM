@@ -23,14 +23,14 @@ here. Both switches write the mode LAST, after the files are in the new shape:
     (`install.sh --claude-only --settings`, what `igorlmctl integration settings` runs), and
     only then does switch() write the mode, after checking that they are back.
 
-Edits to settings.json and CLAUDE.md go through lib/hooks.sh and lib/doctrine.sh, one helper
-each (_hooks_sh, _doctrine_sh), so the rules stay the installer's. Reading settings.json to
-ask "is our hook there" is done here in Python (wired_hooks), with hooks_has's exact-command
-rule; tests/test_integration_mode.py pins the two readers to the same files. A symlinked
-settings.json or CLAUDE.md is edited at its target, so the link survives.
+Reads and edits of settings.json and CLAUDE.md go through igorlm/claude_config.py, the one
+implementation of the hook table, the exact-command rule and the doctrine's markers. The
+installer's bash (lib/hooks.sh, lib/doctrine.sh) runs that same module, so the rules stay the
+installer's, and nothing here starts bash or needs jq: the same code runs on Linux and on
+Windows. A symlinked settings.json or CLAUDE.md is edited at its target, so the link
+survives.
 
-Linux only for now (hand-off H-1, H-4 and H-8 to feature_cross_platform). Stdlib only: the
-plugin entry imports it on the system python3.
+Stdlib only: the plugin entry imports it on the system python3.
 
 CLI (`python3 -m igorlm.integration ...`, run from the checkout):
     mode                     the resolved mode, alone on stdout (a note goes to stderr)
@@ -42,14 +42,11 @@ Exit codes: 0 done, 1 failed, 2 usage, 3 refused (nothing changed).
 """
 import json
 import os
-import shutil
-import stat
-import subprocess
 import sys
 import time
 from typing import NamedTuple
 
-from igorlm import briefing_log, statefile
+from igorlm import briefing_log, claude_config, statefile
 from igorlm.release import layout as release_layout
 from igorlm.setting import Setting
 
@@ -69,11 +66,10 @@ HEARTBEAT_SCHEMA = 1
 # inert on a mismatch (FR-3).
 CONTRACT = 1
 HEARTBEAT_MAX_AGE_S = 7 * 24 * 3600     # FR-10: older than this, the plugin probably stopped
-BASH_TIMEOUT_S = 30
 OK, FAILED, USAGE, REFUSED = 0, 1, 2, 3
-MANAGED_STATES = ("managed-current", "managed-stale")
-UNSAFE_STATES = ("unmanaged", "duplicate")       # a copy retire must not edit (EC-6)
-DOCTRINE_STATES = ("absent", "none") + UNSAFE_STATES + MANAGED_STATES
+MANAGED_STATES = claude_config.MANAGED_STATES
+UNSAFE_STATES = claude_config.UNSAFE_STATES      # a copy retire must not edit (EC-6)
+DOCTRINE_STATES = claude_config.DOCTRINE_STATES
 DOCTOR_INDENT = " " * 13                 # under the value column of doctor's "label      : "
 WIRING_HELP = {
     SETTINGS_MODE: "this checkout's hooks in ~/.claude/settings.json, the doctrine in "
@@ -86,14 +82,7 @@ class WiringError(Exception):
     """A precondition or an edit of the Claude Code wiring failed; the message says which."""
 
 
-class Hook(NamedTuple):
-    """One row of lib/hooks.sh's hooks_table."""
-    event: str
-    matcher: str
-    command: str
-    name: str
-    label: str
-    timeout: int
+Hook = claude_config.Hook         # one hook of the table, as registered for a checkout
 
 
 class Outcome(NamedTuple):
@@ -104,12 +93,12 @@ class Outcome(NamedTuple):
 
 class _RetirePlan(NamedTuple):
     """What _apply changes: the files (link targets), this checkout's hooks present in
-    settings.json, CLAUDE.md's new text (None: leave it), a line about a doctrine copy left
-    alone (or ""), and the mode in force before the switch."""
+    settings.json, CLAUDE.md's new content (None: leave it), a line about a doctrine copy
+    left alone (or ""), and the mode in force before the switch."""
     settings: str
     doc: str
     hooks: list[Hook]
-    new_doc: str | None
+    new_doc: bytes | None
     doc_note: str
     was: str
 
@@ -237,106 +226,62 @@ def read_heartbeat() -> dict | None:
     return data
 
 
-# ---- the bash libs, one helper each --------------------------------------------------------
-def _bash_lib(lib, script, *args, root=REPO):
-    """`script` in bash with <root>/lib/<lib>.sh sourced, `args` as $1...; CompletedProcess.
-    WiringError when bash cannot run or the lib cannot be sourced."""
-    path = os.path.join(root, "lib", lib + ".sh")
-    try:
-        r = subprocess.run(["bash", "-c", 'set -uo pipefail; . "$0" || exit 99; ' + script,
-                            path, *args], capture_output=True, text=True,
-                           timeout=BASH_TIMEOUT_S)
-    except (OSError, subprocess.SubprocessError) as e:
-        raise WiringError(f"could not run lib/{lib}.sh ({e})") from None
-    if r.returncode == 99:
-        raise WiringError(f"could not load {path}")
-    return r
-
-
-def _hooks_sh(script, *args, root=REPO):
-    """The one way into lib/hooks.sh (feature_cross_platform H-4 replaces it here)."""
-    return _bash_lib("hooks", script, *args, root=root)
-
-
-def _doctrine_sh(script, *args, root=REPO):
-    """The one way into lib/doctrine.sh (feature_cross_platform H-4 replaces it here)."""
-    return _bash_lib("doctrine", script, *args, root=root)
-
-
 # ---- hooks ---------------------------------------------------------------------------------
-def hook_table(root: str = REPO, lib_root: str | None = None) -> list[Hook]:
-    """lib/hooks.sh's hooks_table for `root`, as Hook rows, from `lib_root`'s lib/hooks.sh
-    (`root`'s own by default). WiringError when it is unusable."""
-    r = _hooks_sh('hooks_table "$1"', root, root=lib_root or root)
-    if r.returncode != 0:
-        raise WiringError(f"hooks_table failed: {r.stderr.strip()}")
-    rows = []
-    for line in r.stdout.splitlines():
-        parts = line.split("|")
-        if len(parts) != 6 or not parts[5].isdigit():
-            raise WiringError(f"malformed hooks_table line {line!r}")
-        rows.append(Hook(*parts[:5], int(parts[5])))
-    if not rows:
-        raise WiringError("hooks_table listed no hooks")
-    return rows
+def hook_table(root: str = REPO) -> list[Hook]:
+    """claude_config's hook table for the checkout at `root`, as Hook rows."""
+    return claude_config.hook_table(root)
 
 
 def wired_hooks(rows: list[Hook], settings: str | None = None) -> list[Hook]:
-    """The rows whose exact command is registered for their event in settings.json (the rule
-    of lib/hooks.sh's hooks_has). WiringError when the file exists but is not JSON."""
+    """The rows whose command is registered for their event in settings.json (claude_config's
+    exact-command rule). WiringError when the file exists but is not JSON."""
     settings = settings or settings_path()
     try:
-        with open(settings, encoding="utf-8") as f:
-            data = json.load(f)
+        data, _marked = claude_config.load_settings(settings)
     except FileNotFoundError:
         return []
-    except (OSError, ValueError) as e:
-        raise WiringError(f"{settings} is not readable JSON ({e})") from None
-    hooks = data.get("hooks") if isinstance(data, dict) else None
-    return [row for row in rows if row.command in _commands(hooks, row.event)]
-
-
-def _commands(hooks, event):
-    """Every hook command registered for `event` in a settings.json "hooks" object."""
-    groups = hooks.get(event) if isinstance(hooks, dict) else None
-    if not isinstance(groups, list):
-        return set()
-    found = set()
-    for group in groups:
-        entries = group.get("hooks") if isinstance(group, dict) else None
-        if isinstance(entries, list):
-            found.update(h.get("command") for h in entries if isinstance(h, dict))
-    return found
+    except claude_config.ConfigError as e:
+        raise WiringError(str(e)) from None
+    return [row for row in rows if claude_config.hook_registered(data, row.event, row.command)]
 
 
 def _backup(path, dest=None):
-    """Copy `path` into `dest` (backup_dir() by default) through hooks_backup; the copy's path.
-    WiringError."""
-    r = _hooks_sh('hooks_backup "$1" "$2"', path, dest or backup_dir())
-    copy = r.stdout.strip()
-    if r.returncode != 0 or not copy:
+    """Copy `path` into `dest` (backup_dir() by default) through claude_config.backup; the
+    copy's path. WiringError."""
+    try:
+        copy = claude_config.backup(path, dest or backup_dir())
+    except OSError:
+        copy = ""
+    if not copy:
         raise WiringError(f"could not back up {path}")
     return copy
+
+
+def _remove_hook(settings, hook):
+    """Take `hook` out of `settings`; False when the file could not be edited (it is then
+    as it was)."""
+    try:
+        claude_config.remove_hook(settings, hook.event, hook.command)
+    except (OSError, claude_config.ConfigError):
+        return False
+    return True
 
 
 def retire_root_hooks(old_root: str, settings: str | None = None,
                       backups: str | None = None) -> list[str]:
     """Take ANOTHER root's IgorLM hooks out of settings.json (feature_release_updates FR-15:
     the checkout a migration leaves, or the release install a migration back to git leaves).
-    The table and the edits are this tree's lib/hooks.sh, applied to `old_root`'s commands;
+    The table and the edits are this tree's claude_config, applied to `old_root`'s commands;
     settings.json is backed up (into `backups`) before the first edit, and hooks that are not
     `old_root`'s are never touched. Lines saying what was done; WiringError when the file
     cannot be read, backed up or edited."""
     settings = settings or settings_path()
-    present = wired_hooks(hook_table(old_root, lib_root=REPO), settings)
+    present = wired_hooks(hook_table(old_root), settings)
     if not present:
         return [f"no hooks of {old_root} in {settings}"]
-    if shutil.which("jq") is None:
-        raise WiringError("jq is needed to edit settings.json (apt install jq)")
     lines = [f"backed up settings.json -> {_backup(settings, backups)}"]
     for hook in present:
-        r = _hooks_sh('hooks_remove "$1" "$2" "$3"', settings, hook.event, hook.command)
-        if r.returncode != 0:
+        if not _remove_hook(settings, hook):
             raise WiringError(f"could not edit {settings} to retire the {hook.name} hook of "
                               f"{old_root}")
         lines.append(f"retired the {hook.name} hook of {old_root}")
@@ -345,44 +290,26 @@ def retire_root_hooks(old_root: str, settings: str | None = None,
 
 # ---- the doctrine --------------------------------------------------------------------------
 def doctrine_state(doc: str, src: str) -> str:
-    """lib/doctrine.sh's classification of `doc` against the doctrine source `src`."""
-    state = _doctrine_sh('doctrine_state "$1" "$2"', doc, src).stdout.strip()
-    if state not in DOCTRINE_STATES:
-        raise WiringError(f"doctrine_state gave {state!r} for {doc}")
-    return state
+    """claude_config's classification of `doc` against the doctrine source `src`."""
+    return claude_config.doctrine_state(doc, src)
 
 
 def doctrine_advice(state: str, doc: str) -> str:
-    """lib/doctrine.sh's one-line remediation for `state`."""
-    return _doctrine_sh('doctrine_advice "$1" "$2"', state, doc).stdout.strip()
+    """claude_config's one-line remediation for `state` ("" when it needs none)."""
+    return claude_config.doctrine_advice(state, doc)
 
 
-def stripped_doctrine(doc: str) -> str:
-    """`doc`'s text without its managed block and without the one blank line install.sh step
-    11 put before the block, so a later step 11 writes the block back where it was (exactly,
-    when the text before the block ended in a newline, as step 11's own output does).
-    WiringError unless `doc` holds exactly one BEGIN line followed by exactly one END line and
-    lib/doctrine.sh's doctrine_unmarked agrees on the result (an unmatched BEGIN makes it drop
-    everything after BEGIN, plan row 1.3)."""
-    marks = _doctrine_sh('printf "%s\\n%s\\n" "$BEGIN_MARK" "$END_MARK"').stdout.splitlines()
-    if len(marks) != 2:
-        raise WiringError("lib/doctrine.sh does not define BEGIN_MARK and END_MARK")
-    with open(doc, encoding="utf-8", newline="") as f:
-        lines = f.read().splitlines(keepends=True)
-    bare = [line.rstrip("\n") for line in lines]
-    begins = [i for i, line in enumerate(bare) if line == marks[0]]
-    ends = [i for i, line in enumerate(bare) if line == marks[1]]
-    if len(begins) != 1 or len(ends) != 1 or ends[0] < begins[0]:
-        raise WiringError(f"{doc} does not hold exactly one IGORLM:BEGIN ... END block; "
-                          "remove the doctrine between the markers by hand")
-    keep = lines[:begins[0]] + lines[ends[0] + 1:]
-    unmarked = _doctrine_sh('doctrine_unmarked "$1"', doc)
-    if unmarked.returncode != 0 or unmarked.stdout != "".join(keep):
-        raise WiringError(f"lib/doctrine.sh reads the block in {doc} differently; "
-                          "remove the doctrine between the markers by hand")
-    if begins[0] > 0 and keep[begins[0] - 1] == "\n":
-        del keep[begins[0] - 1]
-    return "".join(keep)
+def stripped_doctrine(doc: str) -> bytes:
+    """`doc`'s content without its managed block and without the one blank line install.sh
+    step 11 put before the block, so a later step 11 writes the block back where it was
+    (exactly, when the text before the block ended in a newline, as step 11's own output
+    does). WiringError unless `doc` holds exactly one BEGIN line followed by exactly one END
+    line (an unmatched BEGIN has no end boundary: everything after it would go, plan row
+    1.3)."""
+    try:
+        return claude_config.doctrine_stripped(doc)
+    except claude_config.ConfigError as e:
+        raise WiringError(str(e)) from None
 
 
 # ---- retire (to plugin) --------------------------------------------------------------------
@@ -400,8 +327,6 @@ def _retire_plan(root):
             return None, [advice, f"Claude Code wiring stays {was}: nothing was changed"]
         note = f"{advice}; until then Claude sees the doctrine twice"
     present = wired_hooks(hook_table(root), settings)
-    if present and shutil.which("jq") is None:
-        raise WiringError("jq is needed to edit settings.json (apt install jq)")
     # A duplicate already in plugin mode still loses its managed block (well-formed, or
     # stripped_doctrine refuses); only the hand-pasted copy is left for the operator.
     strip = state in MANAGED_STATES or (state == "duplicate" and was == PLUGIN_MODE)
@@ -437,8 +362,7 @@ def _apply(plan):
     except WiringError as e:
         return Outcome(FAILED, lines + [f"{e}, so nothing was changed"])
     for hook in plan.hooks:
-        r = _hooks_sh('hooks_remove "$1" "$2" "$3"', plan.settings, hook.event, hook.command)
-        if r.returncode != 0:
+        if not _remove_hook(plan.settings, hook):
             return Outcome(FAILED, lines + [_partial(f"could not edit {plan.settings} to retire "
                                                      f"the {hook.name} hook", plan.was)])
         lines.append(f"retired the {hook.name} hook from {plan.settings}")
@@ -449,8 +373,7 @@ def _apply(plan):
                                                  "hooks", plan.was)])
     if plan.new_doc is not None:
         try:
-            statefile.save_text(plan.doc, plan.new_doc,
-                                mode=stat.S_IMODE(os.stat(plan.doc).st_mode))
+            claude_config.write_file(plan.doc, plan.new_doc)
         except OSError as e:
             return Outcome(FAILED, lines + [_partial(f"could not rewrite {plan.doc} ({e})",
                                                      plan.was)])
@@ -473,8 +396,8 @@ def _partial(what, was):
 def retire(check: bool = False, root: str = REPO) -> Outcome:
     """Switch to plugin: retire this checkout's hooks and the managed doctrine block, then
     write the mode. Idempotent. `check` reports and changes nothing. REFUSED (nothing changed)
-    for an unmanaged or duplicate doctrine when the mode is not plugin yet, a malformed block
-    or settings.json, or no jq."""
+    for an unmanaged or duplicate doctrine when the mode is not plugin yet, or a malformed
+    block or settings.json."""
     try:
         plan, refusal = _retire_plan(root)
     except (OSError, WiringError) as e:
