@@ -456,7 +456,11 @@ def rtm04_post_chat_cap_is_wall_clock():
     elapsed = time.monotonic() - t
     peer.close()
     assert isinstance(err, TimeoutError), f"{type(err).__name__}: {err} after {elapsed:.1f}s"
-    assert elapsed <= 3.0, f"cap was 2 s, call took {elapsed:.1f} s"
+    # One second of slack on a workstation, times IGORLM_TEST_CPU_SCALE where a workflow
+    # declares a slower machine (a hosted Windows runner took 3.0 s): far from the 10 s the
+    # call took when the cap did not hold.
+    slack = 1.0 * float(os.environ.get("IGORLM_TEST_CPU_SCALE") or 1)
+    assert elapsed <= 2 + slack, f"cap was 2 s, call took {elapsed:.1f} s"
     assert "IGORLM ERROR" in server._err_text(err) and "2" in server._err_text(err)
 
 
