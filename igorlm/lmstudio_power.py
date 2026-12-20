@@ -261,14 +261,16 @@ def backends_dir(home: str) -> str:
 
 
 def is_backend_exe(exe: str, backends: str) -> bool:
-    """`exe` (a /proc/<pid>/exe target) lies inside `backends` (compared by realpath; a
-    sibling directory that only starts with the same name is not inside). Pure but for
+    """`exe` (the program a process runs; Linux's " (deleted)" mark allowed) lies inside
+    `backends`. Both sides are compared by realpath, as the system compares file names: a
+    path reached through a link, a junction or a Windows short name is the same place, and a
+    sibling directory that only starts with the same name is not inside. Pure but for
     realpath."""
     if not exe or not backends:
         return False
     exe = exe[:-len(DELETED)] if exe.endswith(DELETED) else exe
     root = os.path.join(os.path.realpath(backends), "")
-    return os.path.normcase(exe).startswith(os.path.normcase(root))
+    return os.path.normcase(os.path.realpath(exe)).startswith(os.path.normcase(root))
 
 
 def engine_processes(procs: Iterable[Proc], roots: Iterable[int], backends: str,

@@ -932,7 +932,10 @@ def rt5_a_partial_fetch_is_a_failure_with_gits_first_error():
         rc, out = ctl(work, "update")
         assert rc == 1, out
         line = fetch_failed_line(out)
-        assert line.startswith(FETCH_FAILED + "error: cannot lock ref"), line
+        # Older gits name the ref first; git 2.5x prints only its summary (then the hint).
+        assert line.startswith((FETCH_FAILED + "error: cannot lock ref",
+                                FETCH_FAILED + "error: some local refs could not be updated — ")), line
+        assert "try running —" not in line, line        # never cut in mid-sentence
         assert "git remote prune origin" in out, "git's own hint stays among its lines"
         assert git(work, "rev-parse", "origin/main") != head, "the fetch did move origin/main"
         assert_nothing_changed(work, head, out)

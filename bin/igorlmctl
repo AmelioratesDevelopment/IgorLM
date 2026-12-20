@@ -341,12 +341,16 @@ is_checkout() { git_in rev-parse --git-dir >/dev/null 2>&1; }
 # fetch_reason — stdin: git's output from a failed fetch; stdout: the reason, its first
 # non-empty line that is not a warning or a hint (any case: ssh's "Warning: Permanently
 # added" too), trimmed; "git fetch failed" when there is none. Never git's last line, which is
-# boilerplate ("and the repository exists.", the prune hint). The one rule
+# boilerplate ("and the repository exists.", the prune hint). A reason git ends with
+# "; try running" (git 2.5x's whole report of a partial fetch, the hint following on the next
+# line) loses that tail, so it does not stop in mid-sentence. The one rule
 # igorlm/dashboard_state.git_failure_reason() follows; tests/test_dashboard_state.py feeds
 # both the same samples.
 fetch_reason() {
     awk '{ l = $0; sub(/^[ \t]+/, "", l); sub(/[ \t\r]+$/, "", l)
            if (l == "" || tolower(l) ~ /^(warning|hint):/) next
+           sub(/; try running$/, "", l); sub(/[ \t]+$/, "", l)
+           if (l == "") next
            print l; found = 1; exit }
          END { if (!found) print "git fetch failed" }'
 }

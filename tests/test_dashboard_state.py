@@ -745,6 +745,10 @@ def _raw_fetch_stderr(clone, env):
     return r.stderr
 
 
+PARTIAL_FETCH_REASONS = ("error: cannot lock ref",
+                         "error: some local refs could not be updated")
+
+
 def _failing_clones():
     """(label, clone, env, what git's reason must contain) for the three failures RT-8 names:
     a missing origin, ssh refused, and a partial fetch (a stale-ref conflict, exit 1)."""
@@ -770,7 +774,8 @@ def _failing_clones():
     git(part_clone, "update-ref", "refs/remotes/origin/a", "HEAD")
     git(origin, "branch", "a/b")
     commit(origin, "c.txt")
-    out.append(("partial", part_clone, env, "error: cannot lock ref"))
+    # Older gits name the ref first; git 2.5x prints only its summary (then the prune hint).
+    out.append(("partial", part_clone, env, PARTIAL_FETCH_REASONS))
     return out
 
 
@@ -778,7 +783,9 @@ def rt8_one_reason_rule_in_python_and_bash():
     for label, clone, env, want in _failing_clones():
         sample = _raw_fetch_stderr(clone, env)
         py = ds.git_failure_reason(sample)
-        assert py and want in py, (label, py, sample)
+        wants = (want,) if isinstance(want, str) else want
+        assert py and any(w in py for w in wants), (label, py, sample)
+        assert not py.endswith("try running"), (label, py)       # never cut mid-sentence
         assert py == bash_fetch_reason(sample), (label, py, bash_fetch_reason(sample))
         why = ds.fetch_origin(clone, env)
         assert why == py, (label, why, py)
@@ -792,6 +799,11 @@ def rt8_one_reason_rule_in_python_and_bash():
     assert ds.git_failure_reason(noisy) == "fatal: the real reason" == bash_fetch_reason(noisy)
     quiet = "warning: only a warning\n\nhint: and a hint\n"
     assert ds.git_failure_reason(quiet) is None and ds.git_failure_reason("") is None
+    # git 2.5x's whole report of a partial fetch: the reason is the sentence, not its lead-in
+    new_git = ("error: some local refs could not be updated; try running\n"
+               " 'git remote prune origin' to remove any old, conflicting branches\n")
+    assert ds.git_failure_reason(new_git) == "error: some local refs could not be updated" \
+        == bash_fetch_reason(new_git)
     assert bash_fetch_reason(quiet) == "git fetch failed" == bash_fetch_reason("")
 
 

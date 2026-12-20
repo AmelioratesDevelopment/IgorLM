@@ -210,7 +210,8 @@ def annotation(suite: str, output: str, code: int) -> str:
     cases = [ln for ln in lines if ln.startswith(("FAIL", "ERROR"))] or [ln for ln in lines if ln]
     shown = cases[:ANNOTATION_LINES] if cases[:1] and cases[0].startswith(("FAIL", "ERROR")) \
         else cases[-ANNOTATION_LINES:]
-    text = "\n".join(ln[:300] for ln in shown) or f"exit {code}, no output"
+    text = "\n".join(ln if len(ln) <= 320 else f"{ln[:150]} ... {ln[-160:]}" for ln in shown) \
+        or f"exit {code}, no output"
     escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
     return f"::error title={suite} failed (exit {code})::{escaped}"
 
