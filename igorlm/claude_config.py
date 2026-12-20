@@ -62,8 +62,10 @@ import sys
 if __name__ == "__main__" and not __package__:
     # Started by its path (the bash libraries): this file's own directory is then first on
     # sys.path. The checkout goes after the stdlib instead, never ahead of it (the gates' rule).
-    del sys.path[0]
-    sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    _here = os.path.dirname(os.path.realpath(__file__))
+    if sys.path and os.path.realpath(sys.path[0]) == _here:
+        del sys.path[0]
+    sys.path.append(os.path.dirname(_here))
 
 import contextlib      # noqa: E402
 import json            # noqa: E402
