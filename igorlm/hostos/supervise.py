@@ -245,38 +245,127 @@ def _same_process(pid, born):
     return hostprocs.valid_pid(pid) and born is not None and hostprocs.started(pid) == born
 
 
-def _redirector(pid):
-    """Whether `pid` runs a Python virtual environment's python.exe: on Windows that
-    program only starts the real interpreter as its child, with its own command line, and
-    waits for it (the directory above a venv's python holds pyvenv.cfg)."""
-    exe = hostprocs.exe(pid)
-    return bool(exe) and os.path.isfile(os.path.join(
-        os.path.dirname(os.path.dirname(exe)), "pyvenv.cfg"))
+def venv_home(exe):
+    """The `home` a pyvenv.cfg beside `exe`, or one directory above it, names (the folder
+    of the Python a virtual environment was made from): "" when the file has no such
+    line, None when `exe` is in no virtual environment. Pure but for reading that file."""
+    folder = os.path.dirname(exe)
+    for cfg in (os.path.join(folder, "pyvenv.cfg"),
+                os.path.join(os.path.dirname(folder), "pyvenv.cfg")):
+        try:
+            with open(cfg, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    name, sep, value = line.partition("=")
+                    if sep and name.strip().lower() == "home":
+                        return value.strip()
+            return ""
+        except OSError:
+            continue
+    return None
+
+
+def redirects(exe):
+    """Whether the program file `exe` is a virtual environment's REDIRECTOR: a python.exe
+    in a venv that is not the interpreter itself.
+
+    Since Python 3.7.2 a venv's python.exe on Windows is a small launcher that starts the
+    real interpreter (<home>\\python.exe) as its child and waits for it; the program a
+    service runs is that child. A venv made with links, or an old one made of copies,
+    holds the interpreter itself, which redirects nothing: so a file that IS <home>'s
+    python (a link to it), or is as large as it (a copy), is not a redirector. Nothing
+    here depends on how the launcher builds the child's command line, which differs
+    between Python versions (see interpreter_of())."""
+    home = venv_home(exe)
+    if home is None:
+        return False
+    if home and hostprocs.same_exe(os.path.dirname(os.path.realpath(exe)), home):
+        return False                    # a link into <home>, whatever the link is called
+    base = os.path.join(home, os.path.basename(exe)) if home else ""
+    if base and os.path.isfile(base):
+        try:
+            if os.path.getsize(exe) == os.path.getsize(base):
+                return False            # a copy of <home>'s python
+        except OSError:
+            pass
+    return True
+
+
+def interpreter_of(redirector_exe, child_exe):
+    """Whether a child running `child_exe` is the interpreter that the redirector
+    `redirector_exe` runs: a Python (python.exe, pythonw.exe, python3.13t.exe, ...) that is
+    another file than the redirector. A redirector starts nothing else; its only other
+    child is the console host Windows gives it.
+
+    Deliberately NOT a comparison of command lines. Python 3.13's launcher hands its own
+    command line on unchanged (the interpreter's argv[0] is the venv's python.exe), while
+    the launcher of 3.12 and earlier starts `"<home>\\python.exe" <the arguments>` and
+    names the venv in __PYVENV_LAUNCHER__ instead (as multiprocessing does by hand to
+    bypass it), so there the two command lines differ in their first word."""
+    if not redirector_exe or not child_exe:
+        return False
+    name = os.path.basename(child_exe.replace("\\", "/")).lower()
+    return name.startswith("python") and not hostprocs.same_exe(redirector_exe, child_exe)
 
 
 def main_process(pid):
     """The process that does the work of the command started as `pid`: `pid` itself, or,
-    when `pid` is a virtual environment's redirector, its one child with the very same
-    command line (the real interpreter). Costs a process snapshot in that case only."""
-    if not hostprocs.valid_pid(pid) or not _redirector(pid):
+    when `pid` is a virtual environment's redirector, the one interpreter among its
+    children (interpreter_of()). Costs a process snapshot in that case only."""
+    if not hostprocs.valid_pid(pid):
         return pid
-    argv = hostprocs.cmdline(pid)
-    same = [c for c in hostprocs.children(pid) if hostprocs.cmdline(c) == argv] if argv else []
-    return same[0] if len(same) == 1 else pid
+    exe = hostprocs.exe(pid)
+    if not exe or not redirects(exe):
+        return pid
+    found = [c for c in hostprocs.children(pid) if interpreter_of(exe, hostprocs.exe(c))]
+    return found[0] if len(found) == 1 else pid
 
 
 def is_main(main, pid, parent=None):
     """Whether `pid` is the main process of a command started as `main`: `main` itself, or
-    the interpreter a virtual environment's redirector `main` runs (its child, with the
-    same command line). `parent` is `pid`'s parent when the caller knows it (os.getppid()
-    for itself, which costs nothing); otherwise it is looked up."""
+    the interpreter that a virtual environment's redirector `main` runs (its child:
+    interpreter_of()). `parent` is `pid`'s parent when the caller knows it (os.getppid()
+    for itself, which costs nothing); otherwise it is looked up. A parent number the
+    caller gives is believed only when `main` is older than `pid`: Windows keeps a dead
+    parent's number, which another process may have since."""
     if not hostprocs.valid_pid(main) or not hostprocs.valid_pid(pid):
         return False
     if pid == main:
         return True
-    parent = hostprocs.parent(pid) if parent is None else parent
-    return parent == main and _redirector(main) and \
-        hostprocs.cmdline(pid) == hostprocs.cmdline(main)
+    if parent is None:
+        parent = hostprocs.parent(pid)
+    elif parent == main:
+        born, main_born = hostprocs.started(pid), hostprocs.started(main)
+        if born is None or main_born is None or main_born > born:
+            return False
+    if parent != main:
+        return False
+    exe = hostprocs.exe(main)
+    return bool(exe) and redirects(exe) and interpreter_of(exe, hostprocs.exe(pid))
+
+
+def account(main, pid, depth=3):
+    """One compact line of the facts main_process() and is_main() decide on, for a failure
+    message or a support log: the Python that asks, whether `main` is a redirector and
+    what its pyvenv.cfg calls home, `main`'s children, and `pid`'s line of parents, each
+    with its program and the first word of its command line (the last two path parts)."""
+    def short(path):
+        return "\\".join((path or "?").replace("/", "\\").split("\\")[-2:])
+
+    def one(p):
+        argv = hostprocs.cmdline(p) or ["?"]
+        return f"{p}:{short(hostprocs.exe(p))} a0={short(argv[0])}"
+    exe = hostprocs.exe(main) if hostprocs.valid_pid(main) else None
+    kids = ",".join(f"{c}:{os.path.basename(hostprocs.exe(c) or '?')}"
+                    for c in (hostprocs.children(main) if exe else []))
+    chain, p = [], pid
+    while hostprocs.valid_pid(p) and len(chain) < depth:
+        chain.append(one(p))
+        p = hostprocs.parent(p)
+    home = venv_home(exe) if exe else None
+    home = short(home) if home else str(home)
+    return (f"py={sys.version.split()[0]} main={main} pid={pid} "
+            f"is_main={is_main(main, pid)} redirects={bool(exe) and redirects(exe)} "
+            f"home={home} kids={kids or '-'} chain={' < '.join(chain)}")
 
 
 def view(record):

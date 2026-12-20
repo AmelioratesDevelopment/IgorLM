@@ -900,7 +900,7 @@ def run_transient(unit, command, *, log_path, description="", properties=(), env
     while True:
         # The record of this name written since this call began is this run's: one name
         # has one supervisor at a time. (Its pid is not `proc`'s when the interpreter is
-        # a virtual environment's redirector.)
+        # a virtual environment's redirector: supervise.redirects().)
         record = supervise.read(folder, task)
         mine = _fresh(record, began)
         view = supervise.view(record)

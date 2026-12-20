@@ -108,8 +108,11 @@ elif mode == "stubborn":
     say(event="start")
 elif mode == "managed":
     from igorlm import service_control as sc
+    from igorlm.hostos import services as hs, supervise as sv
     verdict = sc.managed_self(unit=rest[0])
-    say(event="start", managed=verdict.managed, reason=verdict.reason, parent=os.getppid())
+    recorded = sv.view(sv.read(hs.directory(), hs.task_name(rest[0]))).main_pid
+    say(event="start", managed=verdict.managed, reason=verdict.reason, parent=os.getppid(),
+        facts=sv.account(recorded, os.getpid()))
     if len(rest) < 2:               # the main process: its child asks the same question
         subprocess.Popen([sys.executable, sys.argv[0], root, out, tag + "-sub", "managed",
                           rest[0], "child"])
@@ -252,7 +255,7 @@ class Stage:
             f.write(STANDIN)
         self._old_dir = os.environ.get(hostservices.DIR_ENV)
         os.environ[hostservices.DIR_ENV] = self.services
-        self.units, self.procs, self._venv = [], [], None
+        self.units, self.procs, self._venv, self._legacy = [], [], None, None
 
     # ---- names and commands ------------------------------------------------------------
     def unit(self, tag):
@@ -266,6 +269,45 @@ class Stage:
         (default: this interpreter)."""
         return (python or sys.executable, self.standin, ROOT, self.out, tag, mode,
                 *map(str, args))
+
+    def legacy_redirector(self):
+        """(python.exe of a stand-in for the venv redirector of Python 3.12 and earlier,
+        None), or (None, why there is none here).
+
+        That redirector starts `"<home>\\python.exe" <arguments>`: the interpreter's first
+        command line word is the BASE python, not the venv's (Python 3.13's hands its own
+        command line on). The Python launcher py.exe starts its Python the same way, so a
+        copy of it as <dir>\\Scripts\\python.exe under a pyvenv.cfg whose home is this
+        interpreter's folder has that shape. Usable only where py.exe exists and picks
+        this very interpreter, which is checked by running it once."""
+        if self._legacy is None:
+            self._legacy = self._make_legacy()
+        return self._legacy
+
+    def _make_legacy(self):
+        base = getattr(sys, "_base_executable", None) or sys.executable
+        launcher = shutil.which("py") or os.path.join(os.environ.get("SystemRoot", ""),
+                                                      "py.exe")
+        if not os.path.isfile(launcher):
+            return None, "no Python launcher (py.exe) on this machine"
+        scripts = os.path.join(self.dir, "legacy", "Scripts")
+        os.makedirs(scripts)
+        fake = os.path.join(scripts, "python.exe")
+        shutil.copyfile(launcher, fake)
+        with open(os.path.join(self.dir, "legacy", "pyvenv.cfg"), "w", encoding="utf-8") as f:
+            f.write(f"home = {os.path.dirname(base)}\n")
+        try:
+            ran = subprocess.run([fake, "-c", "import sys; print(sys.argv[0] or sys.executable)"
+                                  "; print(sys.executable)"], capture_output=True, text=True,
+                                 timeout=120, stdin=subprocess.DEVNULL,
+                                 creationflags=supervise.CREATE_NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return None, f"py.exe could not be run as a redirector: {e}"
+        picked = ran.stdout.strip().splitlines()[-1:] or [""]
+        if ran.returncode != 0 or not hostprocs.same_exe(picked[0], base):
+            return None, (f"py.exe picks {picked[0] or ran.stderr.strip()[:80]!r}, not this "
+                          f"interpreter ({base})")
+        return fake, None
 
     def venv_python(self):
         """python.exe of a virtual environment made for this suite (no pip: about a

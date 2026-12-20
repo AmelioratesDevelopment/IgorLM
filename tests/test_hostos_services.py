@@ -24,11 +24,17 @@ On every system (pure, no process but this one):
          was killed reads "failed"; a collected run reads as never there),
   * P-10 Log: a service's log stays under its bound by moving the full file to .1,
   * P-11 (not on Windows) every Task Scheduler call answers "unsupported" and runs nothing;
-         the supervisor refuses to run.
+         the supervisor refuses to run,
+  * P-12 what a virtual environment's redirector is, by its files alone: a python.exe in
+         a venv that is not the interpreter itself (not a link to <home>'s python, not a
+         copy of it); and which child of one is its interpreter: a python*.exe that is
+         another file, whatever its command line (Python 3.13's redirector hands its own
+         command line on; the one of 3.12 and earlier starts <home>'s python with the
+         arguments, so the interpreter's first command line word is the base python).
 
 On Windows only, with REAL processes (tests/service_fixture.py: throwaway units named
 IgorLM-test-..., a stand-in command, everything removed and checked at the end). W-1..W-8
-and W-12 run the supervisor directly; W-9..W-11 go through the real Task Scheduler:
+and W-12 W-14 run the supervisor directly; W-9..W-11 go through the real Task Scheduler:
 
   * W-1  Restart=always: a command that exits 1 is started again after RestartSec, again and
          again, and the unit reads "activating" in between,
@@ -54,6 +60,10 @@ and W-12 run the supervisor directly; W-9..W-11 go through the real Task Schedul
          real interpreter as its child, which is how IgorLM's daemon runs): the unit's main
          pid is the interpreter; a stop ends the redirector, the interpreter and everything
          it started; the polite stop and the exit code pass through the redirector,
+  * W-14 the same main-pid rule for the redirector of Python 3.12 and earlier, whose
+         interpreter's command line starts with the BASE python (stood in for by the
+         Python launcher py.exe, which starts its Python that way; said and passed over
+         where py.exe is missing or picks another Python),
   * W-9  a registered task: facts() says loaded with the command; enabled() says the logon
          trigger; the task's XML read through schtasks equals the one read from Task
          Scheduler's store; set_enabled() switches it and back,
@@ -456,6 +466,54 @@ def p11_off_windows_nothing_runs():
     assert sv.windowless("/usr/bin/python3") == "/usr/bin/python3"
 
 
+def p12_a_redirector_by_its_files_and_its_interpreter_by_its_name():
+    with tempfile.TemporaryDirectory() as d:
+        home, venv = os.path.join(d, "Python"), os.path.join(d, "venv")
+        scripts = os.path.join(venv, "Scripts")
+        os.makedirs(home), os.makedirs(scripts)
+
+        def write(path, size):
+            with open(path, "wb") as f:
+                f.write(b"x" * size)
+            return path
+        base = write(os.path.join(home, "python.exe"), 1000)
+        write(os.path.join(home, "pythonw.exe"), 1000)
+        launcher = write(os.path.join(scripts, "python.exe"), 2500)
+        assert sv.venv_home(base) is None and not sv.redirects(base), "no venv around it"
+        with open(os.path.join(venv, "pyvenv.cfg"), "w", encoding="utf-8") as f:
+            f.write(f"include-system-site-packages = false\nHome = {home}\nversion = 3.11.9\n")
+        assert sv.venv_home(launcher) == home, sv.venv_home(launcher)
+        assert sv.redirects(launcher), "a launcher: another file than <home>'s python"
+        copy = write(os.path.join(scripts, "pythonw.exe"), 1000)
+        assert not sv.redirects(copy), "as large as <home>'s: a copy of the interpreter"
+        try:
+            os.symlink(base, os.path.join(scripts, "python3.exe"))
+        except OSError:                 # no right to make links here (Windows without it)
+            pass
+        else:
+            assert not sv.redirects(os.path.join(scripts, "python3.exe")), "a link to it"
+        orphan = write(os.path.join(scripts, "python_d.exe"), 2500)
+        assert sv.redirects(orphan), "<home> has no file of that name: still a launcher"
+        flat = os.path.join(d, "flat")          # pyvenv.cfg beside the program, not above
+        os.makedirs(flat)
+        with open(os.path.join(flat, "pyvenv.cfg"), "w", encoding="utf-8") as f:
+            f.write("version = 3.11.9\n")
+        beside = write(os.path.join(flat, "python.exe"), 2500)
+        assert sv.venv_home(beside) == "" and sv.redirects(beside), "no home line: a launcher"
+        # its interpreter: a Python that is another file, whatever its command line says
+        assert sv.interpreter_of(launcher, base)
+        assert sv.interpreter_of(launcher, os.path.join(home, "pythonw.exe"))
+        assert sv.interpreter_of(launcher, os.path.join(home, "python3.13t.exe"))
+        assert sv.interpreter_of(launcher, "C:\\Other Place\\x64\\PYTHON.EXE"), "any folder"
+        assert not sv.interpreter_of(launcher, launcher), "not itself"
+        assert not sv.interpreter_of(launcher, "C:\\Windows\\System32\\conhost.exe")
+        assert not sv.interpreter_of(launcher, None) and not sv.interpreter_of(None, base)
+    me = os.getpid()
+    assert sv.main_process(me) == me and sv.is_main(me, me), "this process is its own main"
+    assert not sv.is_main(me, os.getppid()) and not sv.is_main(0, me)
+    assert f"main={me} pid={me} is_main=True" in sv.account(me, me), sv.account(me, me)
+
+
 # ---- Windows: the supervisor, with real processes ---------------------------------------------
 def w1_restart_always_starts_a_crashed_command_again_after_restart_sec():
     st = _stage()
@@ -645,6 +703,53 @@ def w8_the_log_holds_the_output_and_stays_bounded():
     assert text.rstrip().endswith("ended (inactive)") and "x" * 99 in text, text[-300:]
 
 
+def _the_interpreter_is_the_main_process(st, name, redirector, interpreter):
+    """The unit `name`, whose supervisor started `redirector`, has `interpreter` (the
+    redirector's child, which runs the command) as its main process, by every way of
+    asking. A failure's LAST line is supervise.account(): the facts the rule decided on."""
+    def facts():
+        return sv.account(redirector, interpreter)
+    assert sv.redirects(hostprocs.exe(redirector)), \
+        f"the venv's python.exe was not taken for a redirector\n{facts()}"
+    assert st.state(name).main_pid == redirector, (st.state(name), redirector)
+    assert sv.main_process(redirector) == interpreter, \
+        ("the unit's main process is the interpreter that runs the command, but "
+         f"main_process({redirector}) is {sv.main_process(redirector)}\n{facts()}")
+    assert hs.main_pid(name) == (interpreter, None), \
+        (f"the unit's main process is the interpreter that runs the command, but main_pid "
+         f"says {hs.main_pid(name)}\n{facts()}")
+    assert sv.main_process(interpreter) == interpreter, \
+        f"a child of the interpreter was taken for it\n{facts()}"
+    assert sv.is_main(redirector, redirector), "what the supervisor started is main too"
+    assert sv.is_main(redirector, interpreter), \
+        f"is_main, looking the parent up, says no\n{facts()}"
+    assert sv.is_main(redirector, interpreter, parent=redirector), \
+        f"is_main, told the parent (as a process says os.getppid()), says no\n{facts()}"
+    assert hs.is_main(name, interpreter) == (True, None), \
+        f"services.is_main says {hs.is_main(name, interpreter)}\n{facts()}"
+
+
+def w14_the_redirector_of_python_3_12_and_earlier():
+    st = _stage()
+    fake, why = st.legacy_redirector()
+    if fake is None:
+        print(f"  (not run here: {why}. Python 3.12 and earlier are covered where the "
+              "suite itself runs on one: W-12)")
+        return
+    name, proc = st.supervise("legacy", "tree", python=fake, restart=sv.ALWAYS)
+    start = st.started("legacy")[0]
+    st.started("legacy-sub"), st.started("legacy-loose")
+    redirector = start["parent"]
+    assert hostprocs.same_exe(hostprocs.exe(redirector), fake), hostprocs.exe(redirector)
+    assert sv.read(st.services, name)["main_pid"] == redirector
+    mine, its = hostprocs.cmdline(start["pid"]), hostprocs.cmdline(redirector)
+    assert mine[0] != its[0] and mine[1:] == its[1:], \
+        f"this is not the older redirector's shape (first word differs, the rest not): {mine[0]}"
+    _the_interpreter_is_the_main_process(st, name, redirector, start["pid"])
+    assert sv.request(st.services, name, sv.STOP) and proc.wait(10) == 0
+    assert _gone([redirector, start["pid"], start["child"], start["loose"]], 3)
+
+
 def w12_a_command_run_by_a_virtual_environments_python():
     st = _stage()
     venv = st.venv_python()
@@ -657,15 +762,10 @@ def w12_a_command_run_by_a_virtual_environments_python():
     assert not hostprocs.same_exe(hostprocs.exe(start["pid"]), venv), \
         "the interpreter is another program, started by the venv's python.exe"
     assert sv.read(st.services, name)["main_pid"] == redirector, "what the supervisor started"
-    assert st.state(name).main_pid == redirector and \
-        hs.main_pid(name) == (start["pid"], None), \
-        "the unit's main process is the interpreter that runs the command"
-    assert sv.main_process(redirector) == start["pid"]
-    assert sv.main_process(start["pid"]) == start["pid"], "a child of its own is not it"
-    assert sv.is_main(redirector, start["pid"]) and sv.is_main(redirector, redirector)
-    assert hs.is_main(name, start["pid"]) == (True, None)
+    _the_interpreter_is_the_main_process(st, name, redirector, start["pid"])
     for other in (sub["pid"], sub["parent"], loose["pid"], os.getpid()):
-        assert hs.is_main(name, other) == (False, None), other
+        assert hs.is_main(name, other) == (False, None), \
+            f"{other} was taken for the unit's main process\n{sv.account(redirector, other)}"
     pids = [redirector, start["pid"], sub["pid"], sub["parent"], loose["pid"], loose["parent"]]
     assert all(hostprocs.alive(p) for p in pids), pids
     assert sv.request(st.services, name, sv.STOP) and proc.wait(10) == 0
@@ -928,6 +1028,7 @@ TESTS = [p1_which_manager_and_where_it_is_unsupported, p2_a_units_task_name_is_n
          p7_with_logon_switches_the_trigger_and_nothing_else,
          p8_the_real_unit_files_become_the_windows_tasks, p9_what_a_state_record_means_now,
          p10_a_log_is_kept_under_its_bound, p11_off_windows_nothing_runs,
+         p12_a_redirector_by_its_files_and_its_interpreter_by_its_name,
          w1_restart_always_starts_a_crashed_command_again_after_restart_sec,
          w2_an_exit_code_in_the_prevent_set_is_not_restarted,
          w3_a_stop_ends_the_command_and_everything_it_started,
@@ -936,6 +1037,7 @@ TESTS = [p1_which_manager_and_where_it_is_unsupported, p2_a_units_task_name_is_n
          w6_restart_start_now_and_single_instance, w7_no_console_window_normal_priority,
          w8_the_log_holds_the_output_and_stays_bounded,
          w12_a_command_run_by_a_virtual_environments_python,
+         w14_the_redirector_of_python_3_12_and_earlier,
          w9_a_registered_task_is_loaded_and_its_logon_trigger_is_what_enabled_says,
          w9_the_real_unit_files_register_as_tasks,
          w10_start_stop_and_the_switch_through_task_scheduler, w11_the_logon_environment,
