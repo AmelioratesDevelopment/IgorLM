@@ -1162,6 +1162,12 @@ def _self_check_reload(requested):
     return requested in POLICIES
 
 
+# What a write to a client that closed its connection raises. Linux reports a broken pipe or
+# a reset; Windows also reports "connection aborted" (WinError 10053, measured 2026-12-20 on
+# Windows 11: without it here, every call that ran past its time budget cooled a healthy
+# engine for COOLDOWN seconds and the calls behind it were refused).
+CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+
 _LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 
@@ -1322,7 +1328,7 @@ class Handler(BaseHTTPRequestHandler):
         except urllib.error.HTTPError as e:
             failed, found = self._relay_upstream_error(e, backend, served, spec)
             cause = "model" if failed else None
-        except (BrokenPipeError, ConnectionResetError):
+        except CLIENT_GONE:
             pass                                   # client vanished; the backend is fine
         except Exception as e:
             failed, cause = True, "connection"     # backend connection-level -> cooldown
@@ -1338,10 +1344,10 @@ class Handler(BaseHTTPRequestHandler):
         """Stream an upstream answer through, preserving SSE chunk boundaries.
 
         CRITICAL: distinguish a CLIENT disconnect from a BACKEND failure. Writing to
-        self.wfile raises BrokenPipe/ConnectionReset when the client goes away — e.g. the
-        user hits Esc to cancel a request, which is routine. Previously that landed in the
-        generic handler and set failed=True, putting a perfectly healthy GPU into a 30s
-        cooldown for something that was not its fault."""
+        self.wfile raises one of CLIENT_GONE when the client goes away — e.g. the user hits
+        Esc to cancel a request, or the daemon's call reached its time budget, which is
+        routine. Previously that landed in the generic handler and set failed=True, putting
+        a perfectly healthy GPU into a 30s cooldown for something that was not its fault."""
         self.send_response(up.status)
         for k, v in up.headers.items():
             if k.lower() in ("content-length", "transfer-encoding", "connection"):
@@ -1359,7 +1365,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 self.wfile.write(b"%X\r\n%s\r\n" % (len(chunk), chunk))
                 self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
+            except CLIENT_GONE:
                 return                             # client-side: NOT the backend's fault
         self.wfile.write(b"0\r\n\r\n")
         self.wfile.flush()

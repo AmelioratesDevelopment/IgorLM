@@ -20,6 +20,7 @@ Run: python3 tests/test_balancer_http.py
 import http.server
 import json
 import os
+import socket
 import sys
 import tempfile
 import threading
@@ -294,6 +295,30 @@ def rt08_v1_models_lists_every_policy_and_reaches_no_engine():
     assert not LOCAL.bodies and not REMOTE.bodies
 
 
+def rt_a_client_that_gave_up_waiting_does_not_cool_the_engine():
+    """A caller that closes its connection before the engine answers (the daemon does at a
+    tool's time budget, a user does with Esc) is not the engine's failure: no cooldown, and
+    the next request is served. Measured 2026-12-20 on Windows 11: the write to the closed
+    connection fails there with ConnectionAbortedError (WinError 10053), which was read as an
+    engine failure, so each call that ran past its budget cooled the one engine for 30 s
+    and the calls after it were refused."""
+    reset()
+    body = json.dumps({"model": "local", "messages": MESSAGES, "max_tokens": 50}).encode()
+    head = (f"POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1\r\n"
+            f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n").encode()
+    for _ in range(3):                      # each one closes while the engine still works
+        with socket.create_connection(BALANCER.server_address, timeout=5) as client:
+            client.sendall(head + body)
+            time.sleep(0.3)
+    deadline = time.monotonic() + 3 * LOCAL_DELAY + 10
+    while time.monotonic() < deadline and status()["local"]["inflight"]:
+        time.sleep(0.1)                     # the three answers have been written, or not
+    row = status()["local"]
+    assert row["inflight"] == 0 and row["healthy"] is True, row
+    code, headers, raw, _s = post("local")
+    assert code == 200 and served(headers)[0] == "local", (code, raw)
+
+
 def tm01g_a_connection_failure_502_carries_the_served_headers():
     """FR-6: the third send point. Run last: it stops the remote engine for good."""
     reset()
@@ -313,6 +338,7 @@ TESTS = [tm01a_a_concurrent_fast_request_overflows_with_the_prefill_on_remote_on
          tm01f2_with_one_engine_an_unavailable_model_keeps_its_precise_400,
          tm01f3_a_pinned_request_keeps_its_precise_400,
          rt08_v1_models_lists_every_policy_and_reaches_no_engine,
+         rt_a_client_that_gave_up_waiting_does_not_cool_the_engine,
          tm01g_a_connection_failure_502_carries_the_served_headers]
 
 if __name__ == "__main__":
