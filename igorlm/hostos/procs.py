@@ -838,3 +838,133 @@ ABORTED_EXIT = 0xC0000409 if WINDOWS else -signal.SIGABRT
 # Whether lock_holders() can know a holder on this system (Linux: /proc/locks). Where it is
 # False an empty answer means "not known", and a caller must not read it as "nobody".
 LOCK_HOLDERS_KNOWN = not WINDOWS
+
+
+# ---- what the model keeper and the LM Studio owner detection need (igorlm/keeper.py,
+# igorlm/lmstudio_owner.py) ---------------------------------------------------------------
+#
+#   STARTED_UNIT           the name of the unit started() counts in on this system. started()
+#                          is opaque inside one system, but a value that is WRITTEN DOWN (the
+#                          keeper's state file) can be read back on the other one: the name
+#                          beside it says whose value it is. BOOT_TICKS on Linux (clock ticks
+#                          since boot), FILETIME on Windows (100 ns since 1601).
+#   zombie(pid)            whether `pid` has exited and only waits for its parent to collect
+#                          it. Linux: state Z or X in its stat line. Windows keeps no such
+#                          process: one that has exited is not alive() at all, so always False.
+#   started_at(pid)        when `pid` started on the wall clock (epoch seconds), or None.
+#                          Linux: the boot time plus its start ticks, so a clock step since
+#                          moves it and it is whole seconds exact. Windows: the creation time
+#                          the system recorded.
+#   cgroup(pid)            the text of the process's control-group record (Linux:
+#                          /proc/<pid>/cgroup, at most 4096 characters), or None when it
+#                          cannot be read. Always None on Windows, which has no cgroups.
+#   service_session(pid)   whether `pid` runs in the session the system keeps for services
+#                          alone, where no person's desktop program runs (Windows: session
+#                          0, the home of the Service Control Manager's services and of
+#                          tasks that run whether or not anyone is logged on). None when not
+#                          known. Always None on Linux, which has no such session: there
+#                          cgroup() names the service a process belongs to.
+BOOT_TICKS, FILETIME = "ticks-since-boot", "100ns-since-1601"
+STARTED_UNIT = FILETIME if WINDOWS else BOOT_TICKS
+
+if WINDOWS:
+    _FILETIME_EPOCH = 116444736000000000        # 1970-01-01 in 100 ns since 1601
+    _wts = ctypes.WinDLL("wtsapi32", use_last_error=True)
+
+    class _SessionEntry(ctypes.Structure):           # WTS_PROCESS_INFOW
+        _fields_ = [("SessionId", wintypes.DWORD), ("ProcessId", wintypes.DWORD),
+                    ("pProcessName", wintypes.LPWSTR), ("pUserSid", ctypes.c_void_p)]
+
+    _k32.ProcessIdToSessionId.argtypes = (wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+    _k32.ProcessIdToSessionId.restype = wintypes.BOOL
+    _wts.WTSEnumerateProcessesW.argtypes = (
+        wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
+        ctypes.POINTER(ctypes.POINTER(_SessionEntry)), ctypes.POINTER(wintypes.DWORD))
+    _wts.WTSEnumerateProcessesW.restype = wintypes.BOOL
+    _wts.WTSFreeMemory.argtypes = (ctypes.c_void_p,)
+
+    def zombie(pid):
+        """False: Windows keeps no exited process waiting (see alive())."""
+        return False
+
+    def started_at(pid):
+        """When `pid` started (epoch seconds), or None."""
+        born = started(pid)
+        return None if born is None else (born - _FILETIME_EPOCH) / 1e7
+
+    def cgroup(pid):
+        """None: Windows has no control groups."""
+        return None
+
+    def _listed_session(pid):
+        """The session of `pid` from the system's list of every process, or None. The list
+        names the processes of other accounts too, which may not be asked one by one."""
+        entries, count = ctypes.POINTER(_SessionEntry)(), wintypes.DWORD()
+        if not _wts.WTSEnumerateProcessesW(None, 0, 1, ctypes.byref(entries),
+                                           ctypes.byref(count)):
+            return None
+        try:
+            for i in range(count.value):
+                if entries[i].ProcessId == pid:
+                    return entries[i].SessionId
+            return None
+        finally:
+            _wts.WTSFreeMemory(entries)
+
+    def service_session(pid):
+        """Whether `pid` runs in session 0, the services' session; None when not known (no
+        such process, or one that has exited). A process of this user is asked directly; one
+        of another account (most services) is looked up in the system's list of processes."""
+        if not alive(pid):
+            return None
+        session = wintypes.DWORD()
+        if _k32.ProcessIdToSessionId(pid, ctypes.byref(session)):
+            return session.value == 0
+        if ctypes.get_last_error() != 5:                 # not ERROR_ACCESS_DENIED: no process
+            return None
+        listed = _listed_session(pid)
+        return None if listed is None else listed == 0
+else:
+    def zombie(pid):
+        """Whether `pid` has exited and only waits to be collected (state Z or X)."""
+        text = _stat(pid)
+        try:
+            return text.rsplit(")", 1)[1].split()[0] in ("Z", "X")
+        except (IndexError, AttributeError):
+            return False
+
+    def _boot_time():
+        """When the system booted (epoch seconds, whole), or None."""
+        try:
+            with open("/proc/stat", encoding="ascii") as f:
+                for line in f:
+                    if line.startswith("btime "):
+                        return float(line.split()[1])
+        except (OSError, ValueError, IndexError):
+            return None
+        return None
+
+    def started_at(pid):
+        """When `pid` started (epoch seconds), or None."""
+        ticks, boot = started(pid), _boot_time()
+        try:
+            hertz = os.sysconf("SC_CLK_TCK")
+        except (ValueError, OSError):
+            return None
+        if ticks is None or boot is None or hertz <= 0:
+            return None
+        return boot + ticks / hertz
+
+    def cgroup(pid):
+        """The text of /proc/<pid>/cgroup (at most 4096 characters), or None."""
+        if not valid_pid(pid):
+            return None
+        try:
+            with open(f"/proc/{pid}/cgroup", encoding="utf-8", errors="replace") as f:
+                return f.read(4096)
+        except OSError:
+            return None
+
+    def service_session(pid):
+        """None: Linux has no session kept for services (see cgroup())."""
+        return None
