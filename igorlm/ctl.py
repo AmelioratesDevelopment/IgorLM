@@ -196,7 +196,7 @@ list; nothing is run), and a verb listed with no arguments refuses any (exit 2):
   igorlmctl launcher       (re)install the app-grid launcher (~/.local/share/applications),
                            rendered from assets/igorlm.desktop.in; it runs `igorlmctl open`
   igorlmctl uninstall      stop + disable both units + unregister + remove the legacy tray
-                           autostart entry + launcher + this checkout's four Claude Code hooks +
+                           autostart entry + launcher + this checkout's five Claude Code hooks +
                            the install pointer + the report refresh timer + the
                            ~/.local/bin/igorlmctl link when it points into this install (a
                            link to anything else, or a copy, is kept and named; see its own

@@ -437,7 +437,7 @@ def rtm_01_locate_and_digest_answer_over_a_directory():
                                                           PATH=bare) as home:
         # One spelling of the directory for the tool and for the paths compared with what it
         # fed: write_lines gives the real path, and a hosted Windows runner's temp folder is
-        # spelled by its short name (C:\Users\RUNNER~1), which the real path is not.
+        # spelled by its short name (RUNNER~1 for runneradmin), which the real path is not.
         d = os.path.join(os.path.realpath(home), "repo")
         write_lines(os.path.join(d, "a.py"), ["def alpha():", "    return 1"])
         b = write_lines(os.path.join(d, "sub", "b.py"), ["def beta():", "    return 2"])

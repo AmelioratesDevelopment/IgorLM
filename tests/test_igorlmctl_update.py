@@ -637,7 +637,7 @@ def safe_path(tmp, python3=True):
 
 
 def briefed_settings(work):
-    """A settings.json holding this checkout's four hooks (three gates and the briefing) for
+    """A settings.json holding this checkout's five hooks (four gates and the briefing) for
     `work`, as the installer registers them on this system (igorlm/gates/launch.py: the
     script's path on Linux, `python` and the script on Windows), plus someone else's
     PreToolUse and SubagentStart hooks."""
@@ -649,7 +649,7 @@ def briefed_settings(work):
     for hook in claude_config.hook_table(os.path.realpath(work)):
         ours[hook.event].append(group(launch.fields(list(hook.argv)), hook.matcher,
                                       hook.timeout))
-    assert [len(ours[event]) for event in ours] == [3, 1], ours
+    assert [len(ours[event]) for event in ours] == [4, 1], ours
     return {"model": "opus", "hooks": {
         "PreToolUse": [group({"command": "/x/lint.sh"}, "Edit"), *ours["PreToolUse"]],
         "SubagentStart": [group({"command": "/x/other.sh"}, "Explore"),
@@ -671,9 +671,9 @@ def write_json(path, obj):
         f.write("\n")
 
 
-def uninstall_removes_all_four_hooks_and_the_pointer():
+def uninstall_removes_all_five_hooks_and_the_pointer():
     """RT-3 (feature_claude_code_plugin, was IT-3 of feature_subagent_briefing): uninstall
-    backs settings.json up once and removes this checkout's four hooks (the Read, Bash and
+    backs settings.json up once and removes this checkout's five hooks (the Read, Bash, PowerShell and
     clew gates and the SubagentStart briefing) and the install pointer. Someone else's hooks
     are untouched, and with IGORLM_SKIP_SERVICES=1 no systemctl or claude command is even
     attempted (the sealed PATH holds neither)."""
@@ -692,10 +692,11 @@ def uninstall_removes_all_four_hooks_and_the_pointer():
         assert "command not found" not in out, f"a skipped command still ran:\n{out}"
         with open(settings) as f:
             after = json.load(f)
-        assert after == foreign_only(start), f"only our four entries may go:\n{after}"
+        assert after == foreign_only(start), f"only our five entries may go:\n{after}"
         backups = os.listdir(os.path.join(state, "backups"))
         assert len(backups) == 1 and backups[0].startswith("settings.json."), backups
-        for name in ("Read gate", "Bash gate", "Clew gate", "SubagentStart briefing"):
+        for name in ("Read gate", "Bash gate", "PowerShell gate", "Clew gate",
+                     "SubagentStart briefing"):
             assert f"removed the {name} hook" in out, out
         assert not os.path.exists(pointer), "the install pointer survived uninstall"
         assert "removed the install pointer" in out, out
@@ -1004,7 +1005,7 @@ TESTS = [version_reports_commit_branch_and_clean_tree, version_reports_dirty_and
          update_refreshes_only_a_stale_managed_doctrine,
          update_is_silent_about_a_current_or_missing_doctrine,
          update_passes_only_no_doctrine_so_the_briefing_hook_deploys,
-         uninstall_removes_all_four_hooks_and_the_pointer,
+         uninstall_removes_all_five_hooks_and_the_pointer,
          t19_update_in_plugin_mode_leaves_the_claude_md_doctrine_alone,
          uninstall_without_the_hook_or_python3_changes_nothing,
          uninstall_removes_the_report_timer_units_and_only_those,
