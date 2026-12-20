@@ -10,7 +10,8 @@ Pinned:
     and up-to-date comparison then call it current (the two writers can no longer drift),
   * T-46: `open`, `dashboard` and `settings` are in the usage header and dispatch; `open --help`
     is the launcher's own help; `dashboard [panel]` and `settings [panel]` print their URL and,
-    with no desktop, open nothing and print the TUI hint.
+    with no desktop, open nothing and print the way in from another machine (an SSH tunnel
+    to the daemon's port) and the terminal commands.
 
 HERMETIC: every command runs with HOME pointed at a temp dir, IGORLM_SKIP_SERVICES=1, the
 setup summary off, no display, and the daemon port pointed at a closed port. install.sh is not
@@ -145,7 +146,9 @@ def t46_dashboard_and_settings_print_their_url_headless():
             first = r.stdout.splitlines()[0]
             assert first.startswith("http://127.0.0.1:") and first.endswith(path), (args, first)
             assert "no desktop here to open it" in r.stdout, r.stdout
-            assert "igorlmctl tui" in r.stdout, r.stdout
+            port = first.split(":")[2].split("/")[0]
+            assert f"ssh -L {port}:127.0.0.1:{port} <this host>" in r.stdout, r.stdout
+            assert "igorlmctl models" in r.stdout and "igorlmctl tui" not in r.stdout, r.stdout
         r = ctl(home, "dashboard", "nosuchpanel")
         assert r.returncode != 0, r.stdout
 

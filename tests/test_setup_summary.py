@@ -3,7 +3,7 @@
 of the setup sentence "N of M checks ok".
 
 The LM Studio tab counted in JS (`settings_panels/lmstudio.html` renderSetup): ok over every
-check minus the `n/a` ones. The Home tab, the LM Studio tab and the TUI are to read one
+check minus the `n/a` ones. The Home tab and the LM Studio tab are to read one
 Python helper instead, carried in evaluate()'s result as result["summary"]. This suite runs
 the helper on the existing setup fixtures (tests/test_setup_check.py, imported for them) and
 checks it against that JS formula, the view-only note and `ready`, and that evaluate() only

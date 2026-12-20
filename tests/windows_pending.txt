@@ -73,7 +73,6 @@ test_run_tests_runner
 test_scan_cadence
 test_settings_api
 test_settings_tabs
-test_settings_tui_pty
 test_setup_actions
 test_setup_api
 test_setup_cli
@@ -84,7 +83,6 @@ test_tier_installer
 test_tier_report
 test_transcripts
 test_tray_removal
-test_tui_cli
 test_update_job
 test_update_result
 test_version

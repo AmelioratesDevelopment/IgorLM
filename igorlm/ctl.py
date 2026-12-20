@@ -159,12 +159,11 @@ list; nothing is run), and a verb listed with no arguments refuses any (exit 2):
                            speed with its best-case caveat); refused as bench compare refuses
   igorlmctl dashboard [models|catalog|lmstudio|about]
                            print the dashboard's URL and open it on the desktop, at that
-                           panel (/dashboard#<panel>) when one is named
+                           panel (/dashboard#<panel>) when one is named; with no desktop
+                           (a server reached over ssh) it opens nothing and says how to
+                           reach the page from your own machine through an SSH tunnel
   igorlmctl settings [models|catalog|lmstudio|about]
                            the same page at its older address (/settings#<panel>)
-  igorlmctl tui [models|catalog|lmstudio|about]
-                           the same Settings in this terminal (for a server reached over
-                           ssh): every tab from the keyboard, ? for the keys, q to quit
   igorlmctl reload         tell the balancer to re-read models.json and backends.toml (after
                            a hand edit); prints the acknowledged generation and version
   igorlmctl footer [off|on|auto]  show or set the capacity footer, the note on every
@@ -274,7 +273,7 @@ USAGE = 2
 # The verbs whose own program parses the arguments (argparse, or the installer's flag loop):
 # they print their own help for -h/--help anywhere, so the help guard leaves them alone.
 ARGPARSE_VERBS = ("install", "doctor", "performance", "setup", "catalog", "lmstudio", "bench",
-                  "open", "tui", "profile", "release", "rollback")
+                  "open", "profile", "release", "rollback")
 
 
 class Refused(Exception):
@@ -1198,16 +1197,6 @@ def do_mode(tree, mode):
     return venv_run(tree, [script, "set", mode] if mode else [script, "list"])
 
 
-def tui_unavailable():
-    """Why the terminal Settings cannot run on this Python, or None when it can: it draws
-    with the stdlib's curses, and Python for Windows ships none."""
-    import importlib.util
-    if importlib.util.find_spec("_curses") is not None:
-        return None
-    return ("this Python has no curses module (Python for Windows ships none), which the "
-            "terminal Settings draws with")
-
-
 def open_page(tree, page, panel):
     """Print the page's URL and open it on the desktop. model_select validates the panel
     and builds the /settings URL; `page` swaps in the page's address."""
@@ -1219,12 +1208,9 @@ def open_page(tree, page, panel):
     from igorlm import desktop_rule
     from igorlm.hostos import desktop as hostdesktop
     if desktop_rule.away_reason(os.environ):
-        # No desktop here: the URL stays the first line for scripts; the TUI is the hint.
-        if tui_unavailable():
-            log("no desktop here to open it; open that address in a browser on this machine")
-        else:
-            log("no desktop here to open it; in this terminal run: igorlmctl tui"
-                + (f" {panel}" if panel else ""))
+        # No desktop here: the URL stays the first line for scripts; the second says how
+        # the page is reached from a machine that has one, and what the terminal offers.
+        log(f"no desktop here to open it; {desktop_rule.remote_hint(url)}")
     elif hostdesktop.switched_off():
         # The opener's switch (igorlm/hostos/desktop.py): nothing is ever opened, as every
         # test run asks. The URL above is the whole answer.
@@ -1232,18 +1218,6 @@ def open_page(tree, page, panel):
     else:
         hostdesktop.open(url)
     return 0
-
-
-def do_tui(tree, words):
-    """The same Settings in this terminal (igorlm/settings_tui.py), where Python can draw
-    them; a refusal that points at the dashboard where it cannot."""
-    why = tui_unavailable()
-    if why:
-        warn(f"igorlmctl tui: {why}. The same Settings are on the dashboard: igorlmctl "
-             "dashboard")
-        warn(status_credit(tree).strip())
-        return USAGE
-    return module_run(tree, "settings_tui", *words)
 
 
 def do_setup(tree, words):
@@ -1643,7 +1617,6 @@ VERBS = {
     "dashboard": lambda tree, words: open_page(tree, "/dashboard", _first(words)),
     # The app-grid launcher's command (igorlm/launch.py), on the system Python, venv or not.
     "open": lambda tree, words: module_run(tree, "launch", *words),
-    "tui": do_tui,
     "reload": _bare("reload", lambda tree: module_run(tree, "model_select", "reload")),
     # The view gates' threshold (view_policy.main), the capacity footer's mode (capacity.main)
     # and the model profiles (model_profiles.main): stdlib only, so the system Python, and

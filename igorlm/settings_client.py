@@ -1,6 +1,8 @@
-"""The Settings TUI's only HTTP client (feature_settings_tui Phase 1, FR-3, FR-4, FR-5, NFR-4).
+"""The HTTP client of the daemon's Settings API for IgorLM's own programs outside the daemon:
+the catalog, LM Studio and bench commands (`igorlmctl catalog | lmstudio | bench`) and the
+launcher's scan on launch (FR-3, FR-4, FR-5, NFR-4).
 
-Every read and write the TUI makes goes through `Client.request()`, against the same daemon
+Every read and write they make goes through `Client.request()`, against the same daemon
 Settings API the page uses (settings_page.py's ROUTES on 127.0.0.1:<IGORLM_DAEMON_PORT or
 1236>). The client complies with the guard by construction: it connects from 127.0.0.1 and
 sends no forwarding header. Its requests also meet the guard's other rules:
@@ -18,7 +20,7 @@ The connection is http.client straight to 127.0.0.1, so http_proxy, HTTP_PROXY a
 never apply (NFR-4). Outcomes are a small Result: a refused, reset or timed-out connection is
 `down`, a non-JSON body is "HTTP <status>", and a service that is not IgorLM is named as such.
 The client never raises for a network outcome. Stdlib only (NFR-1); one Client is used by one
-thread at a time (the TUI's single worker), so its token cache needs no lock.
+thread at a time, so its token cache needs no lock.
 """
 from __future__ import annotations
 
@@ -81,10 +83,6 @@ ROUTES = PAGE_PATHS + API_ROUTES
 LAUNCH_SCAN_TIMEOUT_S = 1.5
 # secrets.token_urlsafe's alphabet: anything else could not be sent as a header value.
 TOKEN_SHAPE = re.compile(r"[A-Za-z0-9_-]{16,256}")
-# The TUI's tabs, in order: model_select.TUI_PANELS with settings_page.PANEL_LABELS' labels
-# (that module imports starlette, so this stdlib layer keeps its own copy; T-05 pins them).
-PANELS = (("models", "Models"), ("catalog", "Model catalog"), ("lmstudio", "LM Studio"),
-          ("about", "About"))
 
 
 class NotSettingsPage(ValueError):

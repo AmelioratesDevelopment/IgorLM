@@ -21,7 +21,7 @@ Pinned here (the plan's Test Plan IDs):
           entries never changes a result.
   * T-13  installer_pins(entries, machine) names the 12 GB entry's CHAT_* for a 12,288 MiB
           machine; the setup checklist's approved_chat fact is that entry.
-  * T-14  the catalog card, the profiles block and the TUI card of a capped approved entry carry
+  * T-14  the catalog card and the profiles block of a capped approved entry carry
           the tier line and the measured-on caveat from vram_tiers.caveat(); an uncapped
           entry carries neither (no "tier" key at all); both pages render it.
   * NFR-4 a candidate whose cap is over budget or unmeasured gets no tier line and no caveat.
@@ -79,7 +79,6 @@ from igorlm import catalog  # noqa: E402
 from igorlm import catalog_panel as cp  # noqa: E402
 from igorlm import model_profiles as mp  # noqa: E402
 from igorlm import profiles_api  # noqa: E402
-from igorlm import tui_view as tv  # noqa: E402
 from igorlm import context_fit  # noqa: E402
 from igorlm import vram_tiers  # noqa: E402
 from igorlm import setup_check as sc  # noqa: E402
@@ -588,19 +587,6 @@ def t14_the_profiles_block_carries_the_tier():
     assert shipped[TIER_12_ID]["tier"]["caveat"] == CAVEAT_12
 
 
-def t14_the_tui_card_shows_the_tier_line_and_caveat():
-    card = {"display_name": "Tier 12", "notes": None,
-            "tier": {"tier_gb": 12, "label": "12 GB tier", "caveat": CAVEAT_12, "pick": True}}
-    out = " ".join(" ".join(tv._card_details(card, 200)).split())
-    assert "Tier: 12 GB tier (this machine's pick)" in out, out
-    assert CAVEAT_12 in out, out
-    card["tier"].update(caveat=None, pick=False)
-    lines = [ln.strip() for ln in tv._card_details(card, 200)]
-    assert "Tier: 12 GB tier" in lines and not any("Measured on" in ln for ln in lines), lines
-    plain = " ".join(tv._card_details({"display_name": "x", "notes": None}, 200))
-    assert "Tier:" not in plain
-
-
 def _page(name):
     with open(os.path.join(ROOT, "igorlm", "settings_panels", name), encoding="utf-8") as f:
         return f.read()
@@ -643,7 +629,6 @@ TESTS = [t7_a_capped_record_is_classed_by_its_tier,
          merge_one_set_of_tier_numbers,
          t14_the_catalog_card_carries_the_tier_and_the_pick,
          t14_the_profiles_block_carries_the_tier,
-         t14_the_tui_card_shows_the_tier_line_and_caveat,
          t14_the_pages_render_the_tier]
 
 

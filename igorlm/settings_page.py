@@ -537,7 +537,7 @@ class Settings:
 
     def refresh_setup(self, _entry_id=None):
         """FR-18's on_verified port: build the checklist from facts read now, write its summary
-        file (doctor's setup line and the TUI read it) and keep it as last_setup (Home's
+        file (doctor's setup line reads it) and keep it as last_setup (Home's
         ring). Runs in the job's worker thread; the Runner logs a failure and never lets it
         change the job."""
         self.last_setup = self.panel.fresh_checklist(write=True)

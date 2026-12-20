@@ -129,9 +129,6 @@ def daemon_base():
 # until the dashboard's page phase ships those fragments (test_settings_tabs T-28).
 # Listed here because this stdlib CLI cannot import the starlette page module.
 SETTINGS_PANELS = ("home", "performance", "models", "catalog", "lmstudio", "about")
-# The TUI's tabs (settings_client.PANELS), a subset of the page's: Home and Performance are on
-# the dashboard only until the TUI gets them in their own plan (feature_dashboard U-7).
-TUI_PANELS = ("models", "catalog", "lmstudio", "about")
 
 
 def settings_url(panel=None):

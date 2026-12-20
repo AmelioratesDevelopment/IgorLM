@@ -18,7 +18,7 @@ its code is older, never waits for idle engines, and never runs git. Pinned:
   * EC-10: a daemon that answers while its unit is inactive (run by hand) is not started again,
   * a missing unit, or no service control, starts nothing,
   * T-45 / FR-11 / EC-12: the failure page (named step, journalctl and igorlmctl status
-    commands, HTML-escaped, in the state dir); headless, nothing is opened and the TUI hint is
+    commands, HTML-escaped, in the state dir); headless, nothing is opened and the way in from another machine is
     printed,
   * T-06 / NFR-4: `--help` runs on the system python3 in isolated mode, with no venv,
   * T-47 / EC-9: a launcher that finds the launch lock held waits for it, then only opens the
@@ -457,7 +457,8 @@ def t45_headless_failure_opens_nothing():
     assert "/dashboard?checkout=" in body, body
     text = out.getvalue()
     assert code == 1 and opened == [], (code, opened)
-    assert launch.TUI_HINT in text and "did not answer" in text, text
+    assert launch.headless_hint(base) in text and "did not answer" in text, text
+    assert f"ssh -L {base.rsplit(':', 1)[1]}:127.0.0.1:" in text and "igorlmctl models" in text
     assert "no display here" in text, text
 
 

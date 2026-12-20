@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """feature_model_profiles × feature_lmstudio_management: the runtime surfaces agree (the merge
-gate of integration/pilot 0c15c33, findings M2, L1, L2 and L4).
+gate of integration/pilot 0c15c33, findings M2, L1 and L2; L4 was about the terminal
+Settings UI, which is gone).
 
 Pinned here:
 
@@ -13,8 +14,6 @@ Pinned here:
   * L1  the Runtimes card marks the versions tested for the approved profile
         (lmstudio_manage.runtimes_card(..., tested=)), and the page shows the mark on the card
         and in its Details view.
-  * L4  the TUI's LM Studio intro says what the tab does for runtimes, as the README does: it
-        lists them and the versions LM Studio offers; it does not claim to update them.
 
 Real files only (a temp LM Studio home with runtime folders); nothing is mocked.
 
@@ -32,7 +31,6 @@ from igorlm import lmstudio_manage as lm  # noqa: E402
 from igorlm import lmstudio_runtimes as lr  # noqa: E402
 from igorlm import profiles_api  # noqa: E402
 from igorlm import setup_fixes  # noqa: E402
-from igorlm import tui_view  # noqa: E402
 import profile_fixtures as pf  # noqa: E402
 
 RT = "llama.cpp-linux-x86_64-nvidia-cuda12-avx2"
@@ -108,17 +106,10 @@ def m2_the_models_card_explains_a_missing_runtime_folder_in_the_shared_words():
     assert block["runtime_fix"] == profiles_api.RUNTIME_FIX
 
 
-def l4_the_tui_intro_says_what_the_tab_does_for_runtimes():
-    intro = " ".join(tui_view.LMSTUDIO_INTRO.split())
-    assert "how to update them" not in intro, intro
-    assert "lists its runtimes and the versions LM Studio offers" in intro, intro
-    assert "never installs LM Studio and never runs anything as administrator" in intro
-
-
 TESTS = [m2_too_old_and_untested_advice_names_the_tested_runtime,
          l2_one_wording_for_lm_studios_place,
          l1_the_runtimes_card_marks_the_tested_versions,
-         l4_the_tui_intro_says_what_the_tab_does_for_runtimes,
+
          m2_the_models_card_explains_a_missing_runtime_folder_in_the_shared_words]
 
 

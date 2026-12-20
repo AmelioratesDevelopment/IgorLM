@@ -65,7 +65,7 @@ OWN_VERBS = ("status", "start", "stop", "restart", "logs", "savings", "version",
              "footer", "gates", "cost", "effectiveness", "register", "integration", "launcher",
              "headless", "uninstall")
 ARGPARSE_VERBS = ("install", "doctor", "performance", "setup", "catalog", "lmstudio", "bench",
-                  "open", "tui", "profile", "release", "rollback")
+                  "open", "profile", "release", "rollback")
 NO_ARG_VERBS = ("status", "start", "stop", "restart", "logs", "savings", "register", "launcher",
                 "headless", "uninstall", "reload")
 # Programs no run here may reach: the service managers, Claude Code, and what status probes with.
