@@ -245,6 +245,22 @@ def ec_2_4_carriage_returns_survive_so_the_output_is_verbatim():
     assert out.endswith("\n\na\r\nb\rc\n"), repr(out[-30:])
 
 
+def rt_w1_the_script_reaches_bash_as_it_was_written():
+    """A script runs as written on both systems. Measured 2026-12-20 on Windows 11: Git for
+    Windows' bash, started from Python, read every `\\\\` of its script as one backslash
+    (`printf '%s' 'a\\\\b'` printed a\\b), because it splits its command line by rules of
+    its own. hosttools.command writes the command line those rules read back unchanged."""
+    script = ("printf '%s\\n' 'a\\\\b' \"c\\\\\\\\d\" 'e\\f' \"q\\\"r\" 'it'\"'\"'s' '{x,y}' 'st*r' "
+              "'$HOME' 'tab\there' '100%'")
+    want = "\n".join(["a\\\\b", "c\\\\d", "e\\f", 'q"r', "it's", "{x,y}", "st*r", "$HOME",
+                      "tab\there", "100%"]) + "\n"
+    with isolated():
+        out, _ = run(script)
+        raw = read_file(raw_path_of(out), "r")
+    assert out.split("\n")[0] == "exit code: 0", out
+    assert raw == want, (raw, want)
+
+
 def ec_2_5_stderr_is_part_of_the_output_and_the_exit_code_leads():
     """The combined output is what is measured and returned, in the order it was written,
     and the first line is always the exit code."""
@@ -353,6 +369,7 @@ def t_2_8_outcome_fields_skip_a_passthrough_and_read_every_other_answer_as_befor
 
 
 TESTS = [rt_2_1_small_output_comes_back_verbatim_with_no_model_call,
+         rt_w1_the_script_reaches_bash_as_it_was_written,
          t_2_1_the_ledger_row_records_a_passthrough,
          t_2_2_over_the_limit_takes_the_model_path_and_the_limit_itself_passes,
          ec_2_1_an_empty_output_passes_through_as_no_output,

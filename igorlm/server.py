@@ -5724,7 +5724,9 @@ def _run_to_file(script, timeout_s, fd):
     jobs and pipelines too, so nothing keeps running or holds the raw file open) and recorded
     as a Timeout failure, and gives None."""
     with os.fdopen(fd, "w", errors="replace") as sink:
-        proc = hostprocs.start_tree([_bash(), "-c", script], stdout=sink,
+        # hosttools.command: the script reaches bash as written (Git for Windows' bash
+        # would otherwise read every `\\` in it as one backslash).
+        proc = hostprocs.start_tree(hosttools.command([_bash(), "-c", script]), stdout=sink,
                                     stderr=subprocess.STDOUT)
         try:
             return proc.wait(timeout_s)
@@ -6357,7 +6359,10 @@ def _run_engine(cmd, rawfile, cap, timeout=120):
     stderr kept apart. At the cap the engine is terminated: the hits parse reads no further,
     and one search on 2026-10-14 wrote 617 MB in 4 s. Past `timeout` seconds the engine is
     killed and subprocess.TimeoutExpired raised, as subprocess.run(timeout=) did."""
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    # hosttools.command: Git for Windows' grep splits its command line by its own rules, and
+    # would otherwise expand the pattern as a file pattern and drop its backslashes.
+    proc = subprocess.Popen(hosttools.command(cmd), stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
                             env=hosttools.unix_env())     # a UTF-8 locale where it has none
     err, expired = [], threading.Event()
 
