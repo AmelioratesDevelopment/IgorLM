@@ -11,9 +11,8 @@ test_balancer_no_engine
 test_balancer_reach
 test_bench_cli   # two cases left: they run bin/igorlmctl, which calls python3
 test_bench_corpus   # one case left: t6 runs bin/igorlmctl, which calls python3
-test_bench_engine   # three cases left: answer_signals drops citations of backslash paths
-test_bench_grade   # five cases left: search_hits' citation matching
-test_bench_regrade   # four cases left: bin/igorlmctl's python3 (rg8, rg10), search_hits (rg1, rg7)
+test_bench_engine   # one case left: tm3 (the real server's locate answer in a staged worker)
+test_bench_regrade   # two cases left: rg8 and rg10 run bin/igorlmctl, which calls python3
 test_catalog   # three cases left: they spawn /usr/bin/python3 (t_09, t_09b, t_28)
 test_catalog_api
 test_catalog_jobs
