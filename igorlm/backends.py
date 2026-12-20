@@ -149,7 +149,8 @@ def read_doc(path):
     """The parsed TOML document at `path` (load() and lmstudio_owner.read_config() read the one
     file through here), or ConfigError naming the file and the fix."""
     if not os.path.isfile(path):
-        raise ConfigError(f"no engine config at {path} — run install.sh to write one "
+        raise ConfigError(f"no engine config at {path} — run the installer (./install.sh; "
+                          f"install.cmd on Windows) to write one "
                           f"(it probes the local LM Studio), or copy the example from "
                           f"docs/backends.example.toml")
     with open(path, "rb") as f:
