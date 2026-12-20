@@ -117,6 +117,7 @@ from igorlm import lmstudio  # noqa: E402
 from igorlm import lmstudio_jobs  # noqa: E402
 from igorlm import model_select  # noqa: E402
 from igorlm import server  # noqa: E402
+from igorlm import service_control as sc  # noqa: E402
 try:
     from igorlm import lmstudio_owner as lo  # noqa: E402
 except ImportError:                  # red phase: the module does not exist yet
@@ -506,6 +507,13 @@ def rt_k2_the_own_role_launcher_is_unchanged():
             stubbed(_detected_owner=lambda: None):
         assert server._lmstudio_role().name == lo.OWN
         assert server._lifecycle_refusal("Quit LM Studio") is None
+        if sc.manager() != "systemd":
+            # Where the service manager is not systemd the launch is a real supervised run
+            # (igorlm/hostos/services.py), which a recorder cannot stand in for and which this
+            # case must not start. The launcher's argv and outcome there are pinned with
+            # throwaway units by tests/test_lmstudio_launch.py (t_a12, WL-1).
+            print("  NOTE: the systemd-run half ran nowhere: this host's services are not systemd's")
+            return
         ok, why = server._run_launch("launch-app", inst, "systemd-run")
         assert ok is False and "systemd-run failed" in why, why
         assert any(a[:1] == ["systemd-run"] for a in rec.launcher), rec.launcher

@@ -160,7 +160,9 @@ def our_commands_in(settings):
         data = json.load(f)
     found = [tuple(launch.entry_argv(h) or ()) for groups in data.get("hooks", {}).values()
              for g in groups for h in g.get("hooks", [])]
-    return sorted(argv for argv in found if argv in OUR_COMMANDS)
+    # Compared as the product compares them (launch.same: letter case aside on Windows), so a
+    # checkout reached under another spelling of its path (c:\ for C:\) is still this one.
+    return sorted(ours for argv in found for ours in OUR_COMMANDS if launch.same(argv, ours))
 
 
 def ensure_our_hooks(settings, bdir):
