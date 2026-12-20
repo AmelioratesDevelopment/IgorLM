@@ -22,12 +22,13 @@ Limits, so a test does not lean on what is not there:
     [sys.executable, source_path(...)], as tests/test_vision_cpu_engine.py's RTM-02 does.
   * cmd.exe reads `%`, `^`, `&`, `|`, `<`, `>` in arguments its own way. Pass plain arguments.
 
-Stdlib only; not a suite (no TESTS list).
+Stdlib and igorlm.hostos only (which system this is: the host layer's one answer); not a
+suite (no TESTS list).
 """
 import os
 import sys
 
-WINDOWS = sys.platform.startswith("win")
+from igorlm.hostos import WINDOWS      # the repo root is on sys.path of every suite
 
 
 def source_path(directory, name):
