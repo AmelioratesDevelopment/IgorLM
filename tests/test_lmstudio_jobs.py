@@ -10,11 +10,14 @@ bound (a transient systemd unit on Linux, a process group elsewhere and in these
 the one restart-and-reload sequence: hold, quit, the step, release, launch, kick, verify.
 
 MOCKING (RULE 5), exactly the three the user approved on 2026-11-22, and TM-C1:
-  * TM-1 (a fake `lms`): t_tm1_. A shell script in a temp dir, named by the lms_bin port, that
-    records its argv and answers like `lms daemon update` would; the real lms is never run.
-  * TM-2 (a stand-in LM Studio process): t_tm2_. A copy of the harmless `sleep` binary in a temp
-    dir, started and then deleted so /proc shows " (deleted)" (as dashboard TM-8); the quit
-    port ends it and the launch port starts a new one.
+  * TM-1 (a fake `lms`): t_tm1_. A stand-in program in a temp dir (tests/standin.py: started
+    by path on Linux and on Windows), named by the lms_bin port, that records its argv and
+    answers like `lms daemon update` would; the real lms is never run.
+  * TM-2 (a stand-in LM Studio process): t_tm2_. A harmless sleeping process (this
+    interpreter); the quit port ends it and the launch port starts a new one. Where the
+    system lets a running program's file be deleted (Linux: /proc then shows " (deleted)",
+    as dashboard TM-8) the stand-in is a copy of the interpreter at a temp path, deleted
+    while it runs, and restart_needed() is asserted on what the system reports.
   * TM-3 (a fake LM Studio HTTP server): t_tm3_. A loopback http.server answering
     /api/v1/models, first with no loaded instance, then with one.
   * TM-C1 (APPROVED 2026-11-24, feature_igorlm_bench Phase C2): tmc1_. The bench session job
@@ -30,8 +33,17 @@ feature_shared_lmstudio_keeper Phase 4 adds no double: the L1 gate test passes a
 lms_gate port (and an lms_bin that does not exist), the contention and notice tests use TM-C1's
 session lambdas and a plain `others`/`log` port on the route's Service.
 Everything else is real: the runner, its flock, its record and hold files in temp state dirs,
-real `sleep` children for the bound (T-38), and plain functions as the other ports. No
+real sleeping children for the bound (T-38), and plain functions as the other ports. No
 systemd-run, no systemctl, no LM Studio, no live port.
+
+The long verbs these tests run are this interpreter with a one-line program (_py, _sleep):
+the same command on Linux and on Windows, where there is no `sh` or `sleep` to start. A
+child that must be shown gone records its pid in a file, and the test asks the host layer
+whether that process still runs (hostprocs.running_since): the same question on both.
+WT-1..WT-3 run the service manager's launcher (TransientLauncher) for real where this host's
+manager can be driven from a test: on Windows, with throwaway units named IgorLM-test-...
+(tests/service_fixture.py); on Linux they are skipped, saying why (a transient systemd unit
+of the developer's own user manager is tests/live_*'s business, as before).
 
 Run: python3 tests/test_lmstudio_jobs.py (from the repo root)
 """
@@ -51,8 +63,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import standin  # noqa: E402
 from igorlm import lmstudio  # noqa: E402
 from igorlm import lmstudio_app  # noqa: E402
+from igorlm.hostos import WINDOWS  # noqa: E402
+from igorlm.hostos import files as hostfiles  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
 try:
     from igorlm import lmstudio_jobs as lj  # noqa: E402
 except ImportError as _exc:                    # the red phase: every test fails on its own
@@ -62,6 +79,69 @@ except ImportError as _exc:                    # the red phase: every test fails
 FAST = {"poll_s": 0.05, "quiet_s": 0.2, "idle_wait_s": 5.0, "verify_s": 3.0, "hold_s": 60.0,
         "limit_s": 10.0}
 BUSY = {"inflight_local": 2}
+
+
+def _py(source, *args):
+    """A long verb's argv: this interpreter running `source` (no shell on either system)."""
+    return (sys.executable, "-c", source, *map(str, args))
+
+
+def _sleep(seconds):
+    return _py("import sys, time; time.sleep(float(sys.argv[1]))", seconds)
+
+
+# A leader with a stubborn member (T-38, H1): it writes its pid to argv[1] and starts a child
+# that ignores SIGTERM, writes its own pid to argv[2] and sleeps; the leader waits for it.
+STUBBORN = """
+import os, signal, subprocess, sys, time
+if sys.argv[3:] == ["child"]:
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    with open(sys.argv[2], "w") as f:
+        f.write(str(os.getpid()))
+    time.sleep(60)
+else:
+    with open(sys.argv[1], "w") as f:
+        f.write(str(os.getpid()))
+    subprocess.call([sys.executable, __file__, sys.argv[1], sys.argv[2], "child"])
+"""
+
+
+def _stubborn(d):
+    """(argv, the leader's pid file, the child's pid file) of a STUBBORN verb under `d`."""
+    script = os.path.join(d, "stubborn.py")
+    with open(script, "w", encoding="utf-8") as f:
+        f.write(STUBBORN)
+    verb, child = os.path.join(d, "verb.pid"), os.path.join(d, "child.pid")
+    return (sys.executable, script, verb, child), verb, child
+
+
+def _pid_in(path, timeout=10.0):
+    """The pid a stand-in wrote to `path`, waited for."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with open(path) as f:
+                text = f.read().strip()
+            if text:
+                return int(text)
+        except OSError:
+            pass
+        time.sleep(0.02)
+    raise AssertionError(f"no pid was written to {path}")
+
+
+def _gone(pid, timeout=5.0):
+    """Whether `pid` stops running within `timeout` (a process that has exited but was not
+    collected yet is gone too)."""
+    deadline = time.monotonic() + timeout
+    while hostprocs.running_since(pid) is not None and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return hostprocs.running_since(pid) is None
+
+
+def _private(path):
+    """The file is this user's alone, where the system keeps permission bits."""
+    return not hostfiles.MODES_ENFORCED or stat.S_IMODE(os.stat(path).st_mode) == 0o600
 
 
 class Calls:
@@ -115,7 +195,7 @@ def t26_the_hold_file_live_expired_corrupt_and_released():
         lj.write_hold(d, "updating LM Studio", "job1", now + 60)
         hold = lj.active_hold(d, now)
         assert hold["reason"] == "updating LM Studio" and hold["job"] == "job1", hold
-        assert stat.S_IMODE(os.stat(os.path.join(d, lj.HOLD_FILE)).st_mode) == 0o600
+        assert _private(os.path.join(d, lj.HOLD_FILE))
         assert lj.active_hold(d, now + 61) is None, "an expired hold is ignored"
         lj.release_hold(d, "another-job")
         assert lj.active_hold(d, now) is not None, "only its own job releases a hold"
@@ -257,33 +337,30 @@ def t_idle_wait_is_bounded():
 
 
 def t38_a_long_verb_past_its_bound_kills_its_process_group():
-    """T-38 (NFR-4): a `sleep` child (under the launcher's shell wrapper) past the bound:
-    failed(timeout), and no process of its group is left."""
+    """T-38 (NFR-4): a sleeping child (under the launcher's wrapper) past the bound:
+    failed(timeout), and no process of its tree is left: not the wrapper (the handle), not
+    the verb, not the child the verb started."""
     with tempfile.TemporaryDirectory() as d:
         launcher = lj.LocalLauncher()
-        r = lj.Runner(_ports(d, launcher=launcher), **dict(FAST, limit_s=0.5))
-        r.start(lj.Spec("X", "a long verb", argv=("sleep", "30"), long=True,
-                        disruptive=False), lj.NOW)
-        job = _done(r)
+        r = lj.Runner(_ports(d, launcher=launcher), **dict(FAST, limit_s=1.5))
+        argv, verb, child = _stubborn(d)
+        r.start(lj.Spec("X", "a long verb", argv=argv, long=True, disruptive=False), lj.NOW)
+        pids = [_pid_in(verb), _pid_in(child)]
+        job = _done(r, 20)
         assert job["state"] == lj.FAILED and job["error"].startswith("timeout"), job
-        pgid = int(job["handle"])
-        try:
-            os.killpg(pgid, 0)
-        except ProcessLookupError:
-            pass
-        else:
-            raise AssertionError(f"process group {pgid} is still alive")
+        for pid in (int(job["handle"]), *pids):
+            assert _gone(pid), f"process {pid} of the verb's tree is still alive"
 
 
 def ec17_a_long_verb_that_succeeds_with_nothing_to_restart_is_done():
     with tempfile.TemporaryDirectory() as d:
         r = lj.Runner(_ports(d), **FAST)
-        r.start(lj.Spec("X", "say", argv=("sh", "-c", "echo already up to date"), long=True,
+        r.start(lj.Spec("X", "say", argv=_py("print('already up to date')"), long=True,
                         disruptive=False), lj.NOW)
         job = _done(r)
         assert job["state"] == lj.DONE and "already up to date" in job["log_tail"], job
-        r.start(lj.Spec("X", "fail", argv=("sh", "-c", "echo boom; exit 3"), long=True,
-                        disruptive=False), lj.NOW)
+        r.start(lj.Spec("X", "fail", argv=_py("import sys; print('boom'); sys.exit(3)"),
+                        long=True, disruptive=False), lj.NOW)
         job = _done(r)
         assert job["state"] == lj.FAILED and "exit 3" in job["error"], job
         assert "boom" in job["log_tail"], job
@@ -301,15 +378,15 @@ def t_quick_verbs_go_through_the_lms_port():
 
 
 def t_tm1_a_long_lms_verb_runs_the_lms_binary_the_port_names():
-    """TM-1 (approved 2026-11-22): a fake `lms` (a shell script in a temp dir) stands in for
-    `lms daemon update`; it records its argv. The real lms is never run."""
+    """TM-1 (approved 2026-11-22): a fake `lms` (a stand-in program in a temp dir) stands in
+    for `lms daemon update`; it records its argv. The real lms is never run."""
     with tempfile.TemporaryDirectory() as d:
-        fake = os.path.join(d, "bin", "lms")
-        os.makedirs(os.path.dirname(fake))
+        os.makedirs(os.path.join(d, "bin"))
         record = os.path.join(d, "argv.txt")
-        with open(fake, "w") as f:
-            f.write(f'#!/bin/sh\necho "$@" >> "{record}"\necho "llmster is already up to date"\n')
-        os.chmod(fake, 0o755)
+        fake = standin.program(os.path.join(d, "bin"), "lms", (
+            "import sys\n"
+            f"open({record!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+            "print('llmster is already up to date')\n"))
         state = os.path.join(d, "state")
         r = lj.Runner(_ports(state, lms_bin=fake), **FAST)
         r.start(lj.Spec("M5", "Update LM Studio", argv=("lms", "daemon", "update"), long=True,
@@ -321,36 +398,44 @@ def t_tm1_a_long_lms_verb_runs_the_lms_binary_the_port_names():
         assert "already up to date" in job["log_tail"], job
 
 
+STANDIN_APP = "import time; time.sleep(300)"
+
+
 def _standin(d):
-    """TM-2: a copy of `sleep` at a temp path, started, then deleted so its /proc exe link
-    ends in " (deleted)" (as dashboard TM-8). Returns (process, the copy's path)."""
+    """TM-2: a stand-in app process. Returns (process, exe).
+
+    Linux: `exe` is a copy of this interpreter's binary at a temp path (a copy runs on its
+    own there), started and waited for until /proc names it, so the caller can delete it
+    while it runs and /proc then says " (deleted)" (as dashboard TM-8). Windows: a running
+    program's file cannot be deleted, and python.exe does not start without the files
+    beside it, so the stand-in is the interpreter itself and `exe` is None: the "replaced on
+    disk" fact has no stand-in there (tests/test_lmstudio_app.py's t18 covers the rule)."""
+    if WINDOWS:
+        return subprocess.Popen([sys.executable, "-c", STANDIN_APP], stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL), None
     exe = os.path.join(d, "LM-Studio", "lm-studio")
     os.makedirs(os.path.dirname(exe), exist_ok=True)
-    shutil.copy(shutil.which("sleep"), exe)
-    proc = subprocess.Popen([exe, "300"], stdout=subprocess.DEVNULL,
+    shutil.copy(os.path.realpath(sys.executable), exe)
+    proc = subprocess.Popen([exe, "-c", STANDIN_APP], stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
     deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        try:
-            if os.readlink(f"/proc/{proc.pid}/exe") == exe:
-                break
-        except OSError:
-            pass
+    while time.monotonic() < deadline and hostprocs.exe(proc.pid) != exe:
         time.sleep(0.02)
     return proc, exe
 
 
 def t_tm2_restart_and_reload_holds_quits_releases_launches_kicks_and_verifies_in_order():
-    """TM-2 (approved 2026-11-22; FR-11, FR-15, FR-16, Task 2.4): a stand-in app whose exe was
-    replaced on disk; Quit runs while the hold is live, the hold is released before the launch,
+    """TM-2 (approved 2026-11-22; FR-11, FR-15, FR-16, Task 2.4): a stand-in app (_standin:
+    its exe replaced on disk where the system allows that); Quit runs while the hold is live, the hold is released before the launch,
     then the kick and the verify; launch_plan answers "held" while the hold is live."""
     with tempfile.TemporaryDirectory() as d:
         state = os.path.join(d, "state")
         proc, exe = _standin(d)
         apps = {"proc": proc}
         try:
-            os.unlink(exe)
-            assert lmstudio_app.restart_needed([os.readlink(f"/proc/{proc.pid}/exe")], exe)
+            if exe is not None:
+                os.unlink(exe)
+                assert lmstudio_app.restart_needed([hostprocs.exe(proc.pid)], exe)
             calls = Calls(state)
             plans = []
 
@@ -363,9 +448,7 @@ def t_tm2_restart_and_reload_holds_quits_releases_launches_kicks_and_verifies_in
                 return calls.note("quit")
 
             def launch():
-                shutil.copy(shutil.which("sleep"), exe)
-                apps["proc"] = subprocess.Popen([exe, "300"], stdout=subprocess.DEVNULL,
-                                                stderr=subprocess.DEVNULL)
+                apps["proc"], _exe = _standin(d)
                 return calls.note("launch")
 
             ports = _ports(state, calls=calls, running=lambda: apps["proc"].poll() is None)
@@ -496,9 +579,10 @@ def ec5_a_daemon_restart_resumes_waiting_reattaches_running_and_finishes_restart
         calls = Calls(d)
         launcher = lj.LocalLauncher()
         log = os.path.join(d, "lmstudio-job.log")
-        started = launcher.start(("sh", "-c", "sleep 0.5; echo reattached"), log, 10.0)
+        verb = _py("import time; time.sleep(0.5); print('reattached')")
+        started = launcher.start(verb, log, 10.0)
         assert started.ok, started
-        _seed(d, state=lj.RUNNING, argv=["sh", "-c", "sleep 0.5"], long=True, disruptive=False,
+        _seed(d, state=lj.RUNNING, argv=list(verb), long=True, disruptive=False,
               restart=False, reload=False, handle=started.handle, log=log)
         r = lj.Runner(_ports(d, calls=calls, launcher=lj.LocalLauncher()), **FAST)
         r.resume()
@@ -533,7 +617,7 @@ def t_stop_dismiss_and_the_record_survive_and_say_why():
             pass
         else:
             raise AssertionError("stop with no job")
-        r.start(lj.Spec("X", "slow", argv=("sleep", "30"), long=True, disruptive=False),
+        r.start(lj.Spec("X", "slow", argv=_sleep(30), long=True, disruptive=False),
                 lj.NOW)
         time.sleep(0.2)
         r.stop()
@@ -541,7 +625,7 @@ def t_stop_dismiss_and_the_record_survive_and_say_why():
         assert job["state"] == lj.INTERRUPTED, job
         with open(os.path.join(d, lj.JOB_FILE)) as f:
             assert json.load(f)["schema"] == lj.SCHEMA
-        assert stat.S_IMODE(os.stat(os.path.join(d, lj.JOB_FILE)).st_mode) == 0o600
+        assert _private(os.path.join(d, lj.JOB_FILE))
         r.dismiss()
         assert r.job() is None
         assert lj.disturbing({"state": lj.RESTARTING}) and not lj.disturbing(
@@ -578,13 +662,13 @@ def rg_c1_a_stop_that_lands_during_the_last_sample_never_reaches_a_disruptive_st
             return {}
         r = lj.Runner(_ports(d, calls=calls, snapshot=snapshot), **dict(FAST, quiet_s=0.0))
         box["runner"] = r
-        r.start(lj.Spec("M5", "Update LM Studio", argv=("sleep", "5"), long=True,
+        r.start(lj.Spec("M5", "Update LM Studio", argv=_sleep(5), long=True,
                         restart=True), lj.WHEN_IDLE)
         job = _done(r)
         assert job["state"] == lj.INTERRUPTED and calls.seen == [], (job, calls.seen)
     with tempfile.TemporaryDirectory() as d:
         r = lj.Runner(_ports(d), **FAST)
-        r.start(lj.Spec("M5", "Update LM Studio", argv=("sleep", "1"), long=True,
+        r.start(lj.Spec("M5", "Update LM Studio", argv=_sleep(1), long=True,
                         restart=True), lj.NOW)
         deadline = time.monotonic() + 5
         while (r.job() or {}).get("state") != lj.RUNNING and time.monotonic() < deadline:
@@ -600,20 +684,21 @@ def rg_c1_a_stop_that_lands_during_the_last_sample_never_reaches_a_disruptive_st
 
 
 def rg_h1_the_kill_reaches_a_child_that_ignores_sigterm():
-    """H1 / T-38 variant: the group leader dies on SIGTERM, a child ignoring it still gets
-    SIGKILL; nothing of the group is left."""
+    """H1 / T-38 variant: the leader dies on the stop request (SIGTERM on Linux), a child
+    ignoring it is still ended (SIGKILL); nothing of the tree is left. Stopped by the user
+    here (stop()), where T-38 lets the bound do it."""
     with tempfile.TemporaryDirectory() as d:
-        r = lj.Runner(_ports(d), **dict(FAST, limit_s=0.5))
-        r.start(lj.Spec("X", "stubborn", argv=("sh", "-c", "trap '' TERM; sleep 30 & wait"),
-                        long=True, disruptive=False), lj.NOW)
+        r = lj.Runner(_ports(d), **dict(FAST, limit_s=30.0))
+        argv, verb, child = _stubborn(d)
+        r.start(lj.Spec("X", "stubborn", argv=argv, long=True, disruptive=False), lj.NOW)
+        pids = [_pid_in(verb), _pid_in(child)]
+        began = time.monotonic()
+        r.stop()
         job = _done(r, 15)
-        assert job["state"] == lj.FAILED and job["error"].startswith("timeout"), job
-        try:
-            os.killpg(int(job["handle"]), 0)
-        except ProcessLookupError:
-            pass
-        else:
-            raise AssertionError("a member of the group outlived the bound")
+        assert job["state"] == lj.INTERRUPTED, job
+        assert time.monotonic() - began < 2 * lj.KILL_GRACE_S + 3, "the kill is bounded"
+        for pid in (int(job["handle"]), *pids):
+            assert _gone(pid), f"process {pid} outlived the stop"
 
 
 def rg_m1_a_failure_after_quit_starts_lm_studio_again():
@@ -622,7 +707,7 @@ def rg_m1_a_failure_after_quit_starts_lm_studio_again():
     with tempfile.TemporaryDirectory() as d:
         calls = Calls(d)
         r = lj.Runner(_ports(d, calls=calls), **FAST)
-        r.start(lj.Spec("M5", "Update LM Studio", argv=("sh", "-c", "exit 4"), long=True,
+        r.start(lj.Spec("M5", "Update LM Studio", argv=_py("import sys; sys.exit(4)"), long=True,
                         restart=True, reload=True), lj.NOW)
         job = _done(r)
         assert job["state"] == lj.FAILED and "exit 4" in job["error"], job
@@ -649,7 +734,7 @@ def rg_m2_an_unreadable_unit_is_retried_then_stopped_and_failed():
 
 def rg_m3_a_start_waits_for_the_previous_daemons_job_to_be_taken_over():
     with tempfile.TemporaryDirectory() as d:
-        _seed(d, state=lj.RUNNING, argv=["sleep", "1"], long=True, handle="99999999",
+        _seed(d, state=lj.RUNNING, argv=list(_sleep(1)), long=True, handle="99999999",
               disruptive=False, restart=False, reload=False)
         r = lj.Runner(_ports(d), **FAST)
         try:
@@ -1340,7 +1425,7 @@ def t_k40_the_maintenance_window_record():
         with open(path) as f:
             assert json.load(f) == {"schema": 1, "from": W0, "until": W0 + 7200,
                                     "reason": "maintainer OK for a bench", "opened_at": W0}
-        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+        assert _private(path)
         for kw in (dict(seconds=13 * 3600, reason="x"), dict(seconds=3600, reason=""),
                    dict(seconds=3600, reason="   "), dict(seconds=3600, reason="x" * 201),
                    dict(seconds=3600, reason="bad\x1b[31m"), dict(seconds=0, reason="x"),
@@ -1422,6 +1507,98 @@ def t_standing_window_is_open_or_still_to_come():
         assert lj.standing_window(d, W0) is None, "a corrupt record is no window"
 
 
+# ---- the service manager's launcher, for real (Windows: Task Scheduler's supervisor) ------------
+class Skip(Exception):
+    """A test that cannot run on this host; printed as SKIP with its reason, never a pass."""
+
+
+_STAGE = None
+
+
+def _stage():
+    """This suite's throwaway service directory (tests/service_fixture.py), made once: the
+    supervisors' state goes there, never to the user's own state directory, and every unit
+    is named IgorLM-test-p<this pid>-..., which _close_stage() proves gone."""
+    global _STAGE
+    import service_fixture as sf
+    if not WINDOWS:
+        raise Skip(sf.NOT_HERE + "; on Linux a transient unit would be the developer's own "
+                   "systemd user manager's (tests/live_lmstudio_launch.py is the live check)")
+    if _STAGE is None:
+        _STAGE = sf.Stage()
+    return _STAGE, lj.TransientLauncher(unit_prefix=f"{sf.PREFIX}p{os.getpid()}-job-")
+
+
+def _close_stage():
+    global _STAGE
+    stage, _STAGE = _STAGE, None
+    if stage is not None:
+        stage.close()
+
+
+def wt1_a_long_verb_in_a_transient_unit_records_its_output_and_exit_code():
+    """WT-1 (D-M9 a; the path server.py's _lmstudio_job_ports takes wherever a service
+    manager is): the real Runner over the real TransientLauncher. A verb that succeeds is
+    done with its output in the log; one that exits 3 is failed("exit 3"); both ran under
+    the wrapper (igorlm/marked_run.py), in a unit of their own that is gone afterwards."""
+    _stage_, launcher = _stage()
+    with tempfile.TemporaryDirectory() as d:
+        r = lj.Runner(_ports(d, launcher=launcher), **dict(FAST, limit_s=30.0))
+        r.start(lj.Spec("X", "say", argv=_py("print('already up to date')"), long=True,
+                        disruptive=False), lj.NOW)
+        job = _done(r, 30)
+        assert job["state"] == lj.DONE and "already up to date" in job["log_tail"], job
+        assert f"{lj.EXIT_MARK} 0" in job["log_tail"], job
+        unit = job["handle"]
+        assert unit.startswith("IgorLM-test-"), unit
+        assert not lj.service_control.transient_status(unit).active
+        r.start(lj.Spec("X", "fail", argv=_py("import sys; print('boom'); sys.exit(3)"),
+                        long=True, disruptive=False), lj.NOW)
+        job = _done(r, 30)
+        assert job["state"] == lj.FAILED and "exit 3" in job["error"], job
+        assert "boom" in job["log_tail"], job
+
+
+def wt2_a_transient_verb_past_its_bound_is_stopped_with_its_whole_tree():
+    """WT-2 (NFR-4): a verb past its bound is stopped, by the job's own bound (failed:
+    timeout) or by the unit's RuntimeMaxSec, which is the same number of seconds and may
+    fire first (failed: ended without recording an exit code, naming the time limit). Either
+    way the wrapper, the verb and the child it started (which ignores a polite stop) are all
+    gone."""
+    _stage_, launcher = _stage()
+    with tempfile.TemporaryDirectory() as d:
+        r = lj.Runner(_ports(d, launcher=launcher), **dict(FAST, limit_s=3.0))
+        argv, verb, child = _stubborn(d)
+        r.start(lj.Spec("X", "a long verb", argv=argv, long=True, disruptive=False), lj.NOW)
+        pids = [_pid_in(verb, 20), _pid_in(child, 20)]
+        job = _done(r, 40)
+        assert job["state"] == lj.FAILED, job
+        assert job["error"].startswith("timeout") or "time limit" in job["error"], job
+        for pid in pids:
+            assert _gone(pid, 20), f"process {pid} of the unit is still alive"
+        assert not lj.service_control.transient_status(job["handle"]).active
+
+
+def wt3_a_new_runner_reattaches_to_a_transient_verb_by_its_unit_name():
+    """WT-3 (EC-5, D-M9 a): a verb started in a transient unit is found again by a NEW
+    launcher object from the handle in the record alone (what a restarted daemon has), and
+    the job ends done with the verb's output."""
+    _stage_, launcher = _stage()
+    with tempfile.TemporaryDirectory() as d:
+        log = os.path.join(d, "lmstudio-job.log")
+        verb = _py("import time; time.sleep(1.5); print('reattached')")
+        started = launcher.start(verb, log, 30.0)
+        assert started.ok, started
+        _seed(d, state=lj.RUNNING, argv=list(verb), long=True, disruptive=False,
+              restart=False, reload=False, handle=started.handle, log=log)
+        again = lj.TransientLauncher(unit_prefix="IgorLM-test-unused-")
+        assert again.status(started.handle, log) == lj.Ended(False, False, "running")
+        r = lj.Runner(_ports(d, launcher=again), **dict(FAST, limit_s=30.0))
+        r.resume()
+        job = _done(r, 30)
+        assert job["state"] == lj.DONE and "reattached" in job["log_tail"], job
+
+
 TESTS = [t26_the_hold_file_live_expired_corrupt_and_released,
          t_k40_the_maintenance_window_record,
          t_standing_window_is_open_or_still_to_come,
@@ -1475,16 +1652,30 @@ TESTS = [t26_the_hold_file_live_expired_corrupt_and_released,
          t_l1_a_long_lms_verb_waits_for_the_strict_gate,
          tmk_a_contended_session_records_its_notes_and_still_verifies,
          tmk_the_bench_hold_carries_the_other_callers_notice,
-         tmk_service_begin_prints_and_journals_the_notice]
+         tmk_service_begin_prints_and_journals_the_notice,
+         wt1_a_long_verb_in_a_transient_unit_records_its_output_and_exit_code,
+         wt2_a_transient_verb_past_its_bound_is_stopped_with_its_whole_tree,
+         wt3_a_new_runner_reattaches_to_a_transient_verb_by_its_unit_name]
 
 if __name__ == "__main__":
-    failed = 0
-    for t in TESTS:
+    failed = skipped = 0
+    try:
+        for t in TESTS:
+            try:
+                t()
+                print(f"PASS {t.__name__}")
+            except Skip as why:
+                skipped += 1
+                print(f"SKIP {t.__name__}: {why}")
+            except Exception as e:                       # report every failure, keep going
+                failed += 1
+                print(f"FAIL {t.__name__}: {type(e).__name__}: {e}")
+    finally:
         try:
-            t()
-            print(f"PASS {t.__name__}")
-        except Exception as e:                           # report every failure, keep going
+            _close_stage()
+        except AssertionError as e:
             failed += 1
-            print(f"FAIL {t.__name__}: {type(e).__name__}: {e}")
-    print(f"{len(TESTS) - failed}/{len(TESTS)} passed")
+            print(f"FAIL (cleanup): {e}")
+    ran = len(TESTS) - skipped
+    print(f"{ran - failed}/{ran} passed" + (f", {skipped} SKIPPED (see above)" if skipped else ""))
     sys.exit(1 if failed else 0)

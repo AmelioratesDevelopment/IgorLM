@@ -396,9 +396,11 @@ def fr30_the_daemon_unit_keeps_the_control_group_kill_mode():
 # healer's _launcher_cmd): the owner unit's read-only `show -p ActiveState`, and a USER unit
 # owner's `systemctl --user start` (never stop, restart or kill; never a system unit). Its Phase 3
 # adds the keeper's read-only `is-active` of a conflicting unit (unit_active_argv).
-SYSTEMCTL_SITES = {("lmstudio.py", "unit_show"), ("server.py", "_ensure_balancer"),
-                   ("server.py", "_ensure_lmstudio_locked"), ("server.py", "_launch_app"),
-                   ("lmstudio_owner.py", "owner_start_argv"),
+# The Windows port moved the first four behind service_control (kept_properties,
+# show_environment, run_transient(collect=False) with its reset-failed, and start), where
+# Task Scheduler answers the same calls: lmstudio.py's unit_show and server.py's
+# _ensure_balancer, _ensure_lmstudio_locked and _launch_app name systemctl no more.
+SYSTEMCTL_SITES = {("lmstudio_owner.py", "owner_start_argv"),
                    ("lmstudio_owner.py", "owner_state_argv"),
                    ("lmstudio_owner.py", "unit_active_argv")}
 # os.kill / os.killpg: lmstudio_power.py signals LM Studio (Quit); the rest signal IgorLM's
@@ -419,8 +421,12 @@ SYSTEMCTL_SITES = {("lmstudio.py", "unit_show"), ("server.py", "_ensure_balancer
 # timed-out script with its whole tree (_run_to_file; until then only its bash was killed)
 # and a search engine past its timeout (_kill_engine; a kill through the host layer so its
 # return code reads as a kill on both systems).
+# lmstudio_jobs.py's _kill_group (a long verb's own tree) now stops it through the host
+# layer's end_tree (SIGTERM to the group, then SIGKILL to whoever is left: what _kill_group
+# did itself with os.killpg; _group_left is its signal-0 "is any member left").
 KILL_SITES = {("hostos/procs.py", "terminate"), ("hostos/procs.py", "kill"),
               ("hostos/procs.py", "kill_group"), ("hostos/procs.py", "end_group"),
+              ("hostos/procs.py", "end_tree"), ("hostos/procs.py", "_group_left"),
               ("lmstudio_power.py", "_signal"), ("server.py", "_stop_own"),
               ("server.py", "_reap_orphans"), ("server.py", "_signal_process"),
               ("server.py", "_run_to_file"), ("server.py", "_kill_engine"),
@@ -435,7 +441,7 @@ KILL_SITES = {("hostos/procs.py", "terminate"), ("hostos/procs.py", "kill"),
 
 SIGNAL_CALLS = {"kill", "killpg", "send_signal", "pthread_kill"}
 # igorlm.hostos.procs, imported as hostprocs: every function of it that ends a process
-HOST_STOPS = {"terminate", "kill", "kill_group", "end_group", "stop_tree"}
+HOST_STOPS = {"terminate", "kill", "kill_group", "end_group", "stop_tree", "end_tree"}
 
 
 def _is_systemctl(node):

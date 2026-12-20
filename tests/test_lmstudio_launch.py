@@ -20,12 +20,27 @@ stand-in app) is in tests/live_lmstudio_launch.py.
 Fixtures are literal text: the user manager's and the daemon's environments as captured on
 2026-10-18 (home directory and the Xauthority suffix aside) and `systemctl show` output.
 
+On both systems. The rules above are one code base; what differs is the service manager.
+RTM-A1's approved double is systemd's command runner, so it runs where systemd is (Linux) and
+is skipped on Windows, saying why. There the SAME healer functions run for real, with no
+double (WL-1, WL-2; on Linux skipped, saying why: tests/live_lmstudio_launch.py is the live
+systemd check): `_ensure_lmstudio()` starts a stand-in app through
+service_control.run_transient (a supervisor of its own), reads its early death back, backs
+off, and starts it again when forced; `_ensure_balancer()` starts a stand-in balancer unit
+through service_control.start (a real scheduled task). Everything they make is throwaway
+(tests/service_fixture.py): the units are named IgorLM-test-p<pid>-..., the supervisors'
+state is in a temp directory, the stand-in app is a temp virtual environment's python
+running a temp `__main__.py`, and the suite proves nothing is left. The real LM Studio and
+`lms` are never started. WL-3 (the refusal without a desktop session) runs on both systems
+with two stated doubles.
+
 Run: .venv/bin/python tests/test_lmstudio_launch.py (from the repo root)
 """
 import contextlib
 import io
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -34,6 +49,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
 
 
 def _closed_port():
@@ -68,6 +84,10 @@ try:
     from igorlm import lmstudio  # noqa: E402
 except ImportError:                  # red phase: the module does not exist yet
     lmstudio = None
+from igorlm import service_control  # noqa: E402
+from igorlm.hostos import WINDOWS  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
+from igorlm.hostos import session as hostsession  # noqa: E402
 
 # `systemctl --user show-environment` on 2026-10-18, after GNOME imported its session
 # (the home directory and the Xauthority suffix replaced; {rt} is the runtime dir).
@@ -547,9 +567,11 @@ def t_a10_while_a_launch_is_in_progress_only_the_launcher_may_run_lms_before_the
 
 
 CHILD_HOLDS_LAUNCH_LOCK = """
-import fcntl, sys, time
-f = open(sys.argv[1], "a")
-fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+import os, sys, time
+sys.path.insert(0, sys.argv[2])
+from igorlm.hostos import locks
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)
+locks.acquire(fd)
 print("held", flush=True)
 time.sleep(1.0)
 """
@@ -558,10 +580,11 @@ time.sleep(1.0)
 def ec11_a_concurrent_launcher_is_waited_for_and_everything_is_rechecked_inside_the_lock():
     """EC-11 (FR-A5): while another IgorLM process holds the launch lock, this one waits
     (here 0.3 s) and refuses rather than launching too; once it gets the lock it re-reads
-    every fact (here: nothing installed). A real child process holds a real flock."""
+    every fact (here: nothing installed). A real child process holds the real lock (the host
+    layer's whole-file lock: flock on Linux)."""
     with isolated() as d, lmstudio_home(), stubbed(LAUNCH_LOCK_WAIT_S=0.3):
         child = subprocess.Popen([sys.executable, "-c", CHILD_HOLDS_LAUNCH_LOCK,
-                                  os.path.join(d, "lmstudio-launch.json.lock")],
+                                  os.path.join(d, "lmstudio-launch.json.lock"), ROOT],
                                  stdout=subprocess.PIPE, text=True)
         try:
             assert child.stdout.readline().strip() == "held"
@@ -588,10 +611,10 @@ def tm_a1_a_live_process_whose_exe_is_the_install_counts_as_running():
     for LM Studio's own (real /proc, no patching). A pid lock holding this process's pid with
     install path sys.executable is running; with another exe it is not. The happy-path check
     `_lms` makes before every call stays well under 5 ms."""
-    with tempfile.TemporaryDirectory() as d:
+    me = hostprocs.exe(os.getpid())      # the program this process really runs: under a
+    with tempfile.TemporaryDirectory() as d:    # Windows venv sys.executable only starts it
         other, _ = _standin_app(d)
-        inst = {"kind": "desktop-app", "path": sys.executable, "argv": [sys.executable],
-                "cwd": os.path.dirname(sys.executable)}
+        inst = {"kind": "desktop-app", "path": me, "argv": [me], "cwd": os.path.dirname(me)}
         with lmstudio_home({"llmster-pid.lock": f"{os.getpid()}"}) as home:
             assert lmstudio.process_pid(home, inst) == os.getpid()
             assert lmstudio.process_pid(home, dict(inst, path=other)) is None
@@ -603,7 +626,7 @@ def tm_a1_a_live_process_whose_exe_is_the_install_counts_as_running():
                 lmstudio.process_pid(home, inst)
             assert (time.perf_counter() - t0) / 1000 < 0.005
         with lmstudio_home() as home:                        # no lock: the /proc scan
-            assert os.getpid() in lmstudio.scan_pids(sys.executable)
+            assert os.getpid() in lmstudio.scan_pids(me)
             assert lmstudio.scan_pids(other) == []
 
 
@@ -614,6 +637,10 @@ def rtm_a1_the_healer_launches_once_backs_off_fails_fast_and_force_launches_agai
     systemctl runner: records argv and runs nothing; the first launched unit dies of SIGSEGV),
     `server._url_ok` (LM Studio answers only after the second launch; the balancer is up) and
     `server._lmstudio_running` (no LM Studio process). The install is a temp file, never run."""
+    if service_control.manager() != "systemd":
+        raise Skip("RTM-A1's approved double is systemd's command runner (server._launcher_cmd: "
+                   "systemctl, systemd-run), which this host's service manager never calls; "
+                   "WL-1 runs the same healer here for real")
     cmds, launched = [], {"n": 0}
 
     def launcher(argv, timeout):
@@ -752,6 +779,303 @@ def t_merge_m1_the_vision_reconcile_waits_while_lm_studio_is_held():
             server._placement_state.update(saved)
 
 
+# ---- the same healer on this host's own service manager, for real (WL-1..WL-3) ----------------
+class Skip(Exception):
+    """A test that cannot run on this host; printed as SKIP with its reason, never a pass."""
+
+
+# The stand-in app and the stand-in balancer: `python . --run-as-service` in the app's
+# directory (as lms's own wake-up starts an install whose argv[1] is "."), or
+# `python __main__.py`. A file `mode` beside it says what to do: "exit N" (die at once, as
+# the app did on 2026-10-17), or "serve PORT" (answer every GET with 200 and a JSON object
+# on 127.0.0.1:PORT, as LM Studio's /v1/models and the balancer's /status do). Each start is
+# one line in `starts`.
+STANDIN_MAIN = """
+import json, os, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+here = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(here, "starts"), "a", encoding="utf-8") as f:
+    f.write(json.dumps({"pid": os.getpid(), "argv": sys.argv[1:], "cwd": os.getcwd()}) + "\\n")
+with open(os.path.join(here, "mode"), encoding="utf-8") as f:
+    what, value = f.read().split()
+if what == "exit":
+    print("the stand-in dies, as asked", flush=True)
+    sys.exit(int(value))
+
+
+class Answer(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = json.dumps({"data": [], "backends": []}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        pass
+
+
+ThreadingHTTPServer(("127.0.0.1", int(value)), Answer).serve_forever()
+"""
+
+_STAGE = None
+
+
+def _stage():
+    """This suite's throwaway services (tests/service_fixture.py), made once; closed, and
+    proved gone, at the end of the run."""
+    global _STAGE
+    import service_fixture as sf
+    if not WINDOWS:
+        raise Skip(sf.NOT_HERE + "; on Linux the live check is tests/live_lmstudio_launch.py "
+                   "(a real systemd-run), and RTM-A1 pins the healer's systemd calls")
+    if _STAGE is None:
+        _STAGE = sf.Stage()
+    return _STAGE
+
+
+def _close_stage():
+    global _STAGE
+    stage, _STAGE = _STAGE, None
+    if stage is not None:
+        stage.close()
+
+
+def _standin_dir(parent, name, mode):
+    """A stand-in's directory under `parent`: its __main__.py and its mode file."""
+    d = os.path.join(parent, name)
+    os.makedirs(d)
+    with open(os.path.join(d, "__main__.py"), "w", encoding="utf-8") as f:
+        f.write(STANDIN_MAIN)
+    _set_mode(d, mode)
+    return d
+
+
+def _set_mode(d, mode):
+    with open(os.path.join(d, "mode"), "w", encoding="utf-8") as f:
+        f.write(mode)
+
+
+def _starts(d):
+    try:
+        with open(os.path.join(d, "starts"), encoding="utf-8") as f:
+            return [json.loads(line) for line in f if line.strip()]
+    except OSError:
+        return []
+
+
+def _port_of(url):
+    return int(url.split("//", 1)[1].split("/", 1)[0].rsplit(":", 1)[1])
+
+
+def _wait(predicate, seconds=20.0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return bool(predicate())
+
+
+def wl1_the_healer_starts_the_app_reads_its_death_backs_off_and_starts_it_again():
+    """WL-1 (FR-A3..A7, FR-A9, EC-8, EC-19: RTM-A1's story with nothing doubled). The install
+    is a temp virtual environment's python with argv[1] ".", so the healer starts
+    `<python> . --run-as-service` in the app's directory, in a transient unit of its own:
+      1. the app dies at once (exit 3): one start, a failed attempt whose outcome names the
+         exit status, within seconds, and a backoff;
+      2. inside the backoff nothing is started and the answer comes at once;
+      3. forced (doctor fix=True) the app is started again, now answering on LM Studio's
+         port: up, attempts reset, the app runs in the unit, outside this process's tree;
+      4. with the API answering, and with the app's process alive, nothing more is started.
+    The unit is IgorLM-test-..., stopped at the end with everything in it."""
+    stage = _stage()
+    unit = stage.unit("lmstudio")[:-len(".service")]
+    saved_unit, lmstudio.UNIT = lmstudio.UNIT, unit
+    apps = tempfile.mkdtemp(prefix="igorlm-launch-app-")
+    try:
+        app = _standin_dir(apps, "LM-Studio", "exit 3")
+        python = stage.venv_python()
+        location = {"path": python, "argv": [python, "."], "cwd": app}
+        with isolated() as state_dir, lmstudio_home({"app-install-location.json": location}):
+            journal = io.StringIO()
+            t0 = time.monotonic()
+            with contextlib.redirect_stderr(journal):
+                ok, detail = server._ensure_lmstudio()
+            took = time.monotonic() - t0
+            print(f"  1. a start that dies: {took:.1f} s -> {detail}")
+            assert ok is False and "exited with status 3" in detail, detail
+            assert "next attempt in 30s" in detail, detail
+            assert took < 15.0, f"an early death ends the wait at once, not after {took:.1f} s"
+            first = _starts(app)
+            assert len(first) == 1, first
+            assert first[0]["argv"] == ["--run-as-service"], first
+            assert os.path.samefile(first[0]["cwd"], app), first
+            st = _launch_state(state_dir)
+            assert st["attempts"] == 1 and "exited with status 3" in st["last_outcome"], st
+            assert unit in st["last_method"], st
+            assert "igorlm: lmstudio launch -> failed" in journal.getvalue(), journal.getvalue()
+            kept = service_control.kept_properties(unit)
+            assert kept.get("ExecMainStatus") == "3" and kept.get("ActiveState") == "failed", \
+                f"the ended unit stays readable: {kept}"
+            assert "the stand-in dies" in stage.log(unit + ".service"), "its output is kept"
+
+            t0 = time.monotonic()
+            ok, detail = server._ensure_lmstudio()
+            took = time.monotonic() - t0
+            print(f"  2. inside the backoff: {took:.2f} s -> {detail}")
+            assert ok is False and "backing off" in detail and took < 2.0, (detail, took)
+            assert len(_starts(app)) == 1, "nothing is started inside the backoff"
+
+            _set_mode(app, f"serve {_port_of(server.LMSTUDIO)}")
+            t0 = time.monotonic()
+            ok, detail = server._ensure_lmstudio(force=True)
+            took = time.monotonic() - t0
+            print(f"  3. forced, an app that answers: {took:.1f} s -> {detail}")
+            assert ok is True and detail.startswith("up after"), detail
+            second = _starts(app)
+            assert len(second) == 2, second
+            st = _launch_state(state_dir)
+            assert st["attempts"] == 0 and st["last_outcome"].startswith("up"), st
+            status = service_control.transient_status(unit)
+            assert status.active, status
+            assert hostprocs.parent(second[1]["pid"]) != os.getpid(), "not this process's child"
+            assert server._lmstudio_running() is True
+
+            ok, detail = server._ensure_lmstudio(force=True)
+            assert ok is True and "answers" in detail, detail
+            assert len(_starts(app)) == 2, "never a second app while one answers"
+
+            stopped = service_control.stop_units([unit + ".service"])
+            assert stopped.ok, stopped
+            assert _wait(lambda: not service_control.transient_status(unit).active), \
+                "the unit stops"
+            assert _wait(lambda: hostprocs.running_since(second[1]["pid"]) is None), \
+                "the app ends with its unit"
+            assert _wait(lambda: not server._url_ok(server.LMSTUDIO + "/models"), 10)
+    finally:
+        lmstudio.UNIT = saved_unit
+        service_control.stop_units([unit + ".service"])
+        shutil.rmtree(apps, ignore_errors=True)
+
+
+def wl2_the_healer_starts_the_balancers_unit_when_its_port_is_down():
+    """WL-2 (the healer's step 4, with nothing doubled): `_ensure_balancer()` with the
+    balancer's port closed starts the balancer's unit through service_control.start (a real
+    scheduled task, IgorLM-test-..., running a stand-in that answers /status on the
+    balancer's port) and is True once it answers; asked again it starts nothing; with a
+    unit that does not exist it is False within seconds and says the balancer did not come
+    up. The task is deleted at the end."""
+    stage = _stage()
+    import service_fixture as sf
+    from igorlm.hostos import services as hostservices
+    apps = tempfile.mkdtemp(prefix="igorlm-launch-bal-")
+    unit = stage.unit("balancer")
+    try:
+        bal = _standin_dir(apps, "balancer", f"serve {_port_of(server.BALANCER)}")
+        made = hostservices.register(hostservices.ServiceSpec(
+            unit=sf._test_name(unit), argv=(sys.executable, os.path.join(bal, "__main__.py")),
+            description="IgorLM test balancer stand-in (safe to delete)", at_logon=False,
+            restart="no"), service_dir=stage.services)
+        assert made.ok, made
+        with isolated(), stubbed(BALANCER_UNIT=unit):
+            assert server._url_ok(server._balancer_status_url()) is False
+            journal = io.StringIO()
+            t0 = time.monotonic()
+            with contextlib.redirect_stderr(journal):
+                assert server._ensure_balancer() is True, dict(server._stack_state)
+            took = time.monotonic() - t0
+            print(f"  the balancer's unit was started and answers after {took:.1f} s "
+                  f"({journal.getvalue().strip()})")
+            assert len(_starts(bal)) == 1, _starts(bal)
+            facts = service_control.unit_facts(unit)
+            assert facts.active and facts.main_pid == _starts(bal)[0]["pid"], facts
+            assert server._ensure_balancer() is True
+            assert len(_starts(bal)) == 1, "a balancer that answers is left alone"
+            assert service_control.stop_units([unit]).ok
+            assert _wait(lambda: not service_control.unit_facts(unit).active)
+            assert _wait(lambda: not server._url_ok(server._balancer_status_url()), 10)
+        with isolated(), stubbed(BALANCER_UNIT=stage.unit("no-such-balancer")):
+            t0 = time.monotonic()
+            with contextlib.redirect_stderr(io.StringIO()):
+                assert server._ensure_balancer() is False
+            assert time.monotonic() - t0 < 10.0
+            assert "balancer did not come up" in server._stack_state["detail"]
+    finally:
+        service_control.stop_units([unit])
+        shutil.rmtree(apps, ignore_errors=True)
+
+
+def wl3_without_a_desktop_session_the_app_is_refused_and_nothing_is_started():
+    """WL-3 (FR-A4, EC-6), on both systems. Doubles, each for a stated reason:
+    `hostsession.desktop` answers "no desktop" (a test process cannot be moved into a
+    service session or lose its display to show the real refusal), and `server._launcher_cmd`
+    records and runs nothing (RTM-A1's approved runner double: on Linux the user manager is
+    asked for its environment through it; elsewhere it is never called). The healer refuses
+    with the session's reason, counts the refusal as an attempt (so it backs off), and
+    starts nothing: no systemd-run, no supervisor."""
+    cmds = []
+
+    def launcher(argv, timeout):
+        cmds.append(list(argv))
+        return 0, ""
+
+    why = "this process runs in session 0 (a service, or a remote shell), which has no desktop"
+    saved = hostsession.desktop
+    hostsession.desktop = lambda env=None, x11_dir=None: (False, why)
+    try:
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as services:
+            _path, app = _standin_app(d)
+            with isolated() as state_dir, lmstudio_home({"app-install-location.json": app}), \
+                    stubbed(_launcher_cmd=launcher), env(IGORLM_SERVICE_DIR=services):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    ok, detail = server._ensure_lmstudio()
+                assert ok is False and "no graphical session" in detail and why in detail, detail
+                st = _launch_state(state_dir)
+                assert st["attempts"] == 1 and "refused" in st["last_outcome"], st
+                assert not any(c[:1] == ["systemd-run"] for c in cmds), cmds
+                assert os.listdir(services) == [], "no supervisor was started"
+                ok, detail = server._ensure_lmstudio()
+                assert ok is False and "backing off" in detail, detail
+    finally:
+        hostsession.desktop = saved
+    assert hostsession.interactive(1, "WinSta0")[0] is True
+    assert hostsession.interactive(0, "Service-0x0-3e7$")[0] is False, "a service session"
+    assert hostsession.interactive(2, "Service-0x0-1f$")[0] is False, "not the interactive one"
+    assert hostsession.interactive(None, "")[0] is False, "not known is not a desktop"
+
+
+def t_a11_a_kept_units_end_reads_the_same_from_either_service_manager():
+    """T-A8's reader over service_control.kept_properties()'s dict form, which is what the
+    healer's probe passes on both systems: systemd's own properties, and the ones the
+    Windows supervisor's state is translated into (kept_from_status): an exit code, a crash
+    status named, a supervisor that was ended, a unit still running, and no answer."""
+    out = lmstudio.unit_outcome
+    assert out(lmstudio.parse_env(UNIT_SEGV), 1.1) == ("dead", "signal SEGV after 1.1 s")
+    T = service_control.TransientStatus
+    kept = service_control.kept_from_status
+    ended = kept(T("u", loaded=True, load_state="loaded", state="failed", result="exit-code",
+                   exit_status=3))
+    assert out(ended, 2.0) == ("dead", "exited with status 3 after 2.0 s"), ended
+    clean = kept(T("u", loaded=True, load_state="loaded", state="inactive", result="success",
+                   exit_status=0))
+    assert out(clean, 3.0) == ("dead", "exited cleanly (quit?) after 3.0 s"), clean
+    lost = kept(T("u", loaded=True, load_state="loaded", state="failed", result="signal"))
+    assert out(lost, 1.0).state == "dead", lost
+    running = kept(T("u", loaded=True, load_state="loaded", active=True, state="active",
+                     result="success", exit_status=0))
+    assert out(running, 5.0).state == "running", running
+    gone = kept(T("u", load_state="not-found", state="inactive", result="success",
+                  exit_status=0))
+    assert out(gone, 2.0).state == "dead" and "collected" in out(gone, 2.0).text, gone
+    assert kept(T("u", error="unsupported")) == {} and out({}, 1.0).state == "unknown"
+    crashed = {"LoadState": "loaded", "ActiveState": "failed", "Result": "exit-code",
+               "ExecMainCode": "1", "ExecMainStatus": str(0xC0000005)}
+    text = out(crashed, 1.0).text
+    assert text.startswith(f"exited with status {0xC0000005}"), text
+    assert ("STATUS_ACCESS_VIOLATION" in text) == WINDOWS, "named where it is a crash status"
+
+
 TESTS = [rt_a1_the_launch_plan_never_starts_the_desktop_app_with_a_bare_server_start,
          rt_a2_the_user_managers_environment_has_a_session_and_the_daemons_has_none,
          rt_a3_lms_is_not_run_while_lm_studio_is_not_running,
@@ -773,16 +1097,31 @@ TESTS = [rt_a1_the_launch_plan_never_starts_the_desktop_app_with_a_bare_server_s
          rtm_a1_the_healer_launches_once_backs_off_fails_fast_and_force_launches_again,
          t26_a_live_hold_makes_the_healer_and_a1_launch_nothing_and_doctor_says_so,
          t_lmstudio_job_wiring_builds_its_ports_without_running_anything,
-         t_merge_m1_the_vision_reconcile_waits_while_lm_studio_is_held]
+         t_merge_m1_the_vision_reconcile_waits_while_lm_studio_is_held,
+         t_a11_a_kept_units_end_reads_the_same_from_either_service_manager,
+         wl3_without_a_desktop_session_the_app_is_refused_and_nothing_is_started,
+         wl1_the_healer_starts_the_app_reads_its_death_backs_off_and_starts_it_again,
+         wl2_the_healer_starts_the_balancers_unit_when_its_port_is_down]
 
 if __name__ == "__main__":
-    failed = 0
-    for t in TESTS:
+    failed = skipped = 0
+    try:
+        for t in TESTS:
+            try:
+                t()
+                print(f"PASS {t.__name__}")
+            except Skip as why:
+                skipped += 1
+                print(f"SKIP {t.__name__}: {why}")
+            except Exception as e:                       # report every failure, keep going
+                failed += 1
+                print(f"FAIL {t.__name__}: {type(e).__name__}: {e}")
+    finally:
         try:
-            t()
-            print(f"PASS {t.__name__}")
-        except Exception as e:                           # report every failure, keep going
+            _close_stage()
+        except AssertionError as e:
             failed += 1
-            print(f"FAIL {t.__name__}: {type(e).__name__}: {e}")
-    print(f"{len(TESTS) - failed}/{len(TESTS)} passed")
+            print(f"FAIL (cleanup): {e}")
+    ran = len(TESTS) - skipped
+    print(f"{ran - failed}/{ran} passed" + (f", {skipped} SKIPPED (see above)" if skipped else ""))
     sys.exit(1 if failed else 0)

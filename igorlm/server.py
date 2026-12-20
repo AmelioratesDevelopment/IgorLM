@@ -56,6 +56,7 @@ import base64
 import concurrent.futures
 import contextlib
 import contextvars
+import errno
 import functools
 import glob as globmod
 import hashlib
@@ -132,7 +133,9 @@ from igorlm import vision_ram          # may the own CPU vision engine start: ho
 from igorlm import profiles_api        # the model profiles' dashboard block (stdlib)
 from igorlm.credit import CREDIT       # the author credit, doctor's last line (D-8)
 from igorlm.hostos import files as hostfiles    # replacing a file a reader may hold open
+from igorlm.hostos import net as hostnet        # the bounded loopback probe (port_open)
 from igorlm.hostos import procs as hostprocs    # process facts and stops (Linux | Windows)
+from igorlm.hostos import session as hostsession    # is there a desktop to show a window in
 from igorlm.hostos import tools as hosttools    # external programs: names, bash, libraries
 
 BALANCER = os.environ.get("IGORLM_BALANCER", "http://127.0.0.1:1235/v1")
@@ -330,9 +333,14 @@ class _DeadlineConnection(http.client.HTTPConnection):
 
 class _DeadlineHTTPHandler(urllib.request.HTTPHandler):
     """urllib's HTTP handler, unchanged for every request except one carrying a `deadline`
-    attribute (a _SocketDeadline), whose socket is handed to it. Same bytes on the wire."""
+    attribute (a _SocketDeadline), whose socket is handed to it, and one marked `local_probe`
+    (_open_local: an "is it up" read of a local service), which is refused at once when its
+    loopback port accepts no connection (_loopback_closed). Same bytes on the wire."""
 
     def http_open(self, req):
+        if getattr(req, "local_probe", False) and _loopback_closed(req.full_url):
+            raise urllib.error.URLError(ConnectionRefusedError(
+                errno.ECONNREFUSED, "Connection refused (nothing listens on this local port)"))
         deadline = getattr(req, "deadline", None)
         if deadline is None:
             return super().http_open(req)
@@ -4005,9 +4013,36 @@ def _autoload_load_keys(model):
     return engine["model_key"], engine.get("gpu")
 
 
+def _loopback_closed(url):
+    """Whether `url` names a port of THIS machine that accepts no connection now
+    (hostnet.port_open, bounded at a quarter second: a refused loopback connect costs 2 s on
+    Windows, and the healer asks "is it up" at every step). False for every other host and
+    for a URL with no readable port: those are asked the usual way, with the caller's own
+    timeout."""
+    if not _lmstudio.is_loopback_url(url):
+        return False
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        return False
+    return not hostnet.port_open(port, parts.hostname)
+
+
+def _open_local(url, timeout):
+    """_OPENER.open(url) for an "is it up" read of a local service (LM Studio's API, the
+    balancer's /status). The request is marked `local_probe`, so the opener's handler
+    (_DeadlineHTTPHandler) raises URLError at once for a closed loopback port, as the refused
+    connect itself would after 2 s on Windows; an open one, and any other host, is read
+    exactly as before, so a healthy answer needs what it always needed."""
+    req = urllib.request.Request(url)
+    req.local_probe = True
+    return _OPENER.open(req, timeout=timeout)
+
+
 def _url_ok(url, timeout=3):
     try:
-        with _OPENER.open(urllib.request.Request(url), timeout=timeout):
+        with _open_local(url, timeout):
             return True
     except Exception:
         return False
@@ -4107,7 +4142,7 @@ def _chat_load_settings(engine=_UNSET):
         engine = _autoload_engine()
     engine = engine or {"name": "local", "ctx": 0, "parallel": 1}
     try:
-        with _OPENER.open(urllib.request.Request(_balancer_status_url()), timeout=3) as r:
+        with _open_local(_balancer_status_url(), 3) as r:
             for b in json.load(r).get("backends", []):
                 if b.get("name") == engine["name"]:
                     ctx = b.get("configured_context_budget") or b.get("context_budget")
@@ -4505,10 +4540,10 @@ def _ensure_balancer():
     """Step 4: start the balancer's unit if :1235 is down. True iff it answers."""
     if _url_ok(_balancer_status_url()):
         return True
-    _set_stack_state("starting-balancer", f"systemctl --user start {BALANCER_UNIT}")
+    _set_stack_state("starting-balancer", service_control.start_text(BALANCER_UNIT))
     try:
-        subprocess.run(["systemctl", "--user", "start", BALANCER_UNIT], timeout=30)
-    except Exception:
+        service_control.start(BALANCER_UNIT)        # systemd | Task Scheduler; result unused:
+    except Exception:                               # the answer on :1235 below is the test
         pass
     time.sleep(2)
     if not _url_ok(_balancer_status_url()):
@@ -4528,7 +4563,7 @@ def _await_balancer_healthy():
 def _balancer_has_healthy():
     """True iff the balancer's /status lists at least one healthy backend."""
     try:
-        with _OPENER.open(urllib.request.Request(_balancer_status_url()), timeout=3) as r:
+        with _open_local(_balancer_status_url(), 3) as r:
             return any(b.get("healthy") for b in json.load(r).get("backends", []))
     except Exception:
         return False
@@ -4749,7 +4784,9 @@ def _clear_stale_lock_enabled():
 
 def _launcher_cmd(argv, timeout):
     """The launcher's runner for systemd-run and systemctl (bounded; (rc, output), never
-    raises). One seam, so the healer's wiring is testable without starting anything."""
+    raises). One seam, so the healer's wiring is testable without starting anything. It is
+    also the runner service_control's launch calls go through (show_environment,
+    run_transient, kept_properties); on Windows those run no command, so it is not called."""
     return _run_capped(list(argv), timeout)
 
 
@@ -4891,8 +4928,9 @@ def _ensure_lmstudio_locked(force):
     if plan in _lmstudio.OWNER_PLANS:
         why = _owner_plan_text(facts, plan)
     if plan == "launch-app":
-        rc, text = _launcher_cmd(["systemctl", "--user", "show-environment"], 5)
-        session_ok, why, method = _lmstudio.choose_method(rc, text, os.environ)
+        rc, text = service_control.show_environment(run=_launcher_cmd)
+        session_ok, why, method = _lmstudio.choose_method(rc, text, os.environ,
+                                                          session=hostsession.desktop)
         if not session_ok:
             plan = "refuse:no graphical session"
     if plan == "none":
@@ -4916,9 +4954,9 @@ def _launch_label(plan, method):
         return "lms daemon up"
     if plan == "owner-start":
         return " ".join(_owner.owner_start_argv(_lmstudio_role().owner) or ["owner start"])
-    if method == "direct":
+    if method == _lmstudio.DIRECT:
         return "direct start (no systemd user manager)"
-    return f"systemd-run --user --unit={_lmstudio.UNIT}"
+    return service_control.transient_text(_lmstudio.UNIT)
 
 
 def _maybe_clear_stale_lock(home, state, stale):
@@ -5042,7 +5080,8 @@ def _launch_daemon_up():
 
 
 def _unit_probe(unit, elapsed):
-    """The launched unit's state now (unit_outcome); "unknown" when systemctl fails."""
+    """The launched unit's state now (unit_outcome); "unknown" when its manager (systemctl
+    on Linux) does not answer."""
     return _lmstudio.unit_outcome(_lmstudio.unit_show(unit, run=_launcher_cmd), elapsed)
 
 
@@ -5055,26 +5094,30 @@ def _spawn_lmstudio_direct(inst):
         with open(logpath, "ab") as logf:
             return subprocess.Popen(_lmstudio.direct_argv(inst), cwd=inst["cwd"],
                                     stdin=subprocess.DEVNULL, stdout=logf,
-                                    stderr=subprocess.STDOUT, start_new_session=True), None
+                                    stderr=subprocess.STDOUT,
+                                    **hostprocs.detached_kwargs()), None
     except OSError as e:
         return None, f"direct start failed: {e}"
 
 
 def _launch_app(inst, method):
-    """FR-A4: the desktop app as the transient unit (reset-failed first, so the previous
-    attempt's failed unit does not block the name), or EC-20's direct start."""
+    """FR-A4: the desktop app as the transient unit, kept after it ends so an early death
+    stays readable (service_control.run_transient(collect=False): on Linux reset-failed
+    first, so the previous attempt's failed unit does not block the name, then
+    _lmstudio.launch_argv(); on Windows a supervisor of its own outside the daemon's Job
+    Object), or EC-20's direct start."""
     t0 = time.monotonic()
-    if method == "direct":
+    if method == _lmstudio.DIRECT:
         proc, why = _spawn_lmstudio_direct(inst)
         if proc is None:
             return False, why
         return _await_lmstudio(t0, lambda el: _lmstudio.popen_outcome(proc.poll(), el))
-    unit = f"{_lmstudio.UNIT}.service"
-    _launcher_cmd(["systemctl", "--user", "reset-failed", unit], 5)       # rc ignored
-    rc, out = _launcher_cmd(_lmstudio.launch_argv(inst), 15)
-    if rc != 0:
-        return False, f"systemd-run failed (rc={rc}): {out.strip()[-200:]}"
-    return _await_lmstudio(t0, lambda el: _unit_probe(unit, el))
+    started = service_control.run_transient(
+        _lmstudio.UNIT, _lmstudio.direct_argv(inst), log_path=None,
+        description=_lmstudio.DESCRIPTION, cwd=inst["cwd"], collect=False, run=_launcher_cmd)
+    if not started.ok:
+        return False, started.message
+    return _await_lmstudio(t0, lambda el: _unit_probe(_lmstudio.UNIT, el))
 
 
 def _lmstudio_doctor_line(api_up, n_ids, error):
@@ -5090,7 +5133,9 @@ def _lmstudio_doctor_line(api_up, n_ids, error):
                                   "error": error, "plan": plan,
                                   "kind": facts.kind, "pid": pid, "state": state, "now": now,
                                   "home": home, "lms": LMS_BIN, "held": facts.held,
-                                  "owner": facts.owner or "", "owner_text": owner_text})
+                                  "owner": facts.owner or "", "owner_text": owner_text,
+                                  "launch_how": service_control.transient_text(_lmstudio.UNIT),
+                                  "launch_log": service_control.log_text(_lmstudio.UNIT)})
 
 
 def _read_capped(rawfile, budget=None, *, model_key):
@@ -9371,8 +9416,7 @@ def _doctor_migrated_head():
     if unavailable:
         mline += f"  ⚠ unavailable without more config: {', '.join(unavailable)}"
     try:
-        req = urllib.request.Request(_balancer_status_url())
-        with _OPENER.open(req, timeout=4) as r:
+        with _open_local(_balancer_status_url(), 4) as r:
             d = json.load(r)
         bal_up = True
         lines.append(_doctor_balancer_up_line(d.get("backends", [])))
@@ -9416,7 +9460,7 @@ def _doctor_balancer_down_line(exc):
 def _doctor_balancer_status():
     """(the balancer's /status payload or None, doctor's balancer line)."""
     try:
-        with _OPENER.open(urllib.request.Request(_balancer_status_url()), timeout=4) as r:
+        with _open_local(_balancer_status_url(), 4) as r:
             status = json.load(r)
         return status, _doctor_balancer_up_line(status.get("backends", []))
     except Exception as e:
@@ -9577,7 +9621,7 @@ def _bind_doctor_line() -> str:
 def _doctor_lmstudio():
     """(LM Studio's API answers, doctor's `lm studio` line)."""
     try:
-        with _OPENER.open(urllib.request.Request(LMSTUDIO + "/models"), timeout=4) as r:
+        with _open_local(LMSTUDIO + "/models", 4) as r:
             ids = [m.get("id") for m in json.load(r).get("data", [])]
         return True, _lmstudio_doctor_line(True, len(ids), "")
     except Exception as e:
@@ -10322,7 +10366,7 @@ def _lmstudio_inflight():
     try:
         engines = backends.effective(mode=backends.MIGRATION_DEFAULT_MODE).engines
         local = {e["name"] for e in engines if _lmstudio.is_loopback_url(e["url"])}
-        with _OPENER.open(urllib.request.Request(_balancer_status_url()), timeout=3) as r:
+        with _open_local(_balancer_status_url(), 3) as r:
             rows = json.load(r).get("backends") or []
         return sum(int(row.get("inflight") or 0) for row in rows if row.get("name") in local)
     except urllib.error.URLError as e:
@@ -10747,10 +10791,11 @@ def _bench_session_ports():
 
 def _lmstudio_job_ports():
     """The LM Studio management job's ports (feature_lmstudio_management Phase 2), late-bound
-    like the setup ports (the launcher is chosen once, here). Long verbs run in a transient user
-    unit where systemd is (D-M9), in a process group elsewhere; the restart sequence quits
-    through the dashboard's Power, launches through the healer and kicks its stack
-    resolution."""
+    like the setup ports (the launcher is chosen once, here). Long verbs run in a transient
+    unit of the service manager where there is one (D-M9: a systemd user unit on Linux, a
+    supervised run on Windows), in a process tree of the daemon's elsewhere; the restart
+    sequence quits through the dashboard's Power, launches through the healer and kicks its
+    stack resolution."""
     launcher = (lmstudio_jobs.TransientLauncher() if service_control.unsupported_reason() is None
                 else lmstudio_jobs.LocalLauncher())
     return lmstudio_jobs.Ports(
@@ -10806,8 +10851,8 @@ def _stop_own_at_exit() -> None:
 def _shutdown_cleanup() -> shutdown.Cleanup:
     """The best-effort steps of an exit (FR-7): the history-scan child (Phase 6 L4), a running
     clew build (NFR-6 of the clew-build plan, which atexit never met on SIGTERM), and the own
-    vision engine. Under systemd the unit's cgroup kill reaches them too; a daemon run by hand
-    has only this."""
+    vision engine. Under its service manager the unit's stop reaches them too (systemd's
+    cgroup kill; the supervisor's Job Object on Windows); a daemon run by hand has only this."""
     # a short join, so both scan children (scheduled and on-demand) are killed within budget
     return shutdown.Cleanup((("history scan", functools.partial(history_scan.stop, timeout=0.1)),
                              ("clew build", _build_stop_at_exit),
@@ -10818,7 +10863,8 @@ def _shutdown_cleanup() -> shutdown.Cleanup:
 def _serve_http(host: str, port: int) -> None:
     """Serve MCP over stateless streamable HTTP, as server.run("streamable-http", ...) does
     (the same app from mcp's public streamable_http_app, the same uvicorn settings), on a
-    uvicorn server whose exit after SIGTERM is bounded (shutdown.BoundedServer, NFR-1)."""
+    uvicorn server whose exit after a stop signal (SIGTERM; CTRL_BREAK on Windows:
+    shutdown.stop_signals()) is bounded (shutdown.BoundedServer, NFR-1)."""
     import anyio
     import uvicorn
     app = server.streamable_http_app(stateless_http=True, host=host)
