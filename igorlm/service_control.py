@@ -917,6 +917,7 @@ CONTROL_VERBS = ("start", "stop", "restart")
 CONTROL_TIMEOUT_S = 120.0      # a waited stop: the unit's own stop timeout, then the kill
 SETTLE_S = 30.0                # Windows: how long a queued stop or restart may take
 SETTLE_POLL_S = 0.05
+SETTLE_READS = 10              # how often a state file that cannot be read is read again
 FOLLOW_TAIL_LINES = 10         # what `journalctl -f` shows before it follows
 FOLLOW_POLL_S = 0.25
 MISSING_TOOL = 127             # a shell's exit code for a command that is not there
@@ -977,22 +978,44 @@ def enabled_text(unit: str, *, platform: str | None = None) -> str:
     return unsupported_reason(platform) or _said(is_enabled_argv(unit), SHOW_TIMEOUT_S)
 
 
-def _settled(unit: str, verb: str, before: tuple) -> bool:
-    """Whether the task `unit` has done what `verb` asked: down for a stop; for a restart,
-    running a main process other than the one it had (`before`: its pid and start)."""
-    facts = hostservices.facts(unit)
+def _task_view(unit: str):
+    """The supervisor's own account of the task `unit` right now (hostservices.supervise's
+    view of its state file). A file that could not be read this instant (the supervisor was
+    just replacing it) reads as "no record": found is False, which is never an answer."""
+    supervise = hostservices.supervise
+    return supervise.view(supervise.read(hostservices.directory(),
+                                         hostservices.task_name(unit)))
+
+
+def _settled(unit: str, verb: str, before: tuple | None) -> bool:
+    """Whether the task `unit` has done what `verb` asked. A stop: its record says the
+    supervisor has gone (a record must be there: "no record" is a read that failed, since
+    the stop was heard by a supervisor that keeps one). A restart: its command runs as a
+    main process other than the one it had (`before`: that one's pid and start, or None
+    when it could not be read)."""
+    view = _task_view(unit)
     if verb == "stop":
-        return not facts.active and facts.state in hostservices.supervise.FINAL_STATES
-    return facts.active and facts.main_pid is not None and \
-        (facts.main_pid, facts.started) != before
+        return view.found and not view.live
+    return view.live and view.state == hostservices.supervise.ACTIVE and bool(view.main_pid) \
+        and (view.main_pid, view.since) != before
+
+
+def _running_main(unit: str) -> tuple | None:
+    """(pid, start) of the main process the task `unit` runs now, or None when it runs none
+    (read a few times: one read may fall on the moment the state file is replaced)."""
+    for _ in range(SETTLE_READS):
+        view = _task_view(unit)
+        if view.found:
+            return (view.main_pid, view.since) if view.live and view.main_pid else None
+        time.sleep(SETTLE_POLL_S)
+    return None
 
 
 def _control_task(verb: str, unit: str) -> hostservices.Result:
     """One task's start, stop or restart, waited for (SETTLE_S at most)."""
     if verb == "start":
         return hostservices.start(unit)
-    facts = hostservices.facts(unit)
-    before = (facts.main_pid, facts.started)
+    before = _running_main(unit)
     result = hostservices.stop(unit) if verb == "stop" else hostservices.restart(unit)
     if not result.ok or result.message != hostservices.QUEUED:
         return result

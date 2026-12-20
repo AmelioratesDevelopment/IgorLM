@@ -18,7 +18,11 @@ Pinned, through this system's launcher of the real command:
   * U-4  `register` retires the project-scope and user-scope entries and adds the http one;
   * U-5  `uninstall` outside skip mode stops and removes the daemon's unit, the balancer's
          and the report refresh timer's, in that order, unregisters from Claude Code, and
-         afterwards the units are gone.
+         afterwards the units are gone;
+  * U-6  a supervisor's state file that is being replaced still reads as a record
+         (igorlm/hostos/supervise.py read). On Windows such a read is refused about once in
+         two hundred, and "no record" used to be the answer: `igorlmctl stop` then returned
+         while the unit was still stopping (found by the case below, 1 run in 4).
 
 How each system is driven:
 
@@ -275,12 +279,44 @@ def u_tasks_the_whole_life_of_a_unit_through_igorlmctl():
         stage.close()
 
 
+def u6_a_state_file_being_replaced_still_reads_as_a_record():
+    import threading
+    from igorlm.hostos import files as hostfiles
+    from igorlm.hostos import supervise
+    with tempfile.TemporaryDirectory(prefix="igorlm-units-") as folder:
+        path, done = supervise.state_path(folder, "replaced"), threading.Event()
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"state": "active", "n": -1}, f)
+
+        def replace_it():
+            n = 0
+            while not done.is_set():
+                with open(path + ".tmp", "w", encoding="utf-8") as f:
+                    json.dump({"state": "active", "n": n}, f)
+                hostfiles.replace(path + ".tmp", path)
+                n += 1
+        writer = threading.Thread(target=replace_it)
+        writer.start()
+        try:
+            reads = lost = 0
+            end = time.monotonic() + 2.0
+            while time.monotonic() < end:
+                reads += 1
+                lost += supervise.read(folder, "replaced") is None
+        finally:
+            done.set()
+            writer.join(30)
+        assert reads > 100 and lost == 0, f"{lost} of {reads} reads found no record"
+        assert supervise.read(folder, "never-written") is None, "a missing file is no record"
+
+
 TESTS = [u1_status_prints_the_managers_words_and_the_registration,
          u2_start_stop_restart_act_on_the_daemon_unit_and_show_the_status,
          u3_logs_follows_the_units_journal,
          u4_register_retires_the_old_entries_and_adds_the_http_one,
          u5_uninstall_outside_skip_mode_retires_the_units_in_order,
-         u_tasks_the_whole_life_of_a_unit_through_igorlmctl]
+         u_tasks_the_whole_life_of_a_unit_through_igorlmctl,
+         u6_a_state_file_being_replaced_still_reads_as_a_record]
 
 if __name__ == "__main__":
     fx.run(TESTS)
