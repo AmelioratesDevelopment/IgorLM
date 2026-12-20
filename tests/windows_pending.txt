@@ -19,7 +19,6 @@ test_bench_regrade
 test_bench_run
 test_bench_session
 test_bench_settings_gate
-test_bench_shared
 test_bench_stage
 test_catalog   # three cases left: they spawn /usr/bin/python3 (t_09, t_09b, t_28)
 test_catalog_api
@@ -58,8 +57,6 @@ test_index_rebuild
 test_install_check
 test_install_probe
 test_install_release
-test_keeper
-test_keeper_lease
 test_launch
 test_launch_entry
 test_launch_execute
@@ -68,7 +65,6 @@ test_ledger_telemetry   # passes since run_and_digest and search work here, but 
 test_lmstudio_api
 test_lmstudio_jobs
 test_lmstudio_launch
-test_lmstudio_owner
 test_lmstudio_power
 test_locate_tool
 test_model_profiles
@@ -96,7 +92,6 @@ test_settings_tabs
 test_settings_tui_pty
 test_setup_actions
 test_setup_api
-test_setup_check_keeper   # one case left: keeper.keeper_alive() reads /proc (rt_08)
 test_setup_cli
 test_setup_verify_chat
 test_statefile

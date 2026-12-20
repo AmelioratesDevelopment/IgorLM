@@ -9919,18 +9919,6 @@ def _keeper_hold():
 _KEEPER_LEASE = None
 
 
-# keeper_lease reads the lease and ack files through os.O_NOFOLLOW (never through a symlink),
-# which only Linux has: until keeper_lease is ported, a system without it cannot read them.
-# The server then says so (a handshake that is not live; a lease "not written: <this>")
-# instead of failing inside keeper_lease with an AttributeError.
-LEASE_UNREADABLE = "the keeper lease files cannot be read on this system yet"
-
-
-def _lease_files_readable():
-    """Whether keeper_lease can read its files on this system (see LEASE_UNREADABLE)."""
-    return hasattr(os, "O_NOFOLLOW")
-
-
 def _lease_handshake(lease, record=False, tick=None):
     """(live, why not) of the keeper lease's handshake (FR-K26): the keeper's own Writer in
     this process (its claim and last write), else the lease and ack files. One ack read.
@@ -9944,8 +9932,6 @@ def _lease_handshake(lease, record=False, tick=None):
         return writer.handshake(now, record=record, tick=tick)
     if _keeper_unwired():
         return False, keeper_lease.UNWIRED
-    if not _lease_files_readable():
-        return False, LEASE_UNREADABLE
     path = keeper_lease.lease_path(lease, os.environ, hostprocs.me())
     return keeper_lease.file_handshake(lease, path, hostprocs.me(), now)
 
@@ -10117,8 +10103,6 @@ def _keeper_lease_now(cfg, now):
     error = _KEEPER_LEASE.error if _KEEPER_LEASE is not None else ""
     if _keeper_unwired():
         error = keeper_lease.UNWIRED
-    if not _lease_files_readable():
-        return keeper_lease.lease_view((None, LEASE_UNREADABLE), None, cfg, now, error), path
     ack, _why = keeper_lease.read_ack(cfg.ack_file, hostprocs.me(), now)
     return keeper_lease.lease_view(keeper_lease.read_lease(path, hostprocs.me()), ack, cfg, now,
                                    error), path
@@ -10147,8 +10131,8 @@ def _keeper_lines(preview, always=False, running=None, window=True):
     off line there too, worded by keeper.eligible. `preview` computes the load text when no
     tick recorded it (doctor and the status route; Home reads files only: the state, lease,
     ack and window files). Whether a keeper runs is `running` (the daemon's own thread, for
-    its route) or else the state file's start record checked in /proc (keeper.keeper_alive:
-    doctor in its own process, Home), never inferred from eligibility."""
+    its route) or else the state file's start record checked against the process it names
+    (keeper.keeper_alive: doctor in its own process, Home), never inferred from eligibility."""
     now = time.time()
     windows = _keeper_window_lines(now) if window else []
     ok, why, role, owner = _keeper_eligibility()

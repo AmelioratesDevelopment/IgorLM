@@ -260,3 +260,125 @@ else:
     def shown(path):
         """`path` as IgorLM prints it in an answer: as it is."""
         return path
+# ---- what the keeper lease needs (igorlm/keeper_lease.py) --------------------------------
+#
+#   open_nofollow(path)   a read-only, binary descriptor on the file that is AT `path`, never
+#                         on what a link there points to, opened without waiting: a FIFO or a
+#                         device at `path` opens at once (the caller refuses it by its type
+#                         before reading). Raises OSError: FileNotFoundError when nothing is
+#                         there, and an error naming the link when `path` is one.
+#   opened_owner(fd)      the identity of the owner of the open file `fd`, or None: owner()
+#                         for a file that is already open, so the answer is about the very
+#                         file that will be read (a path can be swapped between two calls)
+#   runtime_dir(me, env)  the directory, private to the user `me`, under which the keeper
+#                         lease's `igorlm/` directory lives when nothing else is configured.
+#                         IgorLM never creates it.
+#
+# Never through a link. Linux: O_NOFOLLOW (a symbolic link as the last part of the path is an
+# error), with O_NONBLOCK (a FIFO without a writer does not block the open) and O_CLOEXEC.
+# Windows: the path is opened with FILE_FLAG_OPEN_REPARSE_POINT, which opens a link itself
+# and not its target, and the open is refused when what was opened is a reparse point: a
+# symbolic link, a junction, a mount point, or any other (a cloud placeholder). Opening never
+# waits there; a pipe or a device at the path is handed back like a FIFO on Linux. The file is
+# opened sharing reading, writing and deleting, so while it is open another program can still
+# write it, rename it away or delete it (measured). What Windows does not allow on any open
+# file is renaming ANOTHER file over it: that fails with "access denied" until the descriptor
+# is closed, so a caller holds it for one short read, and a writer that replaces the file
+# tries again for a moment, as igorlm.hostos.files.replace does.
+#
+# The runtime directory. Linux: $XDG_RUNTIME_DIR's default, /run/user/<uid>, which the
+# system creates at login with mode 0700 and keeps in memory: it is gone after a reboot.
+# Windows has no such directory. IgorLM's state lives under the user profile there, so the
+# answer is <profile>\.local\state, the parent of IgorLM's state directory: private by the
+# profile's access list (the user, SYSTEM and administrators), and on disk, so a file in it
+# is still there after a reboot.
+import errno  # noqa: E402  (used by this appended part only)
+
+if WINDOWS:
+    import msvcrt
+
+    _GENERIC_READ = 0x80000000
+    _OPEN_REPARSE_POINT = 0x00200000     # FILE_FLAG_OPEN_REPARSE_POINT
+    _ATTRIBUTE_REPARSE_POINT = 0x0400    # FILE_ATTRIBUTE_REPARSE_POINT
+    _FILE_TYPE_DISK = 1
+
+    class _FileInformation(ctypes.Structure):
+        _fields_ = [("dwFileAttributes", wintypes.DWORD),
+                    ("ftCreationTime", wintypes.FILETIME),
+                    ("ftLastAccessTime", wintypes.FILETIME),
+                    ("ftLastWriteTime", wintypes.FILETIME),
+                    ("dwVolumeSerialNumber", wintypes.DWORD),
+                    ("nFileSizeHigh", wintypes.DWORD), ("nFileSizeLow", wintypes.DWORD),
+                    ("nNumberOfLinks", wintypes.DWORD),
+                    ("nFileIndexHigh", wintypes.DWORD), ("nFileIndexLow", wintypes.DWORD)]
+
+    _k32.GetFileType.argtypes = (wintypes.HANDLE,)
+    _k32.GetFileType.restype = wintypes.DWORD
+    _k32.GetFileInformationByHandle.argtypes = (wintypes.HANDLE,
+                                                ctypes.POINTER(_FileInformation))
+    _adv.GetSecurityInfo.argtypes = (
+        wintypes.HANDLE, ctypes.c_int, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p),
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p))
+    _adv.GetSecurityInfo.restype = wintypes.DWORD
+
+    def open_nofollow(path):
+        """A read-only binary descriptor on the file at `path` itself. Raises OSError."""
+        handle = _k32.CreateFileW(str(path), _GENERIC_READ, _SHARE_ALL, None, _OPEN_EXISTING,
+                                  _OPEN_REPARSE_POINT, None)
+        if handle is None or handle == _INVALID_HANDLE:
+            error = ctypes.WinError(ctypes.get_last_error())
+            error.filename = str(path)
+            raise error
+        try:
+            info = _FileInformation()
+            if _k32.GetFileType(handle) == _FILE_TYPE_DISK and (
+                    not _k32.GetFileInformationByHandle(handle, ctypes.byref(info))
+                    or info.dwFileAttributes & _ATTRIBUTE_REPARSE_POINT):
+                raise OSError(errno.ELOOP, "it is a link (a reparse point), and links are "
+                                           "not followed", str(path))
+            return msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+        except BaseException:
+            _k32.CloseHandle(handle)
+            raise
+
+    def opened_owner(fd):
+        """The identity (a SID string) of the owner of the open file `fd`, or None."""
+        try:
+            handle = msvcrt.get_osfhandle(fd)
+        except OSError:
+            return None
+        sid, descriptor = ctypes.c_void_p(), ctypes.c_void_p()
+        if _adv.GetSecurityInfo(handle, _SE_FILE_OBJECT, _OWNER_INFORMATION, ctypes.byref(sid),
+                                None, None, None, ctypes.byref(descriptor)) != 0:
+            return None
+        try:
+            text = wintypes.LPWSTR()
+            if not sid or not _adv.ConvertSidToStringSidW(sid, ctypes.byref(text)):
+                return None
+            try:
+                return text.value
+            finally:
+                _k32.LocalFree(text)
+        finally:
+            _k32.LocalFree(descriptor)
+
+    def runtime_dir(me, env):
+        """<the user profile>\\.local\\state. `env` is the environment to read the profile
+        from (USERPROFILE); without it, this process's own home."""
+        home = env.get("USERPROFILE") or os.path.expanduser("~")
+        return os.path.join(home, ".local", "state")
+else:
+    def open_nofollow(path):
+        """A read-only binary descriptor on the file at `path` itself. Raises OSError."""
+        return os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+
+    def opened_owner(fd):
+        """The identity (the numeric uid) of the owner of the open file `fd`, or None."""
+        try:
+            return os.fstat(fd).st_uid
+        except OSError:
+            return None
+
+    def runtime_dir(me, env):
+        """/run/user/<uid>: where the system puts a user's runtime directory."""
+        return f"/run/user/{me}"
