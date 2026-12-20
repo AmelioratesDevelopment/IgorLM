@@ -25,8 +25,9 @@ user does, through the launcher of the system it runs on:
                              variable that names a place under the home, the services
                              switched off, nothing opened on the desktop, throwaway unit
                              names; `more` overrides (None removes a variable)
-    link(home, target)       make the user's igorlmctl link under `home` name `target`, by
-                             the mechanism of this system; returns the link's path
+    link(home, target)       make the user's igorlmctl entry under `home` stand for `target`
+                             (a tree's bin/igorlmctl), by the mechanism of this system;
+                             returns the entry's path
     help_text()              what `igorlmctl --help` prints, read from SOURCE's own text
 
 SAFETY. `igorlmctl` changes a machine (uninstall, update, start, stop, register). A suite
@@ -178,11 +179,12 @@ def env(home, path=None, **more):
 
 
 def link(home, target):
-    """Make the user's igorlmctl link under `home` name `target` (the text as given), by
-    this system's mechanism (a symlink | a `.cmd` link). Returns the link's path."""
+    """Make the user's igorlmctl entry under `home` stand for `target` (the text as given),
+    by this system's mechanism (a symlink | a launcher script), as the installer writes it.
+    Returns the entry's path."""
     from igorlm import ctl_link
-    path = ctl_link.path(home)
-    launchers.write_link(path, target)
+    path = ctl_link.link_path(home)
+    launchers.link_write(path, target)
     return path
 
 

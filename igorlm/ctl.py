@@ -250,7 +250,6 @@ RELEASE_FILE = "RELEASE.json"
 GIT_KIND, RELEASE_KIND, UNKNOWN_KIND = "git", "release", "unknown: "
 SKIP_ENV = "IGORLM_SKIP_SERVICES"
 INSTALLER, TEST_RUNNER = "install.sh", "run-tests.sh"
-REPO_MARK = "__REPO__"                          # the app entry template's placeholder
 ENTRY_TEMPLATE = ("assets", "igorlm.desktop.in")
 REPORT_UNITS = ("igorlm-report.service", "igorlm-report.timer")     # the installer's step 8b
 REPORT_TIMER, REPORT_SERVICE = "igorlm-report.timer", "igorlm-report.service"
@@ -1291,7 +1290,7 @@ def do_launcher(tree):
         log(f"missing {template}: the app launcher was left as it is")
         return 1
     try:
-        launchers.write_entry(path, text, {REPO_MARK: tree.repo})
+        launchers.write_entry(path, text, tree.repo)
     except OSError:
         log(f"could not write {path}: the app launcher was left as it is")
         return 1
@@ -1412,12 +1411,13 @@ def uninstall_report_timer(tree):
 
 
 def uninstall_ctl_link(tree):
-    """Remove the user's igorlmctl link when it is this install's (igorlm/ctl_link.py ours():
-    its text is this root's launcher, or it resolves to this tree's), so a later install from
-    elsewhere finds no stale link (bug_release_install_fresh_findings FR-7). A link to
-    anything else, a regular file or a copy is kept and named."""
+    """Remove the user's igorlmctl entry when it is this install's (igorlm/ctl_link.py ours():
+    its text is this root's bin/igorlmctl, or it leads to this tree's), so a later install
+    from elsewhere finds no stale link (bug_release_install_fresh_findings FR-7). A link to
+    anything else, a regular file or a copy is kept and named. What the installer wrote
+    beside the entry for the same target (Windows: its `sh` twin) goes with it."""
     from igorlm import ctl_link
-    link = ctl_link.path(tree.home)
+    link = ctl_link.link_path(tree.home)
     if not os.path.lexists(link):
         log(f"no ~/.local/bin/{os.path.basename(link)} to remove")
         return
@@ -1428,6 +1428,9 @@ def uninstall_ctl_link(tree):
         else:
             log(f"kept {link} — a regular file, not this install's link")
     elif remove_file(link):
+        for twin in launchers.link_twins(link):
+            if launchers.link_text(twin) == was:
+                remove_file(twin)
         log(f"removed the igorlmctl link ({link} -> {was})")
     else:
         log(f"⚠ could not remove {link} — delete it by hand")
@@ -1505,7 +1508,7 @@ def do_uninstall(tree):
                 remove_file(path)
         remove_file(entry)
         uninstall_report_timer(tree)
-        service_control.reload_manager()
+        service_control.reload_units()
         claude = claude_cli()
         if claude:
             run([claude, "mcp", "remove", "igorlm", "-s", "user"], quiet=True)
