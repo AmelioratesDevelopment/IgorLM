@@ -25,6 +25,16 @@ doubled: the daemon is the real igorlm/server.py (`--transport http`) in its own
 the routes, the guard, dashboard_api and service_control are the real code. The test checks that
 PATH resolves `systemctl` to the fake before any daemon starts.
 
+On Windows the units are real and there is no stand-in (tests/unit_fixture.py): the daemon is
+the main process of a real supervisor and the balancer's unit runs a stand-in that only sleeps,
+both under unit names of this suite's own. What can be read there is what happened, not the
+calls: after the 202 each unit's supervisor was asked for exactly one stop, both units are down
+and their processes are gone (rt1w). The ORDER of the two requests is not observable from
+outside (each supervisor notes its own, a millisecond apart), and no call is killed by its own
+stop there; the order itself is service_control.stop_units()'s one rule for both systems, which
+the Linux cases here and tests/test_service_control.py (RT-6, and WS-4 from inside a real unit
+on Windows) pin.
+
 HERMETIC: balancer_stage.stage() points HOME and the config files into a throwaway directory;
 LM Studio, the balancer and the vision port are closed ports; no `lms` exists and
 IGORLM_LMSTUDIO_HOME is an empty staged directory, so Quit finds no LM Studio; each daemon
@@ -49,12 +59,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
+import bench_fixture as fx  # noqa: E402
 
 FILES = st.stage("igorlm-stop-order-")
 FILES.write_toml(st.toml_engine("local", st.closed_url(), "test-local-model"))
 _NOWHERE = os.path.join(tempfile.gettempdir(), "no-such-dir-igorlm-stop-order")
-DAEMON_UNIT = "igorlm-test-rt1.service"
-BALANCER_UNIT = "igorlm-test-rt1-balancer.service"
+import unit_fixture as uf  # noqa: E402  (after stage(): the units are made in the staged home)
+
+UNITS = uf.Units("rt1") if uf.TASKS else None      # Windows: real units of this suite's own
+DAEMON_UNIT = UNITS.daemon_unit if UNITS else "igorlm-test-rt1.service"
+BALANCER_UNIT = UNITS.balancer_unit if UNITS else "igorlm-test-rt1-balancer.service"
 START_WAIT_S = 60
 EXIT_WAIT_S = 15
 STOPS_WAIT_S = 5.0
@@ -215,6 +229,8 @@ def stop_all():
         end(p)
     for d in (FAKE_DIR, os.environ["IGORLM_LMSTUDIO_HOME"]):
         shutil.rmtree(d, ignore_errors=True)
+    if UNITS:
+        UNITS.close()
 
 
 def wait_for_stops(n):
@@ -226,6 +242,8 @@ def wait_for_stops(n):
 
 
 def _assert_balancer_first_and_own_unit_last(path):
+    if not uf.SYSTEMD:
+        raise fx.Skip(uf.NOT_SYSTEMD)
     install_fake()
     p = start_daemon()
     try:
@@ -248,8 +266,55 @@ def rt1_stop_everything_queues_the_balancer_first_and_the_daemon_unit_last():
     _assert_balancer_first_and_own_unit_last("/settings/api/stop-all")
 
 
+# ---- RT-1 on real units (Windows) --------------------------------------------------------------
+def _answering():
+    deadline = time.monotonic() + START_WAIT_S
+    while time.monotonic() < deadline:
+        assert UNITS.active(DAEMON_UNIT), f"the staged daemon ended:\n{UNITS.log(DAEMON_UNIT)}"
+        try:
+            if request("GET", "/settings/api/home")[0] == 200:
+                return
+        except OSError:
+            pass
+        time.sleep(0.2)
+    raise AssertionError(f"the staged daemon did not answer within {START_WAIT_S} s")
+
+
+def _assert_both_units_are_stopped(path):
+    if not uf.TASKS:
+        raise fx.Skip(uf.NOT_HERE)
+    balancer = UNITS.sleeper(BALANCER_UNIT)
+    daemon = UNITS.daemon(PORT)
+    try:
+        _answering()
+        status, body = request("POST", path, tok=token(), body=b"{}")
+        assert status == 202, (path, status, body[:300])
+        assert UNITS.asked(BALANCER_UNIT) == [] == UNITS.asked(DAEMON_UNIT), \
+            "nothing is asked of a unit before the 202 has reached the client"
+        assert UNITS.down(BALANCER_UNIT, DAEMON_UNIT, seconds=EXIT_WAIT_S), \
+            (path, UNITS.notes(BALANCER_UNIT), UNITS.notes(DAEMON_UNIT))
+        assert UNITS.asked(BALANCER_UNIT) == ["stop"], (path, UNITS.notes(BALANCER_UNIT))
+        assert UNITS.asked(DAEMON_UNIT) == ["stop"], (path, UNITS.notes(DAEMON_UNIT))
+        assert UNITS.gone(balancer, daemon), "every process of both units has ended"
+        time.sleep(1.5)                      # Restart=always must not bring a stopped unit back
+        assert not UNITS.active(DAEMON_UNIT) and len(UNITS.started(DAEMON_UNIT)) == 1, \
+            UNITS.notes(DAEMON_UNIT)
+    finally:
+        UNITS.stop()
+
+
+def rt1w_stop_stops_the_balancers_unit_and_the_daemons_own():
+    _assert_both_units_are_stopped("/settings/api/stop")
+
+
+def rt1w_stop_everything_stops_the_balancers_unit_and_the_daemons_own():
+    _assert_both_units_are_stopped("/settings/api/stop-all")
+
+
 TESTS = [rt1_stop_queues_the_balancer_first_and_the_daemon_unit_last,
-         rt1_stop_everything_queues_the_balancer_first_and_the_daemon_unit_last]
+         rt1_stop_everything_queues_the_balancer_first_and_the_daemon_unit_last,
+         rt1w_stop_stops_the_balancers_unit_and_the_daemons_own,
+         rt1w_stop_everything_stops_the_balancers_unit_and_the_daemons_own]
 
 if __name__ == "__main__":
-    st.run(TESTS, cleanup=(stop_all,))
+    fx.run(TESTS, cleanup=(stop_all,))
