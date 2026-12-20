@@ -161,6 +161,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from igorlm import backends
+from igorlm.hostos import net as hostnet        # the bounded loopback probe (loopback_down)
 from igorlm.upstream_errors import model_unavailable
 
 # ONE opener for everything this module sends (Task 2.3): the upstream completion, the
@@ -553,10 +554,23 @@ def _note_reach(url, reachable):
         _reach[url] = (reachable, _clock())
 
 
+def _refuse_if_down(url):
+    """Raise the URLError of a refused connection when `url` is a loopback port that accepts
+    none (hostnet.loopback_down, the host layer's one answer to "is this local service
+    down": about a millisecond on both systems). Windows spends two seconds refusing a
+    closed loopback port, longer than SAVED_PROBE_TIMEOUT, so without this a stopped LM
+    Studio read there as a timeout (`reachable: null`), never as refused, the start waited
+    two seconds per probe, and so did every request sent to it. Any other address is left
+    to the request."""
+    if hostnet.loopback_down(url):
+        raise urllib.error.URLError(hostnet.refusal())
+
+
 def _fetch_live(url, timeout):
     """`url`'s live readings, or None when it cannot be read (keep the last known). Every
     probe also records the URL's reachability (_note_reach)."""
     try:
+        _refuse_if_down(url)
         with _OPENER.open(f"{url}/api/v0/models", timeout=timeout) as r:
             doc = json.load(r)
     except _PROBE_ERRORS as exc:
@@ -1028,6 +1042,7 @@ def _cooling_cause(name, now=None):
 
 def probe(b, timeout=4):
     try:
+        _refuse_if_down(b["url"])
         with _OPENER.open(f"{b['url']}/v1/models", timeout=timeout) as r:
             ids = [m.get("id") for m in json.load(r).get("data", [])]
             return b["model"] in ids
@@ -1322,6 +1337,7 @@ class Handler(BaseHTTPRequestHandler):
 
         failed, cause, found = False, None, False
         try:
+            _refuse_if_down(backend["url"])        # a stopped local engine: refused at once
             with _OPENER.open(req, timeout=None) as up:
                 found = True                       # the engine answered with its model
                 self._stream(up, served, spec)
