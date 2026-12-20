@@ -9,6 +9,14 @@ it starts) and asserts the same thing on both. Pinned:
   * program() finds a program a test installed in a directory and starts it; a file that is
     no program there (no execute bit on Linux, no program extension on Windows) is not one;
     exe_name() is the name program() looks for,
+  * is_program() is the system's own answer, on every Python: for each of a dozen real files
+    (a plain file, scripts with and without what the system starts them by, the extension in
+    other letter cases, files the shell opens but no process start runs, a directory) it
+    says "program" exactly when starting the file by its path starts a process,
+  * on_path() looks in the folders PATH names and nowhere else: a program lying in the
+    current directory is not found by name (Python 3.11's shutil.which finds it on Windows,
+    3.13's does not), a path to a file that is no program is not one (3.11's takes any
+    existing file there), and what it finds starts,
   * bash() is a real bash on THIS machine's file system (it sees a temp file by the path
     Python gave it, which the WSL launcher a bare `bash` means on Windows would not),
     $IGORLM_BASH overrides it, and a wrong $IGORLM_BASH is "no bash", never another one,
@@ -131,6 +139,85 @@ def a_file_that_cannot_be_started_is_no_program():
         os.mkdir(os.path.join(d, "sub"))
         os.mkdir(os.path.join(d, "sub", tools.exe_name("lms")))
         assert tools.program(os.path.join(d, "sub"), "lms") is None, "a directory is no program"
+
+
+def _starts(path):
+    """Whether the system starts `path` as a program (the process is created; what it then
+    does is not judged)."""
+    try:
+        subprocess.run([path], stdin=subprocess.DEVNULL, capture_output=True, timeout=WAIT_S)
+    except OSError:
+        return False
+    return True
+
+
+def _candidate(directory, name, kind, exec_bit):
+    """A real file `name`: a script with a `#!` line (kind "script"), or a one-line batch
+    file ("batch"), with or without the execute bit (which only Linux has)."""
+    path = os.path.join(directory, name)
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write("@exit /b 0\r\n" if kind == "batch" else f"#!{sys.executable}\npass\n")
+    os.chmod(path, 0o755 if exec_bit else 0o644)
+    return path
+
+
+def is_program_is_the_systems_own_answer():
+    """A file is a program exactly when the system starts it by its path. Linux goes by the
+    execute bit, Windows by the extension in any letter case, and neither by anything
+    else: not by os.access (True for every file on Windows), not by %PATHEXT% (which lists
+    `.vbs`, `.js` and often `.py`: files a process start refuses), not by the Python
+    version. Each candidate is really started to learn the system's answer."""
+    with tempfile.TemporaryDirectory() as d:
+        files = [_candidate(d, name, kind, exec_bit) for name, kind, exec_bit in (
+            ("plain", "script", False), ("runs-by-its-bit", "script", True),
+            ("notes.txt", "script", True), ("tool.cmd", "batch", False),
+            ("Tool2.BAT", "batch", False), ("tool3.CmD", "batch", False),
+            ("script.vbs", "script", False), ("script.js", "script", False),
+            ("mod.py", "script", False), ("data.json", "script", False))]
+        os.makedirs(os.path.join(d, "folder.exe"))
+        files += [os.path.join(d, "folder.exe"), os.path.join(d, "absent.exe"),
+                  standin.program(d, "fake-tool", "pass\n"), sys.executable]
+        answers = {os.path.basename(p): tools.is_program(p) for p in files}
+        for path in files:
+            assert tools.is_program(path) == _starts(path), (path, answers)
+        assert answers[os.path.basename(sys.executable)] is True, answers
+        assert answers["plain"] is False and answers["folder.exe"] is False, answers
+        assert sorted(set(answers.values())) == [False, True], answers
+        # program() is is_program() of the file it names: also for a name given in full.
+        installed = tools.program(d, "fake-tool")
+        assert installed and tools.is_program(installed), installed
+        assert tools.program(d, os.path.basename(installed)) == installed
+        assert tools.program(d, "plain") is None and tools.program(d, "folder") is None
+
+
+def on_path_looks_in_the_folders_path_names_and_nowhere_else():
+    """A program is found by name in the first PATH folder that holds one, and it starts.
+    A program lying in the current directory, which PATH does not name, is not found; a
+    path instead of a name is that file only when it is a program."""
+    with tempfile.TemporaryDirectory() as d:
+        bin_dir, here, empty = (os.path.join(d, n) for n in ("bin", "here", "empty"))
+        for folder in (bin_dir, here, empty):
+            os.makedirs(folder)
+        on_it = standin.program(bin_dir, "path-tool", "print('path-tool ran')\n")
+        standin.program(here, "cwd-tool", "print('cwd-tool ran')\n")
+        plain = _candidate(here, "plain-tool", "script", False)
+        env = {"PATH": os.pathsep.join([empty, bin_dir])}
+        cwd = os.getcwd()
+        os.chdir(here)
+        try:
+            found = tools.on_path("path-tool", env)
+            assert found == on_it, (found, on_it)
+            r = subprocess.run([found], capture_output=True, text=True, timeout=WAIT_S)
+            assert (r.returncode, r.stdout.strip()) == (0, "path-tool ran"), r
+            assert tools.on_path("cwd-tool", env) is None, "the current directory is not PATH"
+            assert tools.find("cwd-tool", env) is None
+            assert tools.on_path("plain-tool", {"PATH": here}) is None, "no program by that name"
+            assert tools.on_path("no-such-tool", env) is None
+            assert tools.on_path(on_it, env) == on_it, "a path to a program is that program"
+            assert tools.on_path(plain, env) is None, "a path to a plain file is no program"
+            assert tools.on_path(os.path.join(here, "absent"), env) is None
+        finally:
+            os.chdir(cwd)
 
 
 def exe_name_is_the_name_program_looks_for():
@@ -499,6 +586,8 @@ def a_detached_child_outlives_the_process_that_started_it():
 
 TESTS = [a_program_is_found_by_name_and_started_by_path,
          a_file_that_cannot_be_started_is_no_program,
+         is_program_is_the_systems_own_answer,
+         on_path_looks_in_the_folders_path_names_and_nowhere_else,
          exe_name_is_the_name_program_looks_for,
          bash_is_a_real_bash_on_this_machines_file_system,
          igorlm_bash_overrides_and_a_wrong_one_is_no_bash,

@@ -2,8 +2,13 @@ r"""External programs IgorLM starts: what they are called on this system, where 
 where they find their libraries.
 
   exe_name(name)             the file name of the program `name` ("lms" | "lms.exe")
+  is_program(path)           whether the file `path` is a program this system can start: THE
+                             answer, wherever a program is checked by its path
   program(directory, name)   the program `name` inside `directory` as this system would start
                              it, or None when there is none this user can start
+  on_path(name)              the program `name` in the first folder of PATH that holds one
+                             (a path instead of a name: that file, when it is a program);
+                             None when there is none
   find(name)                 a Unix tool (grep, rg, ...) by name: on PATH, and on Windows also
                              among the tools Git for Windows installs; None when absent
   bash()                     the bash that runs IgorLM's shell scripts, or None
@@ -18,8 +23,21 @@ where they find their libraries.
   unix_env(env)              `env` with a UTF-8 locale for a Unix tool that has none
 
 Programs. Linux starts a file with the execute bit, under its bare name. Windows starts a file
-by its extension: `name.exe`, or a `name.cmd` / `name.bat` script (the order Windows itself
-tries), and has no execute bit, so "can be started" is "is such a file".
+by its extension, whatever its letter case, and has no execute bit: `name.exe` and `name.com`
+run as they are, a `name.cmd` / `name.bat` script runs in the command interpreter, and no
+other file starts at all, so "can be started" is "is a file with one of these extensions".
+That is the rule here on every Python, and it is deliberately not Python's own:
+  * os.access(path, X_OK) is True for every existing file on Windows, a text file included;
+  * shutil.which answers differently by version: given a path, Python 3.11 takes any existing
+    file and 3.12+ only one with an extension from %PATHEXT%; given a name, 3.11 looks in the
+    current directory first and 3.13 (on Windows 11) does not;
+  * %PATHEXT% lists what the shell opens, not what a process start runs: a `.vbs`, `.js` or
+    `.py` file is "found" by shutil.which on both versions and then refused by the system
+    ("%1 is not a valid Win32 application", measured 2026-12-20 on Python 3.11.9 and 3.13.3).
+on_path() looks in the folders PATH names. On Windows that is all it looks in: an empty entry
+and the current directory never count, so a `git.cmd` lying in a project IgorLM was started in
+is never run for git. On Linux it is shutil.which, as before: the exec bit decides there on
+every version.
 
 bash. On Linux, `bash` on PATH. On Windows a bare `bash` is the WSL launcher in System32:
 another machine's shell and file system. IgorLM's scripts run in Git for Windows' bash
@@ -48,7 +66,8 @@ import shutil
 from igorlm.hostos import WINDOWS
 
 BASH_ENV = "IGORLM_BASH"
-_PROGRAM_EXTS = (".exe", ".cmd", ".bat")       # what Windows starts, in the order it tries
+# What Windows starts as a program, in the order a name is tried in one folder.
+_PROGRAM_EXTS = (".exe", ".cmd", ".bat", ".com")
 _LIBRARY = re.compile(r"(?:lib)?(?P<stem>[\w.+-]+?)(?:\.so(?:\.[\d.]+)?|\.dll)", re.I)
 
 
@@ -70,7 +89,7 @@ def _git_bash(root):
 
 def _git_roots(env):
     """Folders that may hold Git for Windows, most trusted first (duplicates are harmless)."""
-    git = shutil.which("git", path=env.get("PATH"))
+    git = on_path("git", env)
     if git:                                    # <root>\cmd\git.exe, or <root>\mingw64\bin\git.exe
         folder = os.path.dirname(os.path.realpath(git))
         for _ in range(3):
@@ -134,13 +153,39 @@ if WINDOWS:
         program extension is left alone)."""
         return name if name.lower().endswith(_PROGRAM_EXTS) else name + ".exe"
 
+    def is_program(path):
+        """Whether `path` is a file Windows starts as a program: an existing file whose
+        extension, in any letter case, is `.exe`, `.com`, `.cmd` or `.bat`."""
+        return os.path.splitext(path)[1].lower() in _PROGRAM_EXTS and os.path.isfile(path)
+
     def program(directory, name):
         """The program `name` inside `directory` as Windows would start it (`name.exe`,
-        else a `name.cmd` or `name.bat` script), or None when there is none."""
+        else a `name.cmd` or `name.bat` script, else `name.com`), or None when there is
+        none. A name given with its program extension (`doxygen.exe`) is that file."""
+        if os.path.splitext(name)[1].lower() in _PROGRAM_EXTS:
+            path = os.path.join(directory, name)
+            return path if os.path.isfile(path) else None
         for ext in _PROGRAM_EXTS:
             path = os.path.join(directory, name + ext)
             if os.path.isfile(path):
                 return path
+        return None
+
+    def on_path(name, env=None):
+        """The program `name` in the first folder of `env`'s PATH that holds one (this
+        process's PATH when `env` names none), or None. Only the folders PATH names: an
+        empty entry, a `.` entry and the current directory never count. A path instead of a name is
+        that file, when it is a program."""
+        env = os.environ if env is None else env
+        if os.path.dirname(name):
+            return name if is_program(name) else None
+        path = env.get("PATH")
+        if path is None:
+            path = os.environ.get("PATH", "")
+        for folder in path.split(os.pathsep):
+            found = program(folder, name) if folder not in ("", os.curdir) else None
+            if found:
+                return found
         return None
 
     def bash(env=None):
@@ -153,8 +198,8 @@ if WINDOWS:
             found = _git_bash(root)
             if found:
                 return found
-        on_path = shutil.which("bash", path=env.get("PATH"))
-        return on_path if on_path and not _is_launcher(on_path, env) else None
+        found = on_path("bash", env)
+        return found if found and not _is_launcher(found, env) else None
 
     def find(name, env=None):
         """The Unix tool `name` (grep, rg, ...): on PATH, else among the tools Git for
@@ -163,9 +208,9 @@ if WINDOWS:
         env = os.environ if env is None else env
         if name == "bash":
             return bash(env)
-        on_path = shutil.which(name, path=env.get("PATH"))
-        if on_path:
-            return on_path
+        found = on_path(name, env)
+        if found:
+            return found
         shell = bash(env)
         if shell:                              # <root>\bin\bash.exe -> <root>\usr\bin\<name>.exe
             root = os.path.dirname(os.path.dirname(shell))
@@ -201,10 +246,21 @@ else:
         """The file name of the program `name`: the name itself."""
         return name
 
+    def is_program(path):
+        """Whether `path` is a file this user may execute (the exec bit)."""
+        return os.path.isfile(path) and os.access(path, os.X_OK)
+
     def program(directory, name):
         """The program `name` inside `directory` (a file this user may execute), or None."""
         path = os.path.join(directory, name)
-        return path if os.path.isfile(path) and os.access(path, os.X_OK) else None
+        return path if is_program(path) else None
+
+    def on_path(name, env=None):
+        """The program `name` on `env`'s PATH (this process's when `env` names none), or
+        None: shutil.which, whose answer on Linux is the exec bit on every Python. A path
+        instead of a name is that file, when this user may execute it."""
+        env = os.environ if env is None else env
+        return shutil.which(name, path=env.get("PATH"))
 
     def bash(env=None):
         """The bash that runs IgorLM's shell scripts: $IGORLM_BASH when set, else `bash` on
@@ -212,14 +268,14 @@ else:
         env = os.environ if env is None else env
         if env.get(BASH_ENV):
             return env[BASH_ENV] if os.path.isfile(env[BASH_ENV]) else None
-        return shutil.which("bash", path=env.get("PATH"))
+        return on_path("bash", env)
 
     def find(name, env=None):
         """The Unix tool `name` (grep, rg, ...) on PATH, or None. `bash` is bash()."""
         env = os.environ if env is None else env
         if name == "bash":
             return bash(env)
-        return shutil.which(name, path=env.get("PATH"))
+        return on_path(name, env)
 
     def library_env(env, directory):
         """A copy of `env` with LD_LIBRARY_PATH = `directory`, where the loader looks for a

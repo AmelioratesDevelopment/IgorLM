@@ -40,7 +40,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import sys
 from collections.abc import Mapping
 
@@ -482,18 +481,18 @@ def _not_ready(code: str, what: str, exe: str = "") -> Doxygen:
 
 
 def _resolve_doxygen(doxygen: str, path: str | None) -> str:
-    """The executable `doxygen` names, or ''. A path is taken as given. A name is looked
-    for in the directories PATH names and nowhere else: an empty entry means the current
-    directory to a shell, and Windows searches the current directory before PATH unasked;
-    a `doxygen` lying there must never be found, let alone run."""
+    """The executable `doxygen` names, or ''. A path is that file when it is a program
+    this system can start (hosttools.is_program: the one answer, on every Python). A name
+    is looked for in the directories PATH names and nowhere else (hosttools.program in
+    each): an empty entry means the current directory to a shell, and Windows searches the
+    current directory before PATH unasked; a `doxygen` lying there must never be found,
+    let alone run."""
     if os.path.dirname(doxygen):            # a path, not a name: PATH does not apply
-        return shutil.which(doxygen) or ""
+        return doxygen if hosttools.is_program(doxygen) else ""
     if path is None:
         path = os.environ.get("PATH", os.defpath)
     for folder in (p for p in path.split(os.pathsep) if p):
         found = hosttools.program(folder, doxygen)
-        if not found and os.path.splitext(doxygen)[1]:      # `doxygen.exe`, named in full
-            found = shutil.which(os.path.join(folder, doxygen))
         if found:
             return found
     return ""
@@ -1367,11 +1366,8 @@ def find_clew_mcp(env: Mapping[str, str] | None = None) -> str:
     home = env.get("HOME") or env.get("USERPROFILE") or os.path.expanduser("~")
     folder = os.path.join(home, ".local", "bin")
     default = os.path.join(folder, hosttools.exe_name(CLEW_MCP_NAME))
-    found = hosttools.program(folder, CLEW_MCP_NAME)
-    if not found:
-        found = shutil.which(CLEW_MCP_NAME, path=env.get("PATH", os.defpath))
-        # ... named as hosttools names a program (which() answers `clew-mcp.EXE` on Windows)
-        found = found and (hosttools.program(os.path.dirname(found), CLEW_MCP_NAME) or found)
+    found = hosttools.program(folder, CLEW_MCP_NAME) or hosttools.on_path(
+        CLEW_MCP_NAME, {"PATH": env.get("PATH", os.defpath)})
     return found or default
 
 
@@ -1445,7 +1441,7 @@ def _asked_version(python: str) -> str | None:
     """The fallback: clew's own interpreter asked, isolated (-I), for its clew-trace
     version. Only an executable whose name is a python is ever run, bounded."""
     if not (python and _PYTHON_NAME.fullmatch(os.path.basename(python))
-            and os.access(python, os.X_OK)):
+            and hosttools.is_program(python)):
         return None
     got = _probe([python, "-I", "-c", _ASK_VERSION])
     if got is None or got[0] != 0:

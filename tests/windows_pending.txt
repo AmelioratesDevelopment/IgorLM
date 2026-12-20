@@ -62,7 +62,6 @@ test_ledger_stats
 test_ledger_telemetry   # passes since run_and_digest and search work here, but 1 run of 6 was 29/30
 test_lmstudio_api
 test_lmstudio_power
-test_locate_tool
 test_model_profiles
 test_model_select
 test_model_selection
