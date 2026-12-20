@@ -15,8 +15,9 @@ igorlm/scan_cadence.py owns both. Pinned here:
           read); the default path is $HOME/.claude/settings.json under the CURRENT $HOME; and
           the Off warning names the days and why history is lost.
 
-HERMETIC: HOME points into a throwaway directory before igorlm is imported, so the default
-settings path is a staged one; every settings.json read here is a staged file. Nothing is
+HERMETIC: the home (HOME, and USERPROFILE where the system names it there: Python's `~` reads
+that one on Windows) points into a throwaway directory before igorlm is imported, so the
+default settings path is a staged one; every settings.json read here is a staged file. Nothing is
 mocked (RULE 5): real files only.
 
 Run: python3 tests/test_scan_cadence.py
@@ -30,9 +31,12 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import bench_fixture  # noqa: E402  home_vars: every variable that names the home here
 _SANDBOX = tempfile.mkdtemp(prefix="igorlm-scan-cadence-")
-os.environ["HOME"] = os.path.join(_SANDBOX, "home")
-os.makedirs(os.environ["HOME"])
+HOME = os.path.join(_SANDBOX, "home")
+os.environ.update(bench_fixture.home_vars(HOME))
+os.makedirs(HOME)
 ENV = "IGORLM_HISTORY_SCAN_EVERY"
 os.environ.pop(ENV, None)
 try:
@@ -51,7 +55,7 @@ def _state():
 
 def _put(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
         f.write(text)
 
 
@@ -137,7 +141,7 @@ def t60_stale_scales_with_the_interval_at_least_a_day():
 
 def t60_the_process_setting_lives_in_the_state_dir_under_home():
     s = sc.cadence_setting()
-    assert s.path == os.path.join(os.environ["HOME"], ".local", "state", "igorlm", sc.FILE)
+    assert s.path == os.path.join(HOME, ".local", "state", "igorlm", sc.FILE)
 
 
 # ---- T-62 (pure half): Claude Code's retention, read only ---------------------------------
@@ -180,28 +184,32 @@ def t62_the_settings_file_is_never_written():
     path = _claude_settings(json.dumps({"cleanupPeriodDays": 12}))
     os.utime(path, (1_700_000_000, 1_700_000_000))
     os.chmod(path, stat.S_IRUSR)                   # read-only: a write would fail loudly
-    with open(path, "rb") as f:
-        before = f.read()
-    for _ in range(3):
-        assert sc.retention(path).days == 12
-    with open(path, "rb") as f:
-        assert f.read() == before
-    st = os.stat(path)
-    assert st.st_mtime == 1_700_000_000 and stat.S_IMODE(st.st_mode) == stat.S_IRUSR, st
-    assert sorted(os.listdir(os.path.dirname(path))) == ["settings.json"], "no temp file left"
+    try:
+        mode = stat.S_IMODE(os.stat(path).st_mode)     # 0400; Windows shows its flag as 0444
+        assert not mode & stat.S_IWUSR, oct(mode)
+        with open(path, "rb") as f:
+            before = f.read()
+        for _ in range(3):
+            assert sc.retention(path).days == 12
+        with open(path, "rb") as f:
+            assert f.read() == before
+        st = os.stat(path)
+        assert st.st_mtime == 1_700_000_000 and stat.S_IMODE(st.st_mode) == mode, st
+        assert sorted(os.listdir(os.path.dirname(path))) == ["settings.json"], "no temp file"
+    finally:
+        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)    # Windows deletes no read-only file
 
 
 def t62_the_default_path_is_claude_settings_under_the_current_home():
-    home = os.environ["HOME"]
-    assert sc.claude_settings_path() == os.path.join(home, ".claude", "settings.json")
+    assert sc.claude_settings_path() == os.path.join(HOME, ".claude", "settings.json")
     other = os.path.join(_SANDBOX, "other-home")
     _put(os.path.join(other, ".claude", "settings.json"), json.dumps({"cleanupPeriodDays": 4}))
-    os.environ["HOME"] = other
+    os.environ.update(bench_fixture.home_vars(other))
     try:
         assert sc.claude_settings_path() == os.path.join(other, ".claude", "settings.json")
         assert sc.retention().days == 4, "the default path is read at call time"
     finally:
-        os.environ["HOME"] = home
+        os.environ.update(bench_fixture.home_vars(HOME))
 
 
 def t62_the_off_warning_names_the_days_and_the_loss():
