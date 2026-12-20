@@ -21,6 +21,7 @@ import json
 import os
 import shutil
 import socket
+import sys
 import tempfile
 import threading
 import time
@@ -81,7 +82,11 @@ def _replace(src, dst):
     """os.replace as IgorLM's own writers do it (igorlm.hostos.files.replace): the balancer
     under test reads these files in its own threads, and Windows refuses to replace a file
     for the instant in which it is open. Imported here, at the first write: a suite stages
-    its environment (stage()) before it imports anything of igorlm's."""
+    its environment (stage()) before it imports anything of igorlm's, and a suite that only
+    starts the balancer as a program never puts the repo root on its path at all."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if root not in sys.path:
+        sys.path.insert(0, root)
     from igorlm.hostos import files as hostfiles
     hostfiles.replace(src, dst)
 
