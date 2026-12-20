@@ -6,7 +6,7 @@
 files and logs, a small vision model reads the images, and Claude gets a short answer instead,
 cited by file and line where the source is a text file.</p>
 
-<p align="center"><kbd>Free and open source (MIT)</kbd> <kbd>Ubuntu</kbd>
+<p align="center"><kbd>Free and open source (MIT)</kbd> <kbd>Ubuntu</kbd> <kbd>Windows 11</kbd>
 <kbd>NVIDIA GPU with 16 GB+</kbd> <kbd>LM Studio</kbd></p>
 
 <p align="center"><img src="assets/igorlm-hero.svg" width="100%" alt="An animated example, not
@@ -75,7 +75,8 @@ which runs the model. [Architecture](#architecture) has the diagram.
 
 ## Install
 
-The first release supports Ubuntu with an NVIDIA GPU of 16 GB or more. You need
+IgorLM supports Ubuntu and Windows 11, with an NVIDIA GPU of 16 GB or more. This section is
+the Ubuntu install; [On Windows](#on-windows), below, is the same install there. You need
 [LM Studio](https://lmstudio.ai) with its `lms` command, Claude Code, Python 3.11 or newer as
 the system `python3` (Ubuntu 24.04 ships 3.12; 22.04 ships 3.10, which the installer refuses),
 `unzip` and `python3-venv`; [Prerequisites](#prerequisites) has the full list. The first
@@ -303,8 +304,8 @@ naming the approved chat model on this machine's LM Studio, installs and starts 
 `igorlm-balancer` and `igorlm` systemd user services, installs an app-grid launcher (and, on a headless host
 only, the Performance report's refresh timer, see below), registers the MCP
 server with Claude Code (user scope, every project), and — unless you pass `--no-hook` /
-`--no-doctrine` — registers four Claude Code hooks in `~/.claude/settings.json` (the Read,
-Bash and clew gates under `hooks.PreToolUse` and the subagent briefing under
+`--no-doctrine` — registers five Claude Code hooks in `~/.claude/settings.json` (the Read,
+Bash, PowerShell and clew gates under `hooks.PreToolUse` and the subagent briefing under
 `hooks.SubagentStart`) and appends the IgorLM doctrine
 to `~/.claude/CLAUDE.md` (see `docs/claude-instructions.md`). Both of those edits are
 additive — the hooks are appended to whatever those two hook lists already hold, and the
@@ -1328,7 +1329,10 @@ keep their `mcp__igorlm__*` names. Never use both ways at once: a plugin hook an
 hook in `settings.json` would both run. The mode keeps that from happening: in `settings`
 mode an installed plugin defers and says so at session start.
 
-**Linux (Ubuntu) only for now.** The plugin is not supported on Windows or macOS.
+**Linux (Ubuntu) and Windows.** On Windows prefer `settings` mode: the plugin's hooks are
+started through Git Bash there, which costs about 50 ms more on every gated call than the
+hooks `install.cmd` writes, and they do nothing where Git for Windows is not installed.
+macOS is not supported yet.
 
 ### Install with the Claude Code plugin
 
@@ -1428,7 +1432,7 @@ igorlmctl uninstall
 Stops and disables both the `igorlm` and `igorlm-balancer` systemd services,
 removes both unit files, the report refresh timer and its service (one you masked stays), the
 legacy tray autostart entry (`igorlm-tray.desktop`) and the app-grid launcher, and
-unregisters the MCP server from Claude Code. It also removes this checkout's four Claude Code
+unregisters the MCP server from Claude Code. It also removes this checkout's five Claude Code
 hooks from `~/.claude/settings.json` (backed up first), the install pointer, and the
 `~/.local/bin/igorlmctl` link when it points into this install (a link to anything else, or
 a regular file, is kept and named). A later `install.sh` from another place also replaces a
