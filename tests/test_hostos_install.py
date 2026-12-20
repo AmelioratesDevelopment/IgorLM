@@ -32,6 +32,7 @@ ends by checking that none is left. On Linux the units are files under a temp ho
 
 Run: python3 tests/test_hostos_install.py
 """
+import glob
 import os
 import secrets
 import subprocess
@@ -190,6 +191,11 @@ def h4_the_app_entry_is_current_only_for_its_tree_and_template():
     assert hostinstall.entry_current(path, template, tree), "what was just written is current"
     assert sorted(os.listdir(os.path.dirname(path))) == folder, \
         "asking whether the entry is current wrote beside it (a dry run asks too)"
+    probes = os.path.join(tempfile.gettempdir(), "igorlm-entry-*")
+    before = set(glob.glob(probes))
+    for _ in range(25):                     # the answer never depends on the probe's clean-up
+        assert hostinstall.entry_current(path, template, tree), "a current entry read as stale"
+    assert set(glob.glob(probes)) <= before, "asking left a temporary folder behind"
     assert not hostinstall.entry_foreign(path, tree)
     shows = hostinstall.entry_shows(path)
     assert any(ln.startswith("Exec=") and ("open" in ln or "igorlm.launch" in ln)

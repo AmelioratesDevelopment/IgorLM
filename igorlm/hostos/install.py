@@ -49,9 +49,11 @@ Stdlib only (ctypes on Windows): the installer runs on the system Python, before
 """
 import dataclasses
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 from igorlm import service_control as sc
 from igorlm.hostos import WINDOWS
@@ -329,6 +331,17 @@ if WINDOWS:
         except (OSError, AttributeError):
             pass
 
+    def _remove_folder(folder, tries=20, pause_s=0.05):
+        """Remove the temporary folder `folder` and what is in it. Something else on the
+        machine (a virus scanner, the shell's own indexer) may hold a file that was just
+        written for a moment, so a refused removal is tried again for a second; the answer
+        the caller computed never depends on it."""
+        for _ in range(tries):
+            shutil.rmtree(folder, ignore_errors=True)
+            if not os.path.lexists(folder):
+                return
+            time.sleep(pause_s)
+
     def entry_current(path, template_text, repo):
         """Whether the shortcut at `path` is what launchers.write_entry() writes for the
         tree `repo` from this template: the wanted one is written into a temporary folder,
@@ -337,13 +350,15 @@ if WINDOWS:
         have = launchers.read_entry(path)
         if have is None:
             return False
+        folder = tempfile.mkdtemp(prefix="igorlm-entry-")
         try:
-            with tempfile.TemporaryDirectory(prefix="igorlm-entry-") as folder:
-                probe = os.path.join(folder, os.path.basename(path))
-                launchers.write_entry(probe, template_text, repo)
-                want = launchers.read_entry(probe)
+            probe = os.path.join(folder, os.path.basename(path))
+            launchers.write_entry(probe, template_text, repo)
+            want = launchers.read_entry(probe)
         except OSError:
-            return False
+            want = None
+        finally:
+            _remove_folder(folder)
         keys = ("comment", "exec", "cwd", "icon")
         return want is not None and [have[k] for k in keys] == [want[k] for k in keys]
 
