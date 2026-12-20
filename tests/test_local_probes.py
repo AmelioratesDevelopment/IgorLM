@@ -25,9 +25,11 @@ closed itself.
 
 Run: python3 tests/test_local_probes.py
 """
+import atexit
 import http.server
 import json
 import os
+import shutil
 import socket
 import sys
 import tempfile
@@ -40,6 +42,7 @@ sys.path.insert(0, ROOT)
 # Hermetic before any igorlm import: no file of the user's is read, and the balancer and
 # the daemon are ports this suite controls.
 _STAGE = tempfile.mkdtemp(prefix="igorlm-local-probes-")
+atexit.register(shutil.rmtree, _STAGE, True)
 os.environ.update({"IGORLM_MODELS_FILE": os.path.join(_STAGE, "absent", "models.json"),
                    "IGORLM_BACKENDS": os.path.join(_STAGE, "absent", "backends.toml")})
 for _name in ("http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"):

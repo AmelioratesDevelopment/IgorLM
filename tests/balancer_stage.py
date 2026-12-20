@@ -65,19 +65,42 @@ class Files:
     def write_toml(self, text):
         with open(self.toml + ".tmp", "w") as f:
             f.write(text)
-        os.replace(self.toml + ".tmp", self.toml)
+        _replace(self.toml + ".tmp", self.toml)
 
     def write_models(self, doc):
         """Atomic, as statefile's write is: a reader sees the old file or the new one."""
         with open(self.models + ".tmp", "w") as f:
             json.dump(doc, f)
-        os.replace(self.models + ".tmp", self.models)
+        _replace(self.models + ".tmp", self.models)
 
     def remove_models(self):
+        remove(self.models)
+
+
+def _replace(src, dst):
+    """os.replace as IgorLM's own writers do it (igorlm.hostos.files.replace): the balancer
+    under test reads these files in its own threads, and Windows refuses to replace a file
+    for the instant in which it is open. Imported here, at the first write: a suite stages
+    its environment (stage()) before it imports anything of igorlm's."""
+    from igorlm.hostos import files as hostfiles
+    hostfiles.replace(src, dst)
+
+
+def remove(path, wait_s=5.0):
+    """Unlink `path` if it is there. A reader that has it open for an instant (the balancer
+    under test, finishing a reload in its own thread) is waited out: Windows does not remove
+    a file that is open."""
+    deadline = time.monotonic() + wait_s
+    while True:
         try:
-            os.unlink(self.models)
+            os.unlink(path)
+            return
         except FileNotFoundError:
-            pass
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
 
 
 def toml_engine(name, url, model=None, budget=32768, parallel=1, extra=EFFORT):

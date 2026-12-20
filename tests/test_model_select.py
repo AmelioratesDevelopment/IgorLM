@@ -112,34 +112,17 @@ def balancer(url):
         yield
 
 
-def _remove(path, wait_s=5.0):
-    """Unlink `path` if it is there. The in-process balancer may still be reading it (a
-    reload a test left to time out finishes in its own thread), and Windows does not remove
-    a file that is open: that refusal is waited out."""
-    deadline = time.monotonic() + wait_s
-    while True:
-        try:
-            os.unlink(path)
-            return
-        except FileNotFoundError:
-            return
-        except PermissionError:
-            if time.monotonic() >= deadline:
-                raise
-            time.sleep(0.05)
-
-
 @contextlib.contextmanager
 def clean_models():
     """No models.json (nor .bak) before and after; the in-process balancer back on the
     migrated tables afterwards."""
     for p in (FILES.models, FILES.models + ".bak"):
-        _remove(p)
+        st.remove(p)
     try:
         yield
     finally:
         for p in (FILES.models, FILES.models + ".bak"):
-            _remove(p)
+            st.remove(p)
         FILES.write_toml(TWO)
         bal.reload()
 
