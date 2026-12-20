@@ -49,6 +49,7 @@ _KIND_TEXT = {
     lmstudio_app.LLMSTER: "headless (llmster)",
     lmstudio_app.DESKTOP_DEB: "desktop app, installed as a .deb package (owned by root)",
     lmstudio_app.DESKTOP_APPIMAGE: "desktop app, an AppImage",
+    lmstudio_app.DESKTOP_SYSTEM: "desktop app, installed for every user of this machine",
     lmstudio_app.DESKTOP_OTHER: "desktop app, in a folder you own",
     lmstudio_app.UNKNOWN: "not known",
 }
@@ -276,7 +277,8 @@ def _guidance(kind: str, version: str | None) -> list[str]:
                 "To bring the package record up to date as well, download the .deb from "
                 f"{DOWNLOAD_PAGE} and run, in a terminal:", f"  sudo apt install ./{deb}",
                 "IgorLM never runs either for you: this install is owned by root.", restart]
-    if kind in (lmstudio_app.DESKTOP_APPIMAGE, lmstudio_app.DESKTOP_OTHER):
+    if kind in (lmstudio_app.DESKTOP_APPIMAGE, lmstudio_app.DESKTOP_SYSTEM,
+                lmstudio_app.DESKTOP_OTHER):
         return ["Update LM Studio from its in-app updater (in LM Studio: Settings, then check "
                 f"for updates), or download the new version from {DOWNLOAD_PAGE}.", restart]
     if kind == lmstudio_app.LLMSTER:

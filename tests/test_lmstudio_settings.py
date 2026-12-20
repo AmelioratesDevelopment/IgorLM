@@ -14,19 +14,26 @@ What is verified and what is not:
   * settings.json's jitModelTTL.ttlSeconds (3600 on the laptop) was logged by a grep, one
     level below the top under a parent key the grep did not show: it is found at any depth.
 
+  * The listening sockets are read through igorlm.hostos.net (the kernel's tables on Linux,
+    the IP Helper API on Windows); the Linux table's parser lives there too and is called
+    from there. t29e reads the real table for a port this test listens on, on either system.
+
 HERMETIC: temp LM Studio homes, /proc/net/tcp text written by the test (the kernel's format,
-with the laptop's two addresses). No test double, no /proc read, no LM Studio. Stdlib only.
+with the laptop's two addresses), and one loopback socket of the test's own. No test double,
+no LM Studio. Stdlib only.
 
 Run: python3 tests/test_lmstudio_settings.py (from the repo root)
 """
 import json
 import os
+import socket
 import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIXTURES = os.path.join(ROOT, "tests", "fixtures")
 sys.path.insert(0, ROOT)
+from igorlm.hostos import net as hostnet  # noqa: E402
 try:
     from igorlm import lmstudio_settings as ls  # noqa: E402
 except ImportError as _exc:                    # the red phase: every test fails on its own
@@ -68,13 +75,14 @@ def _home(d, config=None, settings=None):
 def t29a_the_listener_answers_local_network_with_the_laptops_addresses():
     """T-29 (FR-19), the recorded half: LISTEN rows on the API's port decide it."""
     laptop = _laptop()
-    before = ls.parse_listeners(HEADER + LOOPBACK_LISTEN + ESTABLISHED + OTHER_PORT, 1234)
-    after = ls.parse_listeners(HEADER + ANY_LISTEN + OTHER_PORT, 1234)
+    parse = hostnet.parse_listeners       # the Linux table's parser, in the host layer
+    before = parse(HEADER + LOOPBACK_LISTEN + ESTABLISHED + OTHER_PORT, 1234)
+    after = parse(HEADER + ANY_LISTEN + OTHER_PORT, 1234)
     assert before == [laptop["listen_before"]], before
     assert after == [laptop["listen_after"]], after
-    assert ls.parse_listeners(HEADER + TCP6_ANY, 1234) == ["[::]:1234"]
-    assert ls.parse_listeners(HEADER + TCP6_LOOP, 1234) == ["[::1]:1234"]
-    assert ls.parse_listeners("garbage\n  0: zz:zz 0 0A\n", 1234) == []
+    assert parse(HEADER + TCP6_ANY, 1234) == ["[::]:1234"]
+    assert parse(HEADER + TCP6_LOOP, 1234) == ["[::1]:1234"]
+    assert parse("garbage\n  0: zz:zz 0 0A\n", 1234) == []
     with tempfile.TemporaryDirectory() as d:
         home = _home(d)
         on = ls.server_settings(home, API, listen=after)
@@ -157,7 +165,31 @@ def ec4_no_config_file_means_not_known_as_today():
                                      "problem"}
 
 
+def t29e_the_real_listening_sockets_answer_on_this_system():
+    """S8's recorded half against the real system table, on Linux and on Windows alike: a
+    server listening on this machine's loopback address only reads "Serve on Local Network"
+    off, with the address it listens on; nothing listening on the port reads not known."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(1)
+    port = sock.getsockname()[1]
+    api = f"http://127.0.0.1:{port}/v1"
+    with tempfile.TemporaryDirectory() as d:
+        home = _home(d)
+        try:
+            assert ls.read_listeners(port) == [f"127.0.0.1:{port}"], ls.read_listeners(port)
+            up = ls.server_settings(home, api)
+            assert up.local_network is False and up.source == ls.SOURCE_LISTENER, up
+            assert up.listen == (f"127.0.0.1:{port}",), up
+        finally:
+            sock.close()
+        down = ls.server_settings(home, api)
+        assert down.local_network is None and down.listen == (), down
+        assert f"not listening on port {port}" in down.problem, down
+
+
 TESTS = [t29a_the_listener_answers_local_network_with_the_laptops_addresses,
+         t29e_the_real_listening_sockets_answer_on_this_system,
          t29v2_the_confirmed_jit_key_reads_the_laptops_file,
          t29b_the_config_file_is_read_only_through_confirmed_keys,
          t29c_the_jit_ttl_is_read_from_settings_json_at_any_depth,

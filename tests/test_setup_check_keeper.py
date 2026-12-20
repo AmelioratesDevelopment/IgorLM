@@ -10,8 +10,10 @@ the chat model loaded, and called JIT loading harmless where it races the keeper
 Pinned:
   * T-K29 (FR-K21, Task 5.1): `_bind_scope(addr, interfaces)` classifies a listen address as
     loopback, bridge, lan or all; a bridge counts only when no physical device sits under it
-    (a LAN bridge for virtual machines is the LAN). net_interfaces.read_interfaces() reads
-    /sys/class/net and /proc/net read-only, tested over temp-dir fixture trees. S8 is ok for a
+    (a LAN bridge for virtual machines is the LAN). net_interfaces.read_interfaces() is
+    igorlm.hostos.net.interfaces(): its Linux reader takes /sys/class/net and /proc/net as
+    arguments and is tested here over temp-dir fixture trees (on either system), and the
+    real machine's interfaces are read once and classified. S8 is ok for a
     loopback-and-bridge listener and keeps today's warning for anything else.
   * T-K30 (FR-K21, Task 5.2): S10 in the shared role warns when JIT is on and is ok when it is
     off; the own role keeps its texts exactly.
@@ -41,6 +43,7 @@ every function called is the real one.
 
 Run: python3 tests/test_setup_check_keeper.py
 """
+import ipaddress
 import os
 import sys
 import tempfile
@@ -53,6 +56,7 @@ from igorlm import lmstudio_owner as lo  # noqa: E402
 
 from igorlm import keeper as kp  # noqa: E402
 from igorlm import keeper_lease as kl  # noqa: E402
+from igorlm.hostos import net as hostnet  # noqa: E402
 
 sc = base.sc
 try:
@@ -153,7 +157,8 @@ def t_k29_bind_scope_classifies_each_address():
     tied = dict(INTERFACES, br1={"bridge": True, "external": False,
                                  "networks": ["172.17.0.0/16"]})
     assert sc._bind_scope("172.17.0.1:1234", tied) == "lan", "two interfaces claim it"
-    # Without the interface facts (off Linux) a bridge address cannot be told apart: today's.
+    # Without the interface facts (they could not be read) a bridge address cannot be told
+    # apart: the warning.
     assert sc._bind_scope("172.17.0.1:1234", None) == "lan"
     assert sc._bind_scope("127.0.0.1:1234", None) == "loopback"
     assert sc._bind_scope("0.0.0.0:1234", None) == "all"
@@ -204,7 +209,7 @@ def t_k29_read_interfaces_over_a_fixture_tree():
             "bond0": {"lower": ["eno2"]},
             "br0": {"bridge": ["bond0"], "lower": ["bond0"]},        # a LAN bridge, via a bond
         }, ROUTE, INET6)
-        got = ni.read_interfaces(sys_net, proc_net)
+        got = hostnet.sysfs_interfaces(sys_net, proc_net)
     assert got["docker0"] == {"bridge": True, "external": False,
                               "networks": ["172.17.0.0/16", "fd00::/64"]}, got["docker0"]
     assert got["br-0a1b2c"] == {"bridge": True, "external": False, "networks": []}, got
@@ -221,13 +226,36 @@ def t_k29_read_interfaces_over_a_fixture_tree():
 
 def t_k29_read_interfaces_off_linux_and_with_unreadable_tables():
     with tempfile.TemporaryDirectory() as root:
-        assert ni.read_interfaces(os.path.join(root, "absent"), root) is None, "no /sys: None"
+        assert hostnet.sysfs_interfaces(os.path.join(root, "absent"), root) is None, \
+            "no /sys: None"
         sys_net = os.path.join(root, "net")
         os.makedirs(os.path.join(sys_net, "docker0", "bridge"))
-        got = ni.read_interfaces(sys_net, os.path.join(root, "no-proc"))
+        got = hostnet.sysfs_interfaces(sys_net, os.path.join(root, "no-proc"))
     assert got == {"docker0": {"bridge": True, "external": False, "networks": []}}, got
-    assert ni.parse_route("garbage\nonly one line") == {}, "an odd table is no networks"
-    assert ni.parse_if_inet6("zz 01 80 10 80 lo\n") == {}
+    assert hostnet.parse_route("garbage\nonly one line") == {}, "an odd table is no networks"
+    assert hostnet.parse_if_inet6("zz 01 80 10 80 lo\n") == {}
+
+
+def t_k29_the_real_interfaces_classify_this_machines_addresses():
+    """read_interfaces() on the real machine, Linux or Windows: plain data in the one shape,
+    and _bind_scope() over it never calls an address of a physical interface, or one on no
+    interface at all, a bridge (a doubt is the LAN, the warning)."""
+    got = ni.read_interfaces()
+    assert isinstance(got, dict) and got, got
+    for name, iface in got.items():
+        assert set(iface) == {"bridge", "external", "networks"}, (name, iface)
+    assert sc._bind_scope("127.0.0.1:1234", got) == "loopback"
+    assert sc._bind_scope("0.0.0.0:1234", got) == "all"
+    assert sc._bind_scope("203.0.113.9:1234", got) == "lan", "on no interface here"
+    for name, iface in got.items():
+        for text in iface["networks"]:
+            net = ipaddress.ip_network(text)
+            if net.version != 4 or net.is_loopback or net.is_link_local or net.num_addresses < 4:
+                continue
+            scope = sc._bind_scope(f"{net.network_address + 1}:1234", got)
+            host_only = iface["bridge"] and not iface["external"]
+            assert scope in ("bridge", "lan"), (name, text, scope)
+            assert scope != "bridge" or host_only, (name, iface, "only a host-only bridge")
 
 
 def t_k29_s8_is_ok_for_a_loopback_and_bridge_listener():
@@ -638,6 +666,7 @@ def t_k45_s18_with_the_keeper_lease():
 TESTS = [t_k29_bind_scope_classifies_each_address,
          t_k29_read_interfaces_over_a_fixture_tree,
          t_k29_read_interfaces_off_linux_and_with_unreadable_tables,
+         t_k29_the_real_interfaces_classify_this_machines_addresses,
          t_k29_s8_is_ok_for_a_loopback_and_bridge_listener,
          t_k30_s10_warns_about_jit_on_a_shared_lm_studio,
          t_k30_s10_is_unchanged_on_an_own_host,
