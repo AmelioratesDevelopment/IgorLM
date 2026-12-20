@@ -34,12 +34,12 @@ Run: .venv/bin/python tests/test_settings_client.py (from the repo root)
 """
 import contextlib
 import copy
+import getpass
 import http.server
 import importlib
 import io
 import json
 import os
-import pwd
 import socket
 import sys
 import tempfile
@@ -52,7 +52,8 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
 
-REAL_HOME = pwd.getpwuid(os.getuid()).pw_dir
+# The account's own home, whatever HOME says ("~name" asks the system, not the environment).
+REAL_HOME = os.path.expanduser("~" + getpass.getuser())
 FILES = st.stage("igorlm-tui-client-")
 LOCAL_URL = st.closed_url()
 LOCAL_MODEL, REMOTE_MODEL = "qwen3.6-35b-a3b", "remote-qwen3.6-35b-a3b"

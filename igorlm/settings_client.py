@@ -30,6 +30,7 @@ import urllib.parse
 from typing import Any, NamedTuple
 
 from igorlm import model_select as ms
+from igorlm.hostos import net as hostnet
 
 DEFAULT_TIMEOUT_S = 60.0          # NFR-2: longer than the daemon's 30 s `lms` timeout
 LOOPBACK = "127.0.0.1"
@@ -236,6 +237,8 @@ class Client:
         answered. http.client directly: no proxy is ever consulted (NFR-4)."""
         conn = http.client.HTTPConnection(LOOPBACK, self.port, timeout=self.timeout)
         try:
+            if not hostnet.port_open(self.port, LOOPBACK):
+                raise hostnet.refusal()         # at once, and worded alike on both systems
             conn.request(method, path, body=payload, headers=headers)
             resp = conn.getresponse()
             raw = resp.read(BODY_MAX + 1)

@@ -207,6 +207,7 @@ def tm_k11_a_deferring_partner_lets_begin_through_but_protection_still_refuses()
     rec = ot.Recorder(lambda argv: (0, "active\n") if "is-active" in argv else (0, ""))
     with tempfile.TemporaryDirectory() as tmp:
         ack, lease = os.path.join(tmp, "ack.json"), os.path.join(tmp, "lease.json")
+        # json.dumps writes a path as a TOML string too (a Windows path's "\" escaped)
         table = (f'{ot.SYSTEM_OWNER}\nconflicting_units = ["{PIN_TIMER}"]\n\n'
                  f"[lmstudio.lease]\nack_file = '{ack}'\npartners = [\"{PIN_TIMER}\"]\n"
                  f"file = '{lease}'\n")       # TOML literal strings: real paths, no escapes

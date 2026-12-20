@@ -76,6 +76,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_fixture as fx  # noqa: E402
+import standin  # noqa: E402
 import compare_fixture as cf  # noqa: E402
 import test_bench_score as tscore  # noqa: E402
 from igorlm import bench_cli  # noqa: E402
@@ -105,15 +106,19 @@ for _k in ("IGORLM_CATALOG_FILE", "IGORLM_CHAT_MODEL"):
 @contextlib.contextmanager
 def home():
     """HOME at a fake real-home tree for the block; yields (home, captured stdout, stderr)."""
-    saved = os.environ.get("HOME")
     tree = fx.fake_home()
+    saved = {name: os.environ.get(name) for name in fx.home_vars(tree)}
     out, err = io.StringIO(), io.StringIO()
-    os.environ["HOME"] = tree
+    os.environ.update(fx.home_vars(tree))
     try:
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             yield tree, out, err
     finally:
-        os.environ["HOME"] = saved
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
         fx.rmtree(tree)
 
 
@@ -220,8 +225,8 @@ def t_igorlmctl_dispatches_bench_to_bench_cli():
     assert "igorlmctl bench" in text.split("set -")[0] or "igorlmctl bench" in text
     tree = fx.fake_home()
     try:
-        env = dict(os.environ, HOME=tree)
-        r = subprocess.run([CTL, "bench", "list"], env=env, capture_output=True, text=True,
+        env = dict(os.environ, **fx.home_vars(tree))
+        r = subprocess.run(fx.ctl("bench", "list"), env=env, capture_output=True, text=True,
                            timeout=60)
     finally:
         fx.rmtree(tree)
@@ -231,8 +236,8 @@ def t_igorlmctl_dispatches_bench_to_bench_cli():
 def t_bench_corpus_passes_through_to_bench_corpus_cli():
     tree = fx.fake_home()
     try:
-        env = dict(os.environ, HOME=tree)
-        r = subprocess.run([CTL, "bench", "corpus", "check"], env=env, capture_output=True,
+        env = dict(os.environ, **fx.home_vars(tree))
+        r = subprocess.run(fx.ctl("bench", "corpus", "check"), env=env, capture_output=True,
                            text=True, timeout=120)
     finally:
         fx.rmtree(tree)
@@ -333,25 +338,30 @@ def t_resume_of_a_judged_run_needs_judge_and_batch_needs_judge():
     assert rc == 2 and "--batch is for the judge" in err.getvalue(), err.getvalue()
 
 
+# The stop signals are the host layer's (SIGTERM and SIGHUP on Linux, SIGTERM and Ctrl-Break
+# on Windows), sent to the child itself the way that runs its handler on this system.
 N1_CHILD = """
 import os, signal, sys, time
 sys.path.insert(0, sys.argv[1])
 from igorlm import bench_cli
+from igorlm.hostos import procs
+first, second = procs.stop_signals()[0], procs.stop_signals()[-1]
+assert first != second, procs.stop_signals()
 done = False
 try:
     with bench_cli._interruptible():
         try:
-            os.kill(os.getpid(), signal.SIGTERM)
+            procs.signal_self(first)
             time.sleep(5)
         except KeyboardInterrupt:
-            os.kill(os.getpid(), signal.SIGHUP)       # a second signal during teardown
+            procs.signal_self(second)                 # a second signal during teardown
             time.sleep(0.3)
             done = True
             raise
 except KeyboardInterrupt:
     pass
 print("teardown finished" if done else "teardown cut short",
-      signal.getsignal(signal.SIGTERM) == signal.SIG_DFL)
+      signal.getsignal(first) == signal.SIG_DFL)
 """
 
 
@@ -367,6 +377,7 @@ EC7_CHILD = """
 import json, os, signal, sys, time
 sys.path.insert(0, sys.argv[1])
 from igorlm import bench_cli, bench_host
+from igorlm.hostos import procs
 order = sys.argv[2]
 LOW = "MemTotal: 63928320 kB\\nMemAvailable: 921600 kB\\n"      # 900 MiB: under the floor
 doc, seen = {}, {"interrupts": 0, "teardowns": 0, "teardown_finished": False}
@@ -387,7 +398,7 @@ def body():
     try:
         if order == "guard-first":
             guard_trips()
-        os.kill(os.getpid(), signal.SIGTERM)            # the lease loss
+        procs.signal_self(procs.stop_signals()[0])      # the lease loss
         time.sleep(5)
         guard_trips()                                   # never reached once interrupted
     except KeyboardInterrupt:
@@ -395,7 +406,7 @@ def body():
         raise
     finally:
         seen["teardowns"] += 1
-        os.kill(os.getpid(), signal.SIGTERM)            # a second signal during the teardown
+        procs.signal_self(procs.stop_signals()[0])      # a second signal during the teardown
         time.sleep(0.3)
         seen["teardown_finished"] = True
 
@@ -754,12 +765,13 @@ SIGTERM_CHILD = """
 import os, signal, sys, time
 sys.path.insert(0, sys.argv[1])
 from igorlm import bench_cli, bench_session_client as bsc, settings_client
+from igorlm.hostos import procs
 s = bsc.Session(settings_client.Client(int(sys.argv[2]), timeout=5), sys.argv[3], "quick",
                 on_lost=lambda _e: None, poll_s=0.02)
 try:
     with bench_cli._interruptible():
         with s:
-            os.kill(os.getpid(), signal.SIGTERM)
+            procs.signal_self(procs.stop_signals()[0])
             time.sleep(10)
 except KeyboardInterrupt:
     print("interrupted", s.restore)
@@ -1007,15 +1019,31 @@ def rt_h5_the_sessions_model_file_is_the_entry_pin_the_probe_named():
 LLAMA = ("/home/user/.lmstudio/extensions/backends/"
          "llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.31.2/llama-server")
 NODE_UTIL = "/home/user/.lmstudio/.internal/utils/node"
-FAKE_SMI = """#!/bin/sh
-d="$(dirname "$0")"
-n="$(cat "$d/n")"
-case "$*" in
-  *compute-apps*) echo $((n + 1)) > "$d/n"; f="$d/apps.$n"; [ -f "$f" ] || f="$d/apps.last"
-                  cat "$f" ;;
-  *memory.used*) f="$d/used.$n"; [ -f "$f" ] || f="$d/used.last"; cat "$f" ;;
-  *) echo "Fake GPU, 16303, 580.00" ;;
-esac
+# The stand-in's source (tests/standin.py installs it so it starts on Linux and on Windows).
+FAKE_SMI = """
+import os, sys
+d = os.path.dirname(os.path.abspath(__file__))
+
+
+def text(name):
+    with open(os.path.join(d, name)) as f:
+        return f.read()
+
+
+def sample(kind, n):
+    return text(f"{kind}.{n}" if os.path.isfile(os.path.join(d, f"{kind}.{n}"))
+                else f"{kind}.last")
+
+
+args, n = " ".join(sys.argv[1:]), text("n").strip()
+if "compute-apps" in args:
+    with open(os.path.join(d, "n"), "w") as f:
+        f.write(f"{int(n) + 1}\\n")
+    sys.stdout.write(sample("apps", n))
+elif "memory.used" in args:
+    sys.stdout.write(sample("used", n))
+else:
+    print("Fake GPU, 16303, 580.00")
 """
 
 
@@ -1035,10 +1063,7 @@ def fake_nvidia_smi(samples):
                 f.write(f"4077377, {LLAMA}, {engine}\n4084811, {NODE_UTIL}, {node}\n")
     with open(os.path.join(d, "n"), "w") as f:
         f.write("0\n")
-    smi = os.path.join(d, "nvidia-smi")
-    with open(smi, "w") as f:
-        f.write(FAKE_SMI)
-    os.chmod(smi, 0o755)
+    smi = standin.program(d, "nvidia-smi", FAKE_SMI)
     saved = os.environ["IGORLM_NVIDIA_SMI"]
     os.environ["IGORLM_NVIDIA_SMI"] = smi
     try:
@@ -1366,7 +1391,7 @@ def tmc2_m4_a_lost_lease_stops_the_cli_run_as_interrupted():
     tree = fx.fake_home()
     try:
         with stand_in(renew_refused=why, renew_s=0.05, after_begin=waiting, lapse=False) as d:
-            env = dict(os.environ, HOME=tree, IGORLM_DAEMON_PORT=str(d.port))
+            env = dict(os.environ, **fx.home_vars(tree), IGORLM_DAEMON_PORT=str(d.port))
             r = subprocess.run([sys.executable, "-c", LOST_CHILD, fx.ROOT, ENTRY], env=env,
                                capture_output=True, text=True, timeout=120)
             actions = d.actions()

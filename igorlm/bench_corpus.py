@@ -44,6 +44,7 @@ import ast
 import hashlib
 import json
 import os
+import posixpath
 import random
 import re
 import struct
@@ -351,11 +352,13 @@ class _Files:
         return path if inside and os.path.exists(path) else None
 
     def files_under(self, rel: str) -> list[str]:
-        """The corpus-relative files `rel` names: itself, or every file below a directory."""
+        """The corpus-relative files `rel` names: itself, or every file below a directory.
+        Corpus-relative paths are written with `/` on every system (the manifest's and the
+        tasks' spelling), so they are normalised as such, never as this system's paths."""
         path = os.path.join(self.root, rel)
         if os.path.isfile(path):
-            return [os.path.normpath(rel)]
-        prefix = os.path.normpath(rel)
+            return [posixpath.normpath(rel)]
+        prefix = posixpath.normpath(rel)
         return [sub if prefix == "." else f"{prefix}/{sub}" for sub, _ in _walk(path)]
 
     def line_count(self, rel: str) -> int | None:
@@ -461,7 +464,7 @@ def _check_problems(raw: Mapping, line_counts: Mapping[str, int | None]) -> list
         out += [f"check {n}: {p}" for p in problems]
         if problems or spec.get("kind") != "anchor":
             continue
-        count = line_counts.get(os.path.normpath(spec["file"]))
+        count = line_counts.get(posixpath.normpath(spec["file"]))
         if count is None:
             out.append(f"check {n}: anchor file {spec['file']!r} is not among the task's "
                        "input files")

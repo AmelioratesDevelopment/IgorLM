@@ -9,24 +9,16 @@
 # One suite name per line. Recorded 2026-12-19 against 0.10.0 plus the host layer.
 test_balancer_no_engine
 test_balancer_reach
-test_bench_cli
-test_bench_corpus
-test_bench_engine
-test_bench_grade
-test_bench_judge
-test_bench_probe
-test_bench_regrade
-test_bench_run
-test_bench_session
-test_bench_settings_gate
-test_bench_stage
+test_bench_cli   # two cases left: they run bin/igorlmctl, which calls python3
+test_bench_corpus   # one case left: t6 runs bin/igorlmctl, which calls python3
+test_bench_engine   # three cases left: answer_signals drops citations of backslash paths
+test_bench_grade   # five cases left: search_hits' citation matching
+test_bench_regrade   # four cases left: bin/igorlmctl's python3 (rg8, rg10), search_hits (rg1, rg7)
 test_catalog   # three cases left: they spawn /usr/bin/python3 (t_09, t_09b, t_28)
 test_catalog_api
-test_catalog_ctx_variant
 test_catalog_jobs
 test_context_fit
 test_context_overflow
-test_cost_scan
 test_credit_line
 test_ctl_link
 test_daemon_budget
@@ -55,7 +47,7 @@ test_index_rebuild
 test_install_check
 test_install_probe
 test_install_release
-test_launch
+test_launch   # two cases left: a release layout's path forms (rt03, fr15)
 test_launch_entry
 test_launch_execute
 test_ledger_stats
@@ -63,11 +55,9 @@ test_ledger_telemetry   # passes since run_and_digest and search work here, but 
 test_lmstudio_api
 test_lmstudio_power
 test_model_profiles
-test_model_select
 test_model_selection
-test_perf_job
-test_performance
-test_performance_refresh
+test_performance   # one case left: t28 runs bin/igorlmctl, which calls python3
+test_performance_refresh   # one case left: t20 runs bin/igorlmctl, which calls python3
 test_product_name
 test_profiles_api
 test_profiles_routes
@@ -82,14 +72,12 @@ test_release_update
 test_run_tests_runner
 test_scan_cadence
 test_settings_api
-test_settings_client
 test_settings_tabs
 test_settings_tui_pty
 test_setup_actions
 test_setup_api
 test_setup_cli
 test_setup_verify_chat
-test_statefile
 test_tier_approval
 test_tier_candidates
 test_tier_installer

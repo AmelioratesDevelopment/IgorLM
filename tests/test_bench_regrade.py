@@ -231,8 +231,8 @@ def store_free_copy(run, **changes):
 
 def _ctl(home, *args):
     env = {k: v for k, v in os.environ.items() if k not in ("XDG_STATE_HOME",)}
-    env["HOME"] = home
-    return subprocess.run([CTL, "bench", *args], env=env, capture_output=True, text=True,
+    env.update(fx.home_vars(home))
+    return subprocess.run(fx.ctl("bench", *args), env=env, capture_output=True, text=True,
                           timeout=120)
 
 

@@ -20,6 +20,11 @@ environment is a closed port. Nothing here reads or writes the user's own state.
     URL is the one read before HOME moved, vision reuses the daemon's port;
   * `staged`: a backends.toml naming only the local engine, a real balancer.py started on an
     ephemeral port and stopped at teardown; vision gets its own ephemeral port;
+  * the corpus scripts' `python3`: where the user's PATH has none (or only a Store alias),
+    the stage holds one that runs this interpreter and leads the child's PATH, so a bash
+    script that calls python3 runs; where PATH has one, nothing is added;
+  * a stage that holds read-only files (git's objects) is removed whole, and removing it
+    never reaches LM Studio's linked home: its files stay, as they were;
   * teardown always runs and removes the stage, also after an exception, and stops every
     process still carrying the stage's mark (a vision engine, a tool's own-session child),
     except one running exactly an LM Studio install executable (N4: its daemon or app, which
@@ -42,7 +47,6 @@ Run: python3 tests/test_bench_stage.py (needs the venv: it imports igorlm/server
 """
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -51,7 +55,10 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_fixture as fx  # noqa: E402
+import standin  # noqa: E402
 from igorlm import bench_stage  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
+from igorlm.hostos import links as hostlinks  # noqa: E402
 
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 LEDGER_PROBE = """
@@ -69,7 +76,7 @@ TWO_ENGINES = ('[engine.local]\nurl = "{local}"\nmodel = "local-model"\ncontext_
 def _child(st, code):
     """Run `code` in a fresh interpreter with the stage's environment (the worker's shape)."""
     return subprocess.run([sys.executable, "-c", code], env=st.env, cwd=fx.ROOT,
-                          capture_output=True, text=True, timeout=120)
+                          capture_output=True, text=True, errors="replace", timeout=120)
 
 
 def _inside(path, root):
@@ -105,12 +112,16 @@ def t9_the_childs_own_isolation_check_passes_and_catches_an_escape():
     home = fx.fake_home()
     try:
         with bench_stage.stage("live", corpus_root=fx.FIXTURE, real_env=fx.real_env(home)) as st:
-            check = "from igorlm import bench_stage; print(bench_stage.isolation_problems())"
+            check = ("import json; from igorlm import bench_stage; "
+                     "print(json.dumps(bench_stage.isolation_problems()))")
             r = _child(st, check)
             assert r.returncode == 0 and r.stdout.strip() == "[]", (r.stdout, r.stderr[-1500:])
-            st.env["HOME"] = home                       # a stage whose HOME escaped
+            for name in fx.HOME_VARS:                   # a stage whose HOME escaped
+                if name in st.env:
+                    st.env[name] = home
             r = _child(st, check)
-            assert "server.LEDGER" in r.stdout and home in r.stdout, r.stdout
+            escaped = "\n".join(json.loads(r.stdout.strip().splitlines()[-1]))
+            assert "server.LEDGER" in escaped and home in escaped, r.stdout
     finally:
         fx.rmtree(home)
 
@@ -165,11 +176,109 @@ def t_the_corpus_is_copied_and_lm_studio_is_linked_but_claude_is_not():
             assert _inside(st.corpus, st.root)
             assert fx.listing(st.corpus) == fx.listing(fx.FIXTURE), "a faithful copy"
             link = os.path.join(st.home, ".lmstudio")
-            assert os.path.islink(link) and os.readlink(link) == os.path.join(home, ".lmstudio")
+            assert hostlinks.is_link(link), "a link, not a copy"
+            assert os.path.realpath(link) == os.path.realpath(os.path.join(home, ".lmstudio"))
+            assert os.path.isdir(os.path.join(link, "models")), "LM Studio's files read through it"
             assert not os.path.lexists(os.path.join(st.home, ".claude")), "never Claude Code"
             assert sorted(os.listdir(st.home)) == [".lmstudio"], os.listdir(st.home)
     finally:
         fx.rmtree(home)
+
+
+# ---- python3 for the corpus scripts ------------------------------------------------------------
+def _bash_python3(path):
+    """What `python3 -c 'print(6 * 7)'` prints in the host layer's bash with PATH `path`."""
+    env = hosttools.unix_env(dict(fx.system_env(tempfile.gettempdir()), PATH=path))
+    r = subprocess.run([hosttools.bash(), "-c", "python3 -c 'print(6 * 7)'"], env=env,
+                       capture_output=True, text=True, errors="replace", timeout=60)
+    return r.returncode, r.stdout.strip(), r.stderr.strip()[-300:]
+
+
+def t_a_script_gets_python3_from_the_stage_only_where_path_has_none():
+    with tempfile.TemporaryDirectory() as d:
+        empty, has, alias = (os.path.join(d, n) for n in ("empty", "has", "windowsapps"))
+        for folder in (empty, has, alias):
+            os.makedirs(folder)
+        for folder in (has, alias):                  # a python3 of the user's own
+            standin.program(folder, "python3", "print('the users own')\n")
+        made = bench_stage.script_python(os.path.join(d, "bin1"), empty)
+        assert made == os.path.join(d, "bin1"), made
+        assert _bash_python3(made)[:2] == (0, "42"), _bash_python3(made)
+        assert bench_stage.script_python(os.path.join(d, "bin2"), has) is None
+        assert not os.path.exists(os.path.join(d, "bin2")), "nothing is made where PATH has one"
+        again = bench_stage.script_python(os.path.join(d, "bin3"), alias)
+        assert again == os.path.join(d, "bin3"), "a Store alias is an offer, not a python3"
+        assert bench_stage.script_python(os.path.join(d, "bin4"), None) is not None, "no PATH"
+
+
+def t_the_staged_child_finds_python3_first_on_its_path():
+    home = fx.fake_home()
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            for path, staged in ((os.path.join(d, "no-python3-here"), True),
+                                 (None, False)):
+                if path is None:                     # a PATH that has a python3
+                    path = os.path.join(d, "has")
+                    os.makedirs(path)
+                    standin.program(path, "python3", "print('the users own')\n")
+                env = fx.real_env(home, PATH=path)
+                with bench_stage.stage("live", corpus_root=fx.FIXTURE, real_env=env) as st:
+                    first = st.env["PATH"].split(os.pathsep)[0]
+                    tools = os.path.join(st.root, bench_stage.TOOLS_REL)
+                    assert (first == tools) is staged, (first, tools, staged)
+                    assert os.path.isdir(tools) is staged
+                    assert st.env["PATH"].split(os.pathsep)[-1] == path, "the user's PATH stays"
+    finally:
+        fx.rmtree(home)
+
+
+# ---- removing a stage ------------------------------------------------------------------------
+def _read_only(path, data=b"x"):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(data)
+    os.chmod(path, 0o444)
+    return path
+
+
+def t_a_stage_with_read_only_files_is_removed_and_the_linked_home_is_not_touched():
+    """git marks its object files read-only, which is enough for Windows to refuse deleting
+    them; LM Studio's home is linked into the stage, and deleting the stage must delete the
+    link, never what it names (also when a file in there is read-only, like a model)."""
+    home = fx.fake_home()
+    try:
+        weights = _read_only(os.path.join(home, ".lmstudio", "models", "pub", "m.gguf"),
+                             b"weights")
+        before = fx.listing(home)
+        with bench_stage.stage("live", corpus_root=fx.FIXTURE, real_env=fx.real_env(home)) as st:
+            _read_only(os.path.join(st.work, "repo", ".git", "objects", "ab", "cdef"))
+            link = os.path.join(st.home, ".lmstudio")
+            assert os.path.isfile(os.path.join(link, "models", "pub", "m.gguf"))
+            root = st.root
+        assert not os.path.exists(root), f"the stage is still there: {os.listdir(root)}"
+        assert fx.listing(home) == before, "LM Studio's home changed"
+        assert not os.access(weights, os.W_OK), "a linked file was made writable"
+        with open(weights, "rb") as f:
+            assert f.read() == b"weights"
+        os.chmod(weights, 0o644)                     # so the fake home itself can be removed
+    finally:
+        fx.rmtree(home)
+
+
+def t_remove_tree_deletes_read_only_files_and_stops_at_a_link():
+    from igorlm.hostos import links as hostlinks
+    with tempfile.TemporaryDirectory() as d:
+        outside = _read_only(os.path.join(d, "outside", "keep.bin"), b"keep")
+        tree = os.path.join(d, "tree")
+        _read_only(os.path.join(tree, "a", "b", "locked"))
+        hostlinks.directory(os.path.join(d, "outside"), os.path.join(tree, "a", "link"))
+        bench_stage.remove_tree(tree)
+        assert not os.path.exists(tree), os.listdir(tree)
+        with open(outside, "rb") as f:
+            assert f.read() == b"keep"
+        assert not os.access(outside, os.W_OK), "what a link names was made writable"
+        bench_stage.remove_tree(tree)                # a tree that is gone: nothing, no error
+        os.chmod(outside, 0o644)
 
 
 # ---- live -----------------------------------------------------------------------------------
@@ -248,10 +357,13 @@ def t_staged_without_a_local_engine_refuses():
 
 
 def t_the_respelled_layout_matches_its_owners():
+    """The same files, however each module spells the separators."""
     from igorlm import backends, briefing_log
     home = os.path.expanduser("~")
-    assert os.path.join(home, bench_stage.CONFIG_REL) == backends.DEFAULT_PATH
-    assert os.path.join(home, bench_stage.STATE_REL) == briefing_log.state_dir()
+    assert os.path.join(home, bench_stage.CONFIG_REL) == os.path.normpath(
+        backends.DEFAULT_PATH)
+    assert os.path.join(home, bench_stage.STATE_REL) == os.path.normpath(
+        briefing_log.state_dir())
 
 
 DEFAULTS_PROBE = """
@@ -268,7 +380,7 @@ def t_the_respelled_server_defaults_match_the_server():
         env = {k: v for k, v in fx.real_env(home).items()
                if k not in ("IGORLM_BALANCER", "IGORLM_VISION_PORT")}
         r = subprocess.run([sys.executable, "-c", DEFAULTS_PROBE], env=env, cwd=fx.ROOT,
-                           capture_output=True, text=True, timeout=120)
+                           capture_output=True, text=True, errors="replace", timeout=120)
         assert r.stdout.split() == [bench_stage.LIVE_BALANCER_DEFAULT,
                                     bench_stage.LIVE_VISION_PORT_DEFAULT,
                                     bench_stage.VISION_PIDFILE, bench_stage.CLEW_MCP_NAME], (
@@ -281,19 +393,10 @@ def t_teardown_stops_every_process_left_in_the_stage():
     home = fx.fake_home()
     try:
         with bench_stage.stage("live", corpus_root=fx.FIXTURE, real_env=fx.real_env(home)) as st:
-            stray = subprocess.Popen(["sleep", "120"], env=st.env, cwd=st.work,
-                                     start_new_session=True)
+            stray = subprocess.Popen(fx.SLEEPER, env=st.env, cwd=st.work, **fx.detached())
         assert stray.wait(timeout=15) is not None, "a process of the stage outlived teardown"
     finally:
         fx.rmtree(home)
-
-
-def _program_at(path):
-    """A copy of sleep at `path`: a real process whose executable sits where a layout puts
-    one (fixture placement; nothing is simulated)."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    shutil.copy2(shutil.which("sleep"), path)
-    return path
 
 
 def t_the_teardown_sweep_spares_only_lm_studios_exact_programs():
@@ -301,14 +404,14 @@ def t_the_teardown_sweep_spares_only_lm_studios_exact_programs():
     try:
         with bench_stage.stage("live", corpus_root=fx.FIXTURE, real_env=fx.real_env(home)) as st:
             assert st.protect == (), "no install location file in the fake LM Studio home"
-            engine = _program_at(os.path.join(home, ".lmstudio", "extensions", "backends",
-                                              "rt", "llama-server"))
-            vision = subprocess.Popen([engine, "120", str(st.vision_port)], env=st.env,
-                                      cwd=st.work, start_new_session=True)
-            daemon = _program_at(os.path.join(tempfile.mkdtemp(prefix="bench-llmster-"),
-                                              "llmster"))
-            lmstudio = subprocess.Popen([daemon, "120"], env=st.env, cwd=st.work,
-                                        start_new_session=True)
+            engine, wait = fx.program_at(os.path.join(home, ".lmstudio", "extensions",
+                                                      "backends", "rt", "llama-server"))
+            vision = subprocess.Popen([engine, *wait], env=st.env, cwd=st.work,
+                                      stdout=subprocess.DEVNULL, **fx.detached())
+            daemon, wait = fx.program_at(os.path.join(
+                tempfile.mkdtemp(prefix="bench-llmster-"), "llmster"))
+            lmstudio = subprocess.Popen([daemon, *wait], env=st.env, cwd=st.work,
+                                        stdout=subprocess.DEVNULL, **fx.detached())
             st.protect = (os.path.realpath(daemon),)
         try:
             assert vision.wait(timeout=15) is not None, \
@@ -443,9 +546,12 @@ def t_probe_identifier_is_the_staged_local_engines_model():
         fx.rmtree(home)
 
 
+# The hold file is an absolute path as this system spells one ("/run/..." has no drive on
+# Windows, and lmstudio_owner refuses a relative one); TOML takes it with forward slashes.
+HOLD_FILE = os.path.abspath("/run/lmstudio-hold").replace(os.sep, "/")
 SHARED_TABLE = ('\n[lmstudio]\nowner = "system:lmstudio.service"\n'
                 'conflicting_units = ["system:lmstudio-health.timer"]\n'
-                'external_hold_files = ["/run/lmstudio-hold"]\nkeeper = "auto"\n')
+                f'external_hold_files = ["{HOLD_FILE}"]\nkeeper = "auto"\n')
 
 
 def t_l7_the_staged_config_carries_the_lmstudio_table():
@@ -532,7 +638,11 @@ def od5_a_stage_left_by_a_killed_run_is_swept():
 
 
 if __name__ == "__main__":
-    fx.run([t_l7_the_staged_config_carries_the_lmstudio_table,
+    fx.run([t_a_script_gets_python3_from_the_stage_only_where_path_has_none,
+            t_the_staged_child_finds_python3_first_on_its_path,
+            t_a_stage_with_read_only_files_is_removed_and_the_linked_home_is_not_touched,
+            t_remove_tree_deletes_read_only_files_and_stops_at_a_link,
+            t_l7_the_staged_config_carries_the_lmstudio_table,
             od5_the_stage_lives_in_the_state_directory,
             od5_a_stage_left_by_a_killed_run_is_swept,
             t_probe_identifier_is_the_staged_local_engines_model,

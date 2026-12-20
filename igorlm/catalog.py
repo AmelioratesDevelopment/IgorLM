@@ -63,6 +63,7 @@ from igorlm import context_fit                 # the window rule (stdlib)
 from igorlm import lms_variants as _variants   # "is this lms row model X" (stdlib)
 from igorlm import setting
 from igorlm import vram_tiers                  # the tier budgets (stdlib; imports catalog lazily)
+from igorlm.hostos import files as hostfiles
 
 SCHEMA = 1
 CATALOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "approved_models.json")
@@ -1494,7 +1495,7 @@ def _write_json_atomic(path: str, doc: Any) -> None:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(doc, f, indent=2)
             f.write("\n")
-        os.replace(tmp, path)
+        hostfiles.replace(tmp, path)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)

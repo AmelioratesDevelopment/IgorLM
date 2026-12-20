@@ -15,10 +15,16 @@ package's whole point is one contract with two implementations. Pinned:
     for a moment,
   * files.private: sets the mode where modes are what keeps a file private
     (files.MODES_ENFORCED), and is harmless where they are not,
+  * files.create_temp / create_temp_dir: a new, uniquely named, empty file (or directory)
+    where it was asked for, holding the bytes written to it; in a directory that refuses
+    new files both fail with PermissionError at once (tempfile.mkstemp hangs there on
+    Windows), and in a directory that is not there with FileNotFoundError,
+  * files.replace across processes: a file another PROCESS is reading is still replaced,
   * briefing_log.append_bytes (the shared appender built on both): a rotation under
     concurrent writers leaves every line whole in the log or its `.1` generation.
 
-Real temp files, real locks and real child processes; nothing is mocked.
+Real temp files, real locks, real child processes and a directory whose access really
+refuses new files (tests/file_trouble.py); nothing is mocked.
 
 Run: python3 tests/test_hostos.py
 """
@@ -32,11 +38,26 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import file_trouble  # noqa: E402
 from igorlm import briefing_log  # noqa: E402
 from igorlm.hostos import files as hostfiles  # noqa: E402
 from igorlm.hostos import locks  # noqa: E402
 
 CHILD_TIMEOUT_S = 120
+PROMPT_S = 10                   # "at once", with room for a slow machine; the hang was hours
+# A child that asks for a temporary file (argv[3] "file") or directory in argv[2] and prints
+# the error's class name, or "created". A child, so that a hang fails this suite by its
+# timeout instead of hanging it.
+MAKE_TEMP = ("import os, sys; sys.path.insert(0, sys.argv[1])\n"
+             "from igorlm.hostos import files\n"
+             "make = files.create_temp if sys.argv[3] == 'file' else files.create_temp_dir\n"
+             "try:\n"
+             "    made = make(sys.argv[2], prefix='x.', suffix='.tmp')\n"
+             "except OSError as e:\n"
+             "    print(type(e).__name__)\n"
+             "else:\n"
+             "    print('created')\n")
 # A child that tries the lock on argv[2] and prints whether it got it.
 TRY_LOCK = ("import os, sys; sys.path.insert(0, sys.argv[1]); "
             "from igorlm.hostos import locks; "
@@ -282,6 +303,82 @@ def t14_the_shared_appender_is_the_host_layers():
             assert f.read() == b"x\n"
 
 
+def t15_create_temp_makes_a_new_empty_file_that_holds_what_is_written():
+    with tempfile.TemporaryDirectory() as d:
+        fd, path = hostfiles.create_temp(d, prefix="state.json.", suffix=".tmp")
+        try:
+            assert os.path.isabs(path) and os.path.samefile(os.path.dirname(path), d), path
+            name = os.path.basename(path)
+            assert name.startswith("state.json.") and name.endswith(".tmp"), name
+            assert os.path.getsize(path) == 0
+            assert os.write(fd, b"a\nb\r\n\x00") == 6      # bytes as given: no text mode
+        finally:
+            os.close(fd)
+        with open(path, "rb") as f:
+            assert f.read() == b"a\nb\r\n\x00"
+        if hostfiles.MODES_ENFORCED:
+            assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+        other_fd, other = hostfiles.create_temp(d, prefix="state.json.", suffix=".tmp")
+        os.close(other_fd)
+        assert other != path, "two temporary files got one name"
+        made = hostfiles.create_temp_dir(d, prefix="stage-")
+        assert os.path.isdir(made) and os.listdir(made) == [], made
+        assert os.path.basename(made).startswith("stage-")
+        assert hostfiles.create_temp_dir(d, prefix="stage-") != made
+
+
+def t16_a_directory_that_refuses_files_fails_a_temp_file_at_once():
+    """The hang: tempfile.mkstemp on Windows tries 2^31 names in a directory whose access
+    list refuses files. create_temp and create_temp_dir answer PermissionError promptly on
+    both systems, and the directory is left empty."""
+    with tempfile.TemporaryDirectory() as d:
+        locked = os.path.join(d, "locked")
+        os.mkdir(locked)
+        with file_trouble.refusing(locked) as refused:
+            if not refused:
+                print("SKIP t16: this user is not refused by the directory's permissions "
+                      "(root?), so the case cannot be made here")
+                return
+            for kind in ("file", "dir"):
+                t0 = time.monotonic()
+                r = subprocess.run([sys.executable, "-c", MAKE_TEMP, ROOT, locked, kind],
+                                   capture_output=True, text=True, timeout=PROMPT_S * 3)
+                took = time.monotonic() - t0
+                assert r.stdout.strip() == "PermissionError", (kind, r.stdout, r.stderr)
+                assert took < PROMPT_S, f"{kind}: refused only after {took:.1f} s"
+        assert os.listdir(locked) == [], os.listdir(locked)
+
+
+def t17_a_missing_directory_fails_a_temp_file_with_file_not_found():
+    with tempfile.TemporaryDirectory() as d:
+        for make in (hostfiles.create_temp, hostfiles.create_temp_dir):
+            try:
+                make(os.path.join(d, "absent"), prefix="x")
+            except FileNotFoundError:
+                continue
+            raise AssertionError(f"{make.__name__} in a missing directory did not raise")
+
+
+def t18_replace_outlasts_a_reader_in_another_process():
+    """The reader that matters is another process (the daemon reading while the CLI saves):
+    it holds the destination for 0.3 s and the replace still lands, on both systems."""
+    with tempfile.TemporaryDirectory() as d:
+        dst, src = os.path.join(d, "state.json"), os.path.join(d, "state.json.tmp")
+        with open(dst, "w") as f:
+            f.write("old")
+        with open(src, "w") as f:
+            f.write("new")
+        with file_trouble.reader(dst, hold_s=0.3) as holder:
+            assert holder.poll() is None, "the reader had gone before the replace"
+            t0 = time.monotonic()
+            hostfiles.replace(src, dst)
+            waited = time.monotonic() - t0
+        assert waited < hostfiles.REPLACE_WAIT_S, waited
+        with open(dst) as f:
+            assert f.read() == "new"
+        assert not os.path.exists(src)
+
+
 TESTS = [t01_a_lock_is_exclusive_between_two_opens_in_one_process,
          t02_a_lock_is_exclusive_across_processes_and_dropped_on_close,
          t03_releasing_a_lock_that_is_not_held_does_nothing,
@@ -295,7 +392,11 @@ TESTS = [t01_a_lock_is_exclusive_between_two_opens_in_one_process,
          t11_concurrent_appenders_lose_and_tear_no_line,
          t12_a_rotation_under_concurrent_appenders_loses_and_tears_no_line,
          t13_repeated_rotations_never_fail_a_writer_or_tear_a_line,
-         t14_the_shared_appender_is_the_host_layers]
+         t14_the_shared_appender_is_the_host_layers,
+         t15_create_temp_makes_a_new_empty_file_that_holds_what_is_written,
+         t16_a_directory_that_refuses_files_fails_a_temp_file_at_once,
+         t17_a_missing_directory_fails_a_temp_file_with_file_not_found,
+         t18_replace_outlasts_a_reader_in_another_process]
 
 if __name__ == "__main__":
     failed = 0

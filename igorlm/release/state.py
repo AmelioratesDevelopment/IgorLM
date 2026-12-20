@@ -18,6 +18,7 @@ import os
 import time
 from dataclasses import dataclass, field
 
+from igorlm.hostos import files as hostfiles
 from igorlm.release import atomic
 from igorlm.version import SEMVER
 
@@ -113,7 +114,7 @@ def record_check(st: ReleaseState, ch: str, *, published: str | None, answer: st
 def _set_aside(path: str) -> str:
     """Move an untrusted state file out of the way (kept for a human), returning its new name."""
     aside = f"{path}{UNREADABLE_SUFFIX}{time.strftime('%Y%m%d-%H%M%S')}"
-    os.replace(path, aside)
+    hostfiles.replace(path, aside)
     return aside
 
 

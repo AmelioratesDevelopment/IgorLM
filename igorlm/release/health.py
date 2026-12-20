@@ -9,11 +9,11 @@ IgorLM, so there is nothing to wait for. Stdlib only.
 """
 from __future__ import annotations
 
-import socket
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from igorlm.hostos import net as hostnet
 from igorlm.release import transport
 
 DAEMON_PORT, BALANCER_PORT = 1236, 1235
@@ -34,14 +34,12 @@ Probe = Callable[[], Health]
 
 
 def _daemon_up(port: int) -> bool:
-    try:
-        with socket.create_connection(("127.0.0.1", port), timeout=CONNECT_TIMEOUT_S):
-            return True
-    except OSError:
-        return False
+    return hostnet.port_open(port)
 
 
 def _balancer_up(port: int) -> bool:
+    if not hostnet.port_open(port):         # a closed port: no 2 s refusal on Windows
+        return False
     try:
         r = transport.request("GET", f"http://127.0.0.1:{port}/status",
                               timeout=CONNECT_TIMEOUT_S, max_bytes=STATUS_CAP)

@@ -35,7 +35,6 @@ import datetime as _dt
 import json
 import os
 import re
-import shutil
 import sys
 import textwrap
 import tomllib
@@ -46,6 +45,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from igorlm import favicon as _favicon
 from igorlm import statefile as _sf
 from igorlm import transcripts as _tx
+from igorlm.hostos import desktop as _hostdesktop
 
 DEFAULT_PRICING_PATH = os.path.expanduser(
     os.environ.get("IGORLM_PRICING", "~/.config/igorlm/pricing.toml"))
@@ -1661,24 +1661,17 @@ DEFAULT_HTML_PATH = os.path.expanduser("~/.local/state/igorlm/cost-report.html")
 
 
 def open_in_browser(path):
-    """Hand a file to the desktop (xdg-open, else gio). Silent when there is no opener or no
-    desktop: a headless host still gets the file. Shared with the performance report."""
-    import subprocess
-    opener = shutil.which("xdg-open") or shutil.which("gio")
-    if opener:
-        try:
-            subprocess.Popen([opener, path] if opener.endswith("xdg-open")
-                             else [opener, "open", path],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        except Exception:
-            pass
+    """Hand a file (or a URL) to the desktop's own opener (hostdesktop.open: xdg-open, else
+    gio; on Windows the shell's "open"). Silent when there is no opener or no desktop: a
+    headless host still gets the file. Shared with the performance report and the launcher."""
+    _hostdesktop.open(path)
 
 
 def write_html(path=None, open_it=True, **kw):
     """Render to a file and (by default) hand it to the desktop. Returns the path."""
     path = path or DEFAULT_HTML_PATH
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         f.write(render_html(**kw))
     if open_it:
         open_in_browser(path)

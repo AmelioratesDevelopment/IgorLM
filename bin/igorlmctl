@@ -771,11 +771,15 @@ open_page() {
     url=$(models_cli url ${panel:+"$panel"}) || return 1
     url=${url/\/settings/$page}
     log "$url"
-    if [ -z "$(no_desktop_reason)" ]; then
-        xdg-open "$url" >/dev/null 2>&1 &
-    else
+    if [ -n "$(no_desktop_reason)" ]; then
         # No desktop here: the URL stays the first line for scripts; the TUI is the hint.
         log "no desktop here to open it; in this terminal run: igorlmctl tui${panel:+ $panel}"
+    elif [ "${IGORLM_NO_OPEN:-}" = 1 ]; then
+        # The opener's switch (igorlm/hostos/desktop.py): nothing is ever opened, as every
+        # test run asks. The URL above is the whole answer.
+        log "not opened: IGORLM_NO_OPEN is set"
+    else
+        xdg-open "$url" >/dev/null 2>&1 &
     fi
 }
 
