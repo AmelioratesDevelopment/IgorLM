@@ -28,6 +28,12 @@ own. So on Windows the same rules are checked with NO stand-in for the manager:
     .down(*units)            wait until none of them is active and no supervisor is left
     .close()                 stop and delete everything made here, and check that nothing
                              is left (service_fixture.Stage.close)
+    run_inside(suite, tag)   run a whole suite AS the daemon unit's main process, for a
+                             suite whose daemon is the app its own process runs: the suite
+                             file is started again under a real supervisor (inside() is
+                             then true in it), its output is printed, and its exit code
+                             returned. In there service_control.managed_self() is true
+                             because it is true, with nothing standing in
 
 What a supervisor started HERE differs in from an installed unit: Task Scheduler did not
 start it (so it has this process's environment, which is what keeps the staged daemon in its
@@ -70,6 +76,8 @@ NOT_SYSTEMD = ("this case drives the approved stand-in for `systemctl`, and the 
                "not systemd's on this system: the rule is checked here by the case beside "
                "it, on real supervised units")
 SERVER = os.path.join(ROOT, "igorlm", "server.py")
+INSIDE_ENV = "IGORLM_TEST_INSIDE_UNIT"      # set for a suite that run_inside() started
+INSIDE_WAIT_S = 1800.0
 ENV_PROGRAM = os.path.join(ROOT, "tests", "unit_env.py")
 _NOTE = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d igorlm-supervise\[[^\]]*\]: (.*)$")
 _ASKED = re.compile(r"^(stop|restart) requested$")
@@ -92,6 +100,42 @@ def write_env(path, env=None):
     return path
 
 
+def inside():
+    """Whether this process is a suite that run_inside() started: the main process of the
+    daemon unit named by IGORLM_DAEMON_UNIT."""
+    return bool(os.environ.get(INSIDE_ENV))
+
+
+def run_inside(suite_file, tag, wait_s=INSIDE_WAIT_S):
+    """Run the suite `suite_file` as the main process of a real supervisor under the daemon
+    unit's name (Restart=no), print what it printed, and return its exit code: 1 when it
+    did not end within `wait_s` or its supervisor never reported it. Everything is taken
+    away afterwards, and the fixture's own check that nothing is left counts too."""
+    units = Units(tag)
+    unit, code = units.daemon_unit, 1
+    env = dict(os.environ, **{INSIDE_ENV: "1"})
+    try:
+        units.supervise(unit, (sys.executable, suite_file), env=env,
+                        timeout_stop_sec=5.0)
+        ended = sf.wait_for(lambda: not units.stage.state(unit).live, wait_s, poll=0.1)
+        state = units.stage.state(unit)
+        for line in units.log(unit).splitlines():
+            if not _NOTE.match(line):
+                print(line)
+        if not ended:
+            print(f"FAIL {os.path.basename(suite_file)}: still running inside its unit "
+                  f"after {wait_s:g} s")
+        elif isinstance(state.exit_status, int):
+            code = state.exit_status
+    finally:
+        try:
+            units.close()
+        except AssertionError as e:
+            print(f"FAIL {os.path.basename(suite_file)}: {e}")
+            code = code or 1
+    return code
+
+
 class Units:
     """This suite's two real units (module docstring)."""
 
@@ -105,16 +149,17 @@ class Units:
         self._count = 0
 
     # ---- start -------------------------------------------------------------------------
-    def supervise(self, unit, argv, *, cwd=None, restart=supervise.NO, restart_sec=1.0,
-                  wait_s=sf.WAIT_S, **options):
+    def supervise(self, unit, argv, *, cwd=None, env=None, restart=supervise.NO,
+                  restart_sec=1.0, wait_s=sf.WAIT_S, **options):
         """Start a real supervisor of `unit` around `argv` and return the command's pid
-        once the supervisor reports it running."""
+        once the supervisor reports it running. `env`: the supervisor's environment, and so
+        the command's (default: this process's)."""
         name = hostservices.task_name(sf._test_name(unit))
         line = supervise.command_line(supervise.windowless(sys.executable), name,
                                       self.stage.services, [str(a) for a in argv],
                                       restart=restart, restart_sec=restart_sec, **options)
         self.stage.procs.append(subprocess.Popen(
-            line, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            line, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, creationflags=supervise.CREATE_NO_WINDOW))
         pid = sf.wait_for(lambda: self.main_pid(unit), wait_s)
         assert pid, f"{unit}: its supervisor reported no running command in {wait_s} s\n" \
