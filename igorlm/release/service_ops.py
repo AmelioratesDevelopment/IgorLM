@@ -15,21 +15,25 @@ on Windows (igorlm/hostos/services.py: the same stop, wait, start and detached r
 is for hosts with no service manager this code drives (IGORLM_SKIP_SERVICES=1, as
 do_uninstall honours; and macOS): it only refreshes, and the user restarts.
 
-`refresh` runs `<root>/install.sh --refresh` (Task 3.1): units rewritten and daemon-reloaded,
-the igorlmctl link, desktop entry, report timer, install pointer and hooks, all naming the
-stable root; nothing is started (start_all does that). A migration's rehome adds --force.
+`refresh` runs the installer of the tree at `root` with --refresh (Task 3.1): units rewritten
+and daemon-reloaded, the igorlmctl link, desktop entry, report timer, install pointer and hooks,
+all naming the stable root; nothing is started (start_all does that). A migration's rehome adds
+--force. The installer is ONE program for Linux and Windows (igorlm/installer.py); what is run
+is the tree's own launcher of it (install.sh; on Windows install.cmd beside it,
+igorlm.hostos.launchers), so an older tree whose install.sh is still the whole installer is
+refreshed the same way.
 """
 from __future__ import annotations
 
 import os
 import re
 import subprocess
-import sys
 import time
 from collections.abc import Mapping, Sequence
 from typing import Protocol
 
 from igorlm import service_control as sc
+from igorlm.hostos import launchers
 from igorlm.release.channel import without_secrets
 
 SKIP_ENV = "IGORLM_SKIP_SERVICES"
@@ -66,17 +70,24 @@ class ServiceOps(Protocol):
     def job_status(self, handle: str) -> sc.TransientStatus: ...
 
 
+def installer_path(root: str) -> str:
+    """The file that starts the installer of the tree at `root` on this system: install.sh,
+    or the install.cmd beside it where a script starts by its extension."""
+    return launchers.script(os.path.join(root, INSTALLER))
+
+
 def refresh_argv(root: str, force: bool = False) -> list[str]:
-    """The installer call that refreshes registrations from the tree at `root` (POSIX);
-    `force` takes over registrations another root owns (a migration's rehome)."""
-    return [os.path.join(root, INSTALLER), REFRESH_FLAG, *([FORCE_FLAG] if force else [])]
+    """The installer call that refreshes registrations from the tree at `root`; `force`
+    takes over registrations another root owns (a migration's rehome)."""
+    return [installer_path(root), REFRESH_FLAG, *([FORCE_FLAG] if force else [])]
 
 
 def _installer_argv(root: str, force: bool, platform: str | None) -> list[str]:
-    """refresh_argv() once the installer can run here; OpsError when it cannot."""
-    if (platform or sys.platform).startswith("win"):
-        raise OpsError("refreshing registrations on Windows needs the cross-platform installer "
-                       "(feature_release_updates Phase 4)")
+    """refresh_argv() once the installer can run here; OpsError when it cannot: the tree has
+    none, or `platform` names a system that is not this host's (its installer is started
+    there, not from here)."""
+    if platform is not None and sc.manager(platform) != sc.manager():
+        raise OpsError(f"the installer of a {platform} install cannot be run from this host")
     argv = refresh_argv(root, force)
     if not os.path.isfile(argv[0]):
         raise OpsError(f"{argv[0]} does not exist; cannot refresh the registrations")
@@ -91,10 +102,11 @@ def refresh_tree(root: str, *, force: bool = False, env: Mapping[str, str] | Non
     argv = _installer_argv(root, force, platform)
     clean = without_secrets(os.environ if env is None else env)
     try:
-        p = subprocess.run(argv, capture_output=True, text=True, timeout=REFRESH_TIMEOUT_S,
+        p = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=REFRESH_TIMEOUT_S,
                            stdin=subprocess.DEVNULL, check=False, env=clean)
     except subprocess.TimeoutExpired as e:
-        raise OpsError(f"{INSTALLER} {REFRESH_FLAG} took longer than "
+        raise OpsError(f"{os.path.basename(argv[0])} {REFRESH_FLAG} took longer than "
                        f"{REFRESH_TIMEOUT_S:g} s") from e
     except OSError as e:
         raise OpsError(f"cannot run {argv[0]}: {e.strerror or e}") from e
@@ -138,7 +150,7 @@ class ManualOps:
         """Nothing to start."""
 
     def refresh(self, root: str) -> None:
-        """Run `<root>/install.sh --refresh`."""
+        """Run the installer of the tree at `root` with --refresh."""
         _refresh(root, env=self._env)
 
     def run_detached(self, argv: Sequence[str], name: str) -> str:
@@ -208,7 +220,7 @@ class UnitOps:
                 raise OpsError(f"starting {unit} failed: {out.message}")
 
     def refresh(self, root: str) -> None:
-        """Run `<root>/install.sh --refresh`."""
+        """Run the installer of the tree at `root` with --refresh."""
         _refresh(root)
 
     def run_detached(self, argv: Sequence[str], name: str) -> str:

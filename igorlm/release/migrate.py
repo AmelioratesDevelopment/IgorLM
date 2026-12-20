@@ -32,6 +32,7 @@ from igorlm.release import state, tree, venv
 Out = Callable[[str], None]
 COPY_IGNORE = (tree.VENV_DIR, "__pycache__", "*.pyc", ".git")
 ADOPT, MIGRATE = "adopt", "migrate"
+SHARED_INSTALLER = ("igorlm", "installer.py")     # the installer both systems share
 
 
 class MigrateError(Exception):
@@ -155,8 +156,15 @@ def adopt(source: str, lay: lo.Layout, *, base: Sequence[str] | None = None,
 
 # ---- rehome -----------------------------------------------------------------------------------
 def supports_refresh(root: str) -> bool:
-    """Whether `root`/install.sh knows --refresh (a checkout from before release installs does
-    not, and a rehome onto it would fail only after the services stopped)."""
+    """Whether the installer of the tree at `root` knows --refresh (a checkout from before
+    release installs does not, and a rehome onto it would fail only after the services
+    stopped). It does when the tree has the installer both systems share
+    (igorlm/installer.py, which install.sh and install.cmd only start), or when its
+    install.sh is still the whole installer and handles the flag itself."""
+    if not os.path.isfile(so.installer_path(root)):
+        return False
+    if os.path.isfile(os.path.join(root, *SHARED_INSTALLER)):
+        return True
     try:
         with open(os.path.join(root, so.INSTALLER), encoding="utf-8", errors="replace") as f:
             return f"{so.REFRESH_FLAG})" in f.read()

@@ -1,35 +1,48 @@
-"""Shared fixtures for the Phase 3 suites that run the REAL installer (feature_release_updates
-Tasks 3.1, 3.5; not a suite).
+"""Shared fixtures for the suites that run the REAL installer (feature_release_updates Tasks
+3.1, 3.5; not a suite), on Linux and on Windows.
+
+The installer is igorlm/installer.py, one program for both systems; a tree's install.sh (on
+Windows the install.cmd beside it) only starts it. Every helper here takes the path of an
+install.sh, as the suites always named the installer, and starts what starts it on this
+system (installer_argv).
 
 Nothing here is a test double of production code:
 
   * a release tree is a real copy of this work tree's runtime files (the paths
-    tools/release/include.txt ships), with a real RELEASE.json; its `.venv` is a symlink to the
+    tools/release/include.txt ships), with a real RELEASE.json; its `.venv` is a link to the
     real venv the suite runs in (building a fresh one from PyPI per test would take minutes and
     need the network; Task 1.7's proof builds one from the lock);
   * `real_release_zip` is a release archive of those same files (offline: an empty lock);
-  * `run_installer` runs the real install.sh with a scratch HOME, IGORLM_SKIP_SERVICES=1 (no
-    systemctl call that changes anything: --refresh's daemon-reload and the report timer's
-    enable are skipped) and a PATH of the system directories only, so the operator's own
-    `claude`, `uv` and LM Studio are never reached. It is NOT sealed: that PATH holds
-    systemctl and curl, so step 1 still asks this machine's systemd user manager whether a
-    session exists, and a full --check still asks whether something answers on port 1235
-    (step 6). Both only read, but the output then depends on the machine;
+  * `run_installer` runs the real installer with a scratch home, IGORLM_SKIP_SERVICES=1 (no
+    call that changes a service: nothing is enabled, started or restarted, and on Windows no
+    scheduled task is registered) and a PATH of the system directories only, so the operator's
+    own `claude`, `uv` and LM Studio are never reached. It is NOT sealed: that PATH holds the
+    service manager's tool, so step 1 still asks this machine whether a user session exists.
+    That only reads, but the output then depends on the machine;
   * `run_sealed_installer` is the sealed run (bug_install_check_reads_live_host): the same
-    switches, a PATH directory holding only symlinks to named real tools (no systemctl, curl,
-    claude, lms, uv or nvidia-smi), scratch XDG directories and TMPDIR, a fixed locale and no
-    other variable of the caller. It reaches no service and reads nothing of the real home.
+    switches, a PATH that holds only what starts the installer (on Linux a directory of
+    symlinks to named real tools; on Windows the folder of the Python interpreter), so no
+    systemctl or schtasks, claude, lms, uv or nvidia-smi; scratch XDG directories and temp
+    directory, a fixed locale and no other variable of the caller. It reaches no service and
+    reads nothing of the real home.
+
+Every environment made here also points the balancer's and LM Studio's addresses at closed
+ports and the `lms` and `nvidia-smi` programs at paths that do not exist, and on Windows names
+the three units `IgorLM-test-...` (a scheduled task's name is the user's whatever the home, so
+the real ones must never be the ones asked about).
 
 Never run the installer here without --check or --refresh: a full run starts and restarts the
-user's real systemd units, whatever HOME says. The one exception is run_sealed_installer with
---claude-only, which skips the steps that do (2-8b) and has no systemctl to call.
+user's real units, whatever HOME says. The one exception is run_sealed_installer with
+--claude-only, which skips the steps that do (2-8b) and has no service manager to call.
 """
 from __future__ import annotations
 
 import functools
 import json
 import os
+import secrets
 import shutil
+import socket
 import subprocess
 import sys
 from collections.abc import Mapping
@@ -37,9 +50,51 @@ from collections.abc import Mapping
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
+from igorlm.hostos import WINDOWS  # noqa: E402
+from igorlm.hostos import launchers  # noqa: E402
+from igorlm.hostos import links as hostlinks  # noqa: E402
 from tools.release.archive import EXEC_MODE, FILE_MODE, TreeFile, zip_bytes  # noqa: E402
-SYSTEM_PATH = "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin"
+LINUX_PATH = "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin"
 HOOK_GATES = ("read_gate.sh", "bash_gate.py", "clew_gate.py", "subagent_brief.py")
+# What a Windows child needs of the caller's environment to start at all (the system's own
+# folders, the command interpreter, where programs are installed); nothing of the user's.
+WINDOWS_KEEP = ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "SYSTEMDRIVE", "PROGRAMFILES",
+                "PROGRAMFILES(X86)", "PROGRAMW6432", "PROGRAMDATA", "COMMONPROGRAMFILES",
+                "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "USERNAME",
+                "USERDOMAIN", "COMPUTERNAME")
+
+
+def base_python_dir() -> str:
+    """The folder of the interpreter this one was made from (itself, outside a venv): where
+    `python` is found by a child that must not see the suite's own venv."""
+    return os.path.dirname(getattr(sys, "_base_executable", None) or sys.executable)
+
+
+def system_path() -> str:
+    """A PATH of the system's own directories only: no `claude`, no `uv`, no LM Studio. On
+    Windows it also holds the folder of the Python the installer's launcher starts."""
+    if not WINDOWS:
+        return LINUX_PATH
+    root = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
+    return os.pathsep.join((base_python_dir(), os.path.join(root, "System32"), root))
+
+
+SYSTEM_PATH = system_path()
+
+
+def closed_url() -> str:
+    """http://127.0.0.1:<a port nothing listens on>."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return f"http://127.0.0.1:{s.getsockname()[1]}"
+
+
+def installer_argv(script: str) -> list[str]:
+    """The argument vector that starts the installer whose install.sh is `script` on this
+    system (the script itself; on Windows the install.cmd beside it)."""
+    argv = launchers.script_argv(script)
+    assert argv, f"nothing starts {script} on this system"
+    return argv
 
 
 def shipped_paths() -> list[str]:
@@ -118,27 +173,59 @@ def release_tree(dest: str, version: str) -> str:
     copy_runtime(dest)
     with open(os.path.join(dest, "RELEASE.json"), "w", encoding="utf-8") as f:
         f.write(release_json(version))
-    os.symlink(sys.prefix, os.path.join(dest, ".venv"))
+    hostlinks.directory(sys.prefix, os.path.join(dest, ".venv"))
     return dest
 
 
 def release_app(app: str, version: str) -> str:
     """<app>/versions/<version> (release_tree) and <app>/current -> it; returns <app>/current."""
-    release_tree(os.path.join(app, "versions", version), version)
-    os.symlink(os.path.join("versions", version), os.path.join(app, "current"))
+    vdir = release_tree(os.path.join(app, "versions", version), version)
+    if WINDOWS:            # a junction, as igorlm/release/layout.py makes `current` there
+        hostlinks.directory(vdir, os.path.join(app, "current"))
+    else:
+        os.symlink(os.path.join("versions", version), os.path.join(app, "current"))
     return os.path.join(app, "current")
 
 
+def home_vars(home: str) -> dict[str, str]:
+    """The variables that name `home` as the home directory, on either system (on Windows
+    also the application-data folders, inside it)."""
+    env = {"HOME": home}
+    if WINDOWS:
+        env.update(USERPROFILE=home, APPDATA=os.path.join(home, "AppData", "Roaming"),
+                   LOCALAPPDATA=os.path.join(home, "AppData", "Local"))
+    return env
+
+
+def safe_vars(home: str) -> dict[str, str]:
+    """What keeps an installer run away from this machine's own IgorLM and LM Studio: no
+    service changes, no closing summary, the report timer decided by the test and not by the
+    desktop it runs on, `lms` and `nvidia-smi` at paths that do not exist, the balancer's and
+    LM Studio's addresses on closed ports, nothing opened, and on Windows units (scheduled
+    tasks) that are nobody's. A test that needs one of them real passes it itself."""
+    env = {"IGORLM_SKIP_SERVICES": "1", "IGORLM_SKIP_SETUP_SUMMARY": "1",
+           "IGORLM_REPORT_TIMER": "on", "IGORLM_NO_OPEN": "1",
+           "IGORLM_NVIDIA_SMI": os.path.join(home, "no-nvidia-smi", "nvidia-smi"),
+           "IGORLM_LMS": os.path.join(home, "no-lmstudio", "lms"),
+           "IGORLM_INSTALL_LMSTUDIO": closed_url(), "IGORLM_INSTALL_BALANCER": closed_url()}
+    if WINDOWS:
+        tag = f"IgorLM-test-p{os.getpid()}-{secrets.token_hex(3)}"
+        env.update(IGORLM_DAEMON_UNIT=f"{tag}-daemon.service",
+                   IGORLM_BALANCER_UNIT=f"{tag}-balancer.service",
+                   IGORLM_REPORT_UNIT=f"{tag}-report.timer",
+                   IGORLM_SERVICE_DIR=os.path.join(home, "services"))
+    return env
+
+
 def installer_env(home: str, **extra: str) -> dict[str, str]:
-    """The installer's environment: a scratch HOME, no service changes, system PATH, and no
-    nvidia-smi (IGORLM_NVIDIA_SMI names a path under HOME that does not exist), so step 4's card
-    line never depends on this host's GPU (feature_vram_tiers FR-15)."""
+    """The installer's environment: a scratch home, safe_vars(), the system PATH, and no
+    nvidia-smi, so step 4's card line never depends on this host's GPU (feature_vram_tiers
+    FR-15)."""
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("IGORLM_", "VIRTUAL_ENV", "PYTHON"))}
-    env.update(HOME=home, PATH=SYSTEM_PATH, IGORLM_SKIP_SERVICES="1",
-               IGORLM_SKIP_SETUP_SUMMARY="1", IGORLM_REPORT_TIMER="on",
-               IGORLM_NVIDIA_SMI=os.path.join(home, "no-nvidia-smi", "nvidia-smi"),
+    env.update(home_vars(home), PATH=SYSTEM_PATH,
                XDG_CONFIG_HOME=os.path.join(home, ".config"))
+    env.update(safe_vars(home))
     env.update(extra)
     return env
 
@@ -146,27 +233,31 @@ def installer_env(home: str, **extra: str) -> dict[str, str]:
 def run_installer(script: str, home: str, *flags: str, **extra: str) -> subprocess.CompletedProcess:
     """`script` (an install.sh path) with `flags`; only --check and --refresh are allowed."""
     assert flags and flags[0] in ("--check", "--refresh"), "only dry runs and refreshes here"
-    return subprocess.run([script, *flags], capture_output=True, text=True, timeout=300,
-                          env=installer_env(home, **extra), stdin=subprocess.DEVNULL)
+    return subprocess.run([*installer_argv(script), *flags], capture_output=True, text=True,
+                          encoding="utf-8", timeout=300, env=installer_env(home, **extra),
+                          stdin=subprocess.DEVNULL)
 
 
 # ---- the sealed run (bug_install_check_reads_live_host) --------------------------------------
 # Real tools only, by symlink (tests/test_ctl_link.py's pattern, built here once). A sealed run
-# can reach nothing a tool-less machine does not have: its PATH holds no way to ask the systemd
-# user manager, a loopback port, Claude Code or LM Studio, and its HOME, XDG directories and
-# TMPDIR are all in the test's scratch directory.
-CLAUDE_ONLY_TOOLS = ("bash", "python3", "jq", "dirname", "readlink")   # install.sh --claude-only
-FULL_CHECK_TOOLS = CLAUDE_ONLY_TOOLS + (       # and the file tools a full --check's steps call
-    "basename", "cat", "grep", "head", "mktemp", "rm", "sed", "tail", "uname")
-NEVER_SEALED = ("systemctl", "curl", "claude", "lms", "uv", "nvidia-smi")
+# can reach nothing a tool-less machine does not have: its PATH holds no way to ask the
+# service manager, Claude Code or LM Studio, and its home, XDG directories and temp directory
+# are all in the test's scratch directory.
+CLAUDE_ONLY_TOOLS = ("python3", "dirname", "readlink")     # what install.sh itself calls
+FULL_CHECK_TOOLS = CLAUDE_ONLY_TOOLS       # the installer's steps are Python: no other tool
+NEVER_SEALED = ("systemctl", "schtasks", "curl", "claude", "lms", "uv", "nvidia-smi", "jq")
 SEALED_XDG = {"XDG_RUNTIME_DIR": "xdg-runtime", "XDG_STATE_HOME": "xdg-state",
               "XDG_DATA_HOME": "xdg-data", "XDG_CACHE_HOME": "xdg-cache", "TMPDIR": "tmp"}
 
 
 def tools_path(dest: str, tools: tuple[str, ...]) -> str:
-    """`dest` as a PATH directory holding one symlink per name in `tools`, each to the real
-    tool of this machine, and nothing else. python3 is the system interpreter (the one the
-    installer's prerequisites are about), whatever interpreter runs the suite."""
+    """A sealed PATH. On Linux: `dest` as a directory holding one symlink per name in
+    `tools`, each to the real tool of this machine, and nothing else; python3 is the system
+    interpreter (the one the installer's prerequisites are about), whatever interpreter runs
+    the suite. On Windows, where install.cmd calls nothing but `python`: the folder of the
+    Python interpreter, which holds no other tool."""
+    if WINDOWS:
+        return base_python_dir()
     os.makedirs(dest, exist_ok=True)
     for tool in tools:
         assert tool not in NEVER_SEALED, f"{tool} is never linked into a sealed PATH"
@@ -179,19 +270,27 @@ def tools_path(dest: str, tools: tuple[str, ...]) -> str:
 
 def sealed_env(scratch: str, home: str, tools: tuple[str, ...]) -> dict[str, str]:
     """installer_env's own settings for `home`, sealed: PATH is tools_path(<scratch>/bin, tools)
-    alone; every XDG directory and TMPDIR is a fresh directory under `scratch` (never under
-    `home`, so a test can compare the home before and after); the locale is fixed; and no
-    other variable of the caller is passed on (no session bus, no display, no product
-    variable), so the run does not depend on the shell the suite was started from."""
+    alone; every XDG directory and the temp directory is a fresh directory under `scratch`
+    (never under `home`, so a test can compare the home before and after; on Windows the
+    application-data folders too); the locale is fixed; and no other variable of the caller
+    is passed on (no session bus, no display, no product variable; on Windows only
+    WINDOWS_KEEP, without which no program starts), so the run does not depend on the shell
+    the suite was started from."""
     path = tools_path(os.path.join(scratch, "bin"), tools)
     for never in NEVER_SEALED:
         assert shutil.which(never, path=path) is None, f"{never} is on the sealed PATH"
     env = {k: v for k, v in installer_env(home, PATH=path).items()
-           if k in ("HOME", "PATH", "XDG_CONFIG_HOME") or k.startswith("IGORLM_")}
+           if k in ("HOME", "USERPROFILE", "PATH", "XDG_CONFIG_HOME") or k.startswith("IGORLM_")
+           or (WINDOWS and k.upper() in WINDOWS_KEEP)}
     env["LC_ALL"] = "C.UTF-8"
     for name, sub in SEALED_XDG.items():
         env[name] = os.path.join(scratch, sub)
         os.makedirs(env[name], mode=0o700, exist_ok=True)
+    if WINDOWS:
+        env["TEMP"] = env["TMP"] = env["TMPDIR"]
+        for name, sub in (("APPDATA", "appdata"), ("LOCALAPPDATA", "localappdata")):
+            env[name] = os.path.join(scratch, sub)
+            os.makedirs(env[name], exist_ok=True)
     return env
 
 
@@ -201,11 +300,12 @@ def run_sealed_installer(script: str, scratch: str, home: str, *flags: str,
     """`script` (an install.sh path) with `flags` in sealed_env. A dry run (--check) may be the
     full path. A real run is allowed only with --claude-only: that flag skips steps 2-8b, and
     steps 6-7 are the ones that enable and restart the user's units whatever HOME says. The
-    sealed PATH (no systemctl) is the second, independent guard."""
+    sealed PATH (no service manager's tool) is the second, independent guard."""
     assert flags and (flags[0] == "--check" or "--claude-only" in flags), \
         "a sealed run is --check, or a real run with --claude-only"
     assert "--refresh" not in flags, "refreshes go through run_installer"
-    return subprocess.run([script, *flags], capture_output=True, text=True, timeout=300,
+    return subprocess.run([*installer_argv(script), *flags], capture_output=True, text=True,
+                          encoding="utf-8", timeout=300,
                           env=sealed_env(scratch, home, tools), stdin=subprocess.DEVNULL)
 
 

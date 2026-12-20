@@ -198,6 +198,15 @@ SETUP_DOCS = "https://code.claude.com/docs/en/setup"
 _NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
+# Step 6, when something that is not this tree's balancer answers on its port. The tools it
+# names are the registered tools that never post a chat completion to the balancer
+# (tests/test_install_check.py holds the list to the server's own call graph).
+PORT_CONFLICT = ("port conflict: something already answers on :1235 and it is not this repo's "
+                 "igorlm-balancer.service — find it ({hint}), stop it, then re-run; the "
+                 "balancer unit was NOT installed and every tool call that asks the chat model "
+                 "will fail (describe_image, clew_build, doctor, savings_report and cost_report "
+                 "do not ask it)")
+
 FLAGS = {"--check": "check", "--skip-models": "skip_models", "--refresh": "refresh",
          "--no-hook": "no_hook", "--no-doctrine": "no_doctrine", "--force": "force",
          "--no-report-timer": "no_report_timer", "--plugin": "plugin",
@@ -996,12 +1005,7 @@ class Installer:
             # NOT a `todo`: this branch installs NOTHING, and the balancer is a hard
             # dependency of every chat-path tool (each tool that asks the chat model fails on
             # first use without it). A run that ends here must not print "done." and exit 0.
-            self.bad("port conflict: something already answers on :1235 and it is not this "
-                     "repo's igorlm-balancer.service — find it ("
-                     + hostinstall.PORT_HINT.format(port=1235) + "), stop it, then re-run; "
-                     "the balancer unit was NOT installed and every tool call that asks the "
-                     "chat model will fail (describe_image, clew_build, doctor, "
-                     "savings_report and cost_report do not ask it)")
+            self.bad(PORT_CONFLICT.format(hint=hostinstall.PORT_HINT.format(port=1235)))
         elif self.act(("--force: overwrite the foreign balancer unit above, then " if foreign
                        else "") + f"write {unit.where}, {hostinstall.START_NOW}"):
             if self.write_unit(unit) and self.start_unit(unit):
@@ -1642,14 +1646,20 @@ def _terminated(_signal, _frame):
     raise Stop(TERMINATED)
 
 
-def main(argv=None):
-    """`python -m igorlm.installer [flags]`, which install.sh and install.cmd start."""
+def utf8_output():
+    """Write UTF-8 whatever the console's code page says (the lines hold ✓, → and ✗), and
+    make the console draw the colours."""
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except (AttributeError, ValueError):
             pass
     hostinstall.enable_ansi()
+
+
+def main(argv=None):
+    """`python -m igorlm.installer [flags]`, which install.sh and install.cmd start."""
+    utf8_output()
     signal.signal(signal.SIGTERM, _terminated)
     try:
         return run(sys.argv[1:] if argv is None else argv)

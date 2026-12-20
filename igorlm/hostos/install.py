@@ -49,6 +49,7 @@ import dataclasses
 import os
 import subprocess
 import sys
+import tempfile
 
 from igorlm import service_control as sc
 from igorlm.hostos import WINDOWS
@@ -339,22 +340,19 @@ if WINDOWS:
 
     def entry_current(path, template_text, marks):
         """Whether the shortcut at `path` is what launchers.write_entry() writes from this
-        template: the wanted one is written beside it under another name, read back and
-        compared (what a shortcut holds is the shell's business, so the shell answers)."""
+        template: the wanted one is written into a temporary folder, read back and compared
+        (what a shortcut holds is the shell's business, so the shell answers). Nothing is
+        written beside the entry: a dry run asks this too."""
         have = launchers.read_entry(path)
         if have is None:
             return False
-        probe = f"{path}.{os.getpid()}.probe.lnk"
         try:
-            launchers.write_entry(probe, template_text, marks)
-            want = launchers.read_entry(probe)
+            with tempfile.TemporaryDirectory(prefix="igorlm-entry-") as folder:
+                probe = os.path.join(folder, os.path.basename(path))
+                launchers.write_entry(probe, template_text, marks)
+                want = launchers.read_entry(probe)
         except OSError:
             return False
-        finally:
-            try:
-                os.unlink(probe)
-            except OSError:
-                pass
         keys = ("comment", "exec", "icon")
         return want is not None and [have[k] for k in keys] == [want[k] for k in keys]
 
