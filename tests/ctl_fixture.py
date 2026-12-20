@@ -25,6 +25,9 @@ user does, through the launcher of the system it runs on:
                              variable that names a place under the home, the services
                              switched off, nothing opened on the desktop, throwaway unit
                              names; `more` overrides (None removes a variable)
+    release_tree(dest, v)    a release tree the command runs from (deploy + RELEASE.json)
+    release_app(app, v)      <app>/versions/<v> and <app>/current -> it, as the layout
+                             module links them; returns <app>/current
     link(home, target)       make the user's igorlmctl entry under `home` stand for `target`
                              (a tree's bin/igorlmctl), by the mechanism of this system;
                              returns the entry's path
@@ -87,7 +90,7 @@ CTL = launcher()
 def argv(root, *args):
     """The argument vector that runs `igorlmctl args...` of the tree at `root` (or of the
     launcher or link `root`, when it is a file)."""
-    return [root if os.path.isfile(root) or os.path.islink(root) else launcher(root), *args]
+    return [root if os.path.isfile(root) else launcher(root), *args]
 
 
 def _copy(rel_src, src_root, tree):
@@ -186,6 +189,31 @@ def link(home, target):
     path = ctl_link.link_path(home)
     launchers.link_write(path, target)
     return path
+
+
+RELEASE_JSON = ('{{"schema": 1, "product": "igorlm", "version": "{version}", "commit": '
+                '"0000000000000000000000000000000000000000", "state_schema": 1, '
+                '"requires_python": "3.11", "channel": "pilot"}}\n')
+
+
+def release_tree(dest, version, *more):
+    """A release tree `igorlmctl` runs from at `dest`: deploy(dest, *more) and a RELEASE.json
+    for `version` (no venv: the verbs that need one are not for this tree). Returns dest."""
+    deploy(dest, *more)
+    with open(os.path.join(dest, "RELEASE.json"), "w", encoding="utf-8") as f:
+        f.write(RELEASE_JSON.format(version=version))
+    return dest
+
+
+def release_app(app, version, *more):
+    """A release install's layout: <app>/versions/<version> (release_tree) and <app>/current
+    pointing at it, made by igorlm/release/layout.py's own link (a relative symlink | a
+    directory junction). Returns <app>/current."""
+    from igorlm.release import layout
+    lay = layout.Layout(app)
+    release_tree(lay.version_dir(version), version, *more)
+    layout._make_link(lay, version, lay.current)
+    return lay.current
 
 
 def help_text():
