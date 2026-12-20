@@ -585,7 +585,7 @@ def win_t01_a_path_written_the_windows_way_parses_whole():
     cases = {
         r"see C:\dir\a.py:4 now": [(r"C:\dir\a.py", 4, 4)],
         r"C:/dir/a.py:4-9": [("C:/dir/a.py", 4, 9)],
-        r"c:\Users\me\src\x.c:12–20": [(r"c:\Users\me\src\x.c", 12, 20)],
+        r"c:\work\me\src\x.c:12–20": [(r"c:\work\me\src\x.c", 12, 20)],
         r"`C:\dir\a.py`:5-11": [(r"C:\dir\a.py", 5, 11)],
         r"**D:/w/b.h**:3": [("D:/w/b.h", 3, 3)],
         r"C:\dir\a.py#L12-L20": [(r"C:\dir\a.py", 12, 20)],
@@ -652,14 +652,14 @@ def win_t02_text_without_a_windows_path_parses_as_under_0_10_0():
 def win_t03_an_error_signature_masks_a_path_at_a_drive():
     """W-03: one cause, one signature, whatever temp directory the path names: a path at a
     drive is masked like any absolute path; a backslash alone starts none."""
-    a = sig.error_signature(r"IGORLM ERROR: cannot read C:\Users\a\Temp\tmp1x2\f.py: gone")
+    a = sig.error_signature(r"IGORLM ERROR: cannot read C:\work\tmp1x2\f.py: gone")
     b = sig.error_signature("IGORLM ERROR: cannot read D:/work/other.py: gone")
     assert a == b == "cannot read <path>: gone", (a, b)
     assert sig.error_signature("IGORLM ERROR: cannot read /tmp/x1/f.py: gone") == a
     assert sig.error_signature(r"IGORLM ERROR: bad text 'a\nb' at byte 12") == \
         r"bad text 'a\nb' at byte #"
-    assert sig.raw_paths(r"raw hits: C:\Users\a\Temp\search-1.out") == \
-        [r"C:\Users\a\Temp\search-1.out"]
+    assert sig.raw_paths(r"raw hits: C:\work\tmp\search-1.out") == \
+        [r"C:\work\tmp\search-1.out"]
 
 
 TESTS = [t01_flags_follow_the_oracle_patterns_and_is_error_adds_error,
