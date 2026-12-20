@@ -46,7 +46,6 @@ import copy
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 
@@ -58,6 +57,7 @@ from igorlm import lmstudio_locate  # noqa: E402
 from igorlm import model_select  # noqa: E402
 import catalog_candidate  # noqa: E402
 import sparse_file  # noqa: E402
+import system_python  # noqa: E402  the system's own Python, in a throwaway home
 from catalog_fakes import tree as _tree  # noqa: E402  RT-08's snapshot (not a stand-in)
 
 # Nothing here saves a selection, but any model_select call must never reach the user's
@@ -548,10 +548,10 @@ def t_08_fast_method_matches_model_selects_rule():
             model_select.default_fast_method(e["model_key"], "link:x"), e["id"]
 
 
-def _system_python(args, **kw):
-    env = {"PATH": "/usr/bin:/bin", "HOME": kw.pop("home"), "LC_ALL": "C.UTF-8"}
-    return subprocess.run(["/usr/bin/python3", *args], cwd=ROOT, env=env, capture_output=True,
-                          text=True, timeout=30, **kw)
+def _system_python(args, home, **env):
+    """The system's own Python (python3 | python, tests/system_python.py) with `args`, from
+    the repo root, in an environment built from nothing and rooted at `home`."""
+    return system_python.run(args, home, **env)
 
 
 def t_09_installer_pins_on_system_python():
@@ -606,10 +606,9 @@ def t_09b_cli_check_list_and_a_bad_catalog():
             [[CHAT_ID, "approved"], [CTX_ID, "candidate"],
              *([c, TIER_STATUS[c]] for c in TIER_ENTRIES), [VISION_ID, "approved"]], r.stdout
         bad = _write(os.path.join(home, "bad.json"), "{")
-        env = {"PATH": "/usr/bin:/bin", "HOME": home, "IGORLM_CATALOG_FILE": bad}
         for cmd in ("check", "installer-pins"):
-            r = subprocess.run(["/usr/bin/python3", "-m", "igorlm.catalog", cmd], cwd=ROOT,
-                               env=env, capture_output=True, text=True, timeout=30)
+            r = _system_python(["-m", "igorlm.catalog", cmd], home=home,
+                               IGORLM_CATALOG_FILE=bad)
             assert r.returncode != 0 and bad in r.stderr and r.stdout == "", (cmd, r)
         r = _system_python(["-m", "igorlm.catalog", "nonsense"], home=home)
         assert r.returncode == 2, r

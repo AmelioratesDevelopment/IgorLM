@@ -57,6 +57,7 @@ from igorlm import catalog
 from igorlm import lmstudio_locate
 from igorlm import statefile
 from igorlm.hostos import locks
+from igorlm.hostos import net as hostnet
 
 IDLE, CHECKING, DOWNLOADING, VERIFYING = "idle", "checking", "downloading", "verifying"
 VERIFIED, FAILED, INTERRUPTED = "verified", "failed", "interrupted"
@@ -361,7 +362,12 @@ _NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 def http_json(method: str, url: str, body: Any = None,
               timeout: float = HTTP_TIMEOUT_S) -> tuple[int, Any]:
     """(HTTP status, parsed JSON or None) of one request, never through a proxy. An HTTP error
-    status is an answer; no answer at all raises OSError."""
+    status is an answer; no answer at all raises OSError. A loopback port nothing listens on
+    is refused at once (hostnet.loopback_down, the host layer's one answer to "is this local
+    service down"), with the error the refused connection itself ends in: Windows spends two
+    seconds refusing one, at every poll of an LM Studio that is down."""
+    if hostnet.loopback_down(url):
+        raise urllib.error.URLError(hostnet.refusal())
     data = None if body is None else json.dumps(body).encode()
     headers = {"Content-Type": "application/json"} if data is not None else {}
     req = urllib.request.Request(url, data=data, method=method, headers=headers)

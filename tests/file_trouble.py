@@ -1,5 +1,6 @@
-"""The two troubles an atomic write meets, made for real, the same on Linux and on Windows:
-a directory that refuses new files, and another process that has the target open.
+"""The troubles a state file meets, made for real, the same on Linux and on Windows: a
+directory that refuses new files, another process that has the target open, and a file or a
+directory this user may not read.
 
     with refusing(directory) as refused:     the directory lets nobody create a file in it
         ...                                  until the block ends (`refused` False: this
@@ -7,6 +8,9 @@ a directory that refuses new files, and another process that has the target open
     with reader(path, hold_s=0.3):           a child process holds `path` open for reading,
         ...                                  for `hold_s` seconds from now, as a slow reader
                                              of a state file does
+    with unreadable(path) as refused:        the file `path`, or every file in the directory
+        ...                                  `path`, cannot be opened for reading until the
+                                             block ends (`refused` False: see below)
 
 A directory that refuses files:
   Linux    mode 0500. Root writes anyway: `refused` is then False and the test says it could
@@ -15,6 +19,14 @@ A directory that refuses files:
            "add file" and "add subdirectory"), which is what a folder under another account,
            or one a policy locked, looks like. The read-only FLAG would not do: Windows
            ignores it on a directory. The entry is removed when the block ends.
+
+A file or directory that cannot be read:
+  Linux    mode 000. Root reads anyway: `refused` is then False, as for refusing().
+  Windows  a deny entry for this user for "read data" (on a directory: "list", inherited by
+           everything in it, because Windows lets a user reach a file through a directory
+           they may not list). The file can still be found and its size and times read, as on
+           Linux; opening it is "Permission denied" on both. The entry is removed when the
+           block ends.
 
 A reader: Python opens a file without delete sharing on Windows, so while the child holds
 `path` a plain os.replace() onto it fails there with PermissionError (and never on Linux).
@@ -37,6 +49,8 @@ _HOLD = ("import sys, time\n"
          "print('held', flush=True)\n"
          "time.sleep(float(sys.argv[2]))\n")
 _ADD = "(WD,AD)"                       # icacls: on a directory, "add file" and "add subdirectory"
+_READ = "(RD)"                         # icacls: "read data" (on a directory: "list")
+_INHERITED = "(OI)(CI)"                # icacls: the entry also binds what the directory holds
 
 
 def _icacls(directory, *args):
@@ -73,6 +87,41 @@ def refusing(directory):
             _icacls(directory, "/remove:d", who)
         else:
             os.chmod(directory, mode)
+
+
+def _can_read(path):
+    """Whether this user can open the file `path`, or one file in the directory `path` (the
+    directory itself when it holds none)."""
+    try:
+        if not os.path.isdir(path):
+            with open(path, "rb"):
+                return True
+        names = os.listdir(path)
+        for name in names:
+            if os.path.isfile(os.path.join(path, name)):
+                return _can_read(os.path.join(path, name))
+        return True
+    except OSError:
+        return False
+
+
+@contextlib.contextmanager
+def unreadable(path):
+    """Make the file `path`, or everything in the directory `path`, unreadable to this user
+    for the block. Yields whether it now is."""
+    if WINDOWS:
+        who = "*" + hostprocs.me()
+        _icacls(path, "/deny", who + ":" + (_INHERITED if os.path.isdir(path) else "") + _READ)
+    else:
+        mode = stat.S_IMODE(os.stat(path).st_mode)
+        os.chmod(path, 0)
+    try:
+        yield not _can_read(path)
+    finally:
+        if WINDOWS:
+            _icacls(path, "/remove:d", who)
+        else:
+            os.chmod(path, mode)
 
 
 @contextlib.contextmanager

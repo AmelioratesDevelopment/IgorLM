@@ -24,9 +24,10 @@ Pinned here (the plan's Test Plan IDs):
   * T-11  reset(entry) -> `approved` on the next resolve(); other entries untouched.
   * T-21  (its Phase 2 half) effective_entry(): a copy whose `load` carries the effective chat
           settings; nothing else changes; a vision entry's load is untouched.
-  * T-23  `python3 -E -s -m igorlm.model_profiles show|set|reset` in a temp HOME on the system
-          python3, and the module imports under `python3 -I` with no third-party package
-          (NFR-1); a bad value is rc 2 and nothing is written.
+  * T-23  `-s -m igorlm.model_profiles show|set|reset` in a temp HOME on the system's own
+          Python (python3 | python, tests/system_python.py), and the module imports under
+          its `-I` with no third-party package (NFR-1); a bad value is rc 2 and nothing is
+          written.
   * applicability(): a chat setting cannot apply on a view-only host, and every chat setting
     is not changeable until Phase 5 (the catalog loader loads the approved pins meanwhile).
 
@@ -39,7 +40,6 @@ import copy
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 import threading
@@ -48,10 +48,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 _SANDBOX = tempfile.mkdtemp(prefix="igorlm-profiles-")
-os.environ["HOME"] = os.path.join(_SANDBOX, "home")
-os.makedirs(os.environ["HOME"])
+_HOME = os.path.join(_SANDBOX, "home")
+os.makedirs(_HOME)
 for _knob in ("IGORLM_VISION_PLACEMENT", "IGORLM_VISION_CTX", "IGORLM_CATALOG_FILE"):
     os.environ.pop(_knob, None)
+import system_python  # noqa: E402  the system's own Python, in a throwaway home
+os.environ.update(system_python.home_vars(_HOME))   # HOME, and USERPROFILE where `~` reads it
+import file_trouble  # noqa: E402  a directory that refuses new files, made for real
 import profile_fixtures as pf  # noqa: E402
 from igorlm import catalog  # noqa: E402
 try:
@@ -254,20 +257,19 @@ def ec10_two_writers_never_tear_the_file():
 
 
 def ec15_an_unwritable_state_dir_raises_and_changes_nothing():
-    if os.geteuid() == 0:
-        return                                                  # root writes anywhere
     state, vision = _state(), _approved_vision()
     mp.set_override(vision, "vision_placement", "gpu", state=state)
-    os.chmod(state, 0o500)
-    try:
+    with file_trouble.refusing(state) as refused:
+        if not refused:
+            print("   (this user is not refused by a directory's permissions (root): the "
+                  "case cannot be made here)")
+            return
         try:
             mp.set_override(vision, "vision_placement", "auto", state=state)
         except OSError:
             pass
         else:
             raise AssertionError("a write into a read-only state dir succeeded")
-    finally:
-        os.chmod(state, 0o700)
     assert mp.read_overrides(state)[0] == {vision["id"]: {"vision_placement": "gpu"}}
 
 
@@ -505,13 +507,14 @@ def t21_effective_entry_replaces_only_load_keys():
 
 # ---- T-23: the CLI on the system python3 ------------------------------------------------------
 def _cli(args, home, catalog_file):
-    env = {"HOME": home, "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-           "IGORLM_CATALOG_FILE": catalog_file,
-           "IGORLM_NVIDIA_SMI": os.path.join(_SANDBOX, "no-such-nvidia-smi")}
-    # -E -s: no PYTHON* variables and no user site (-I would also drop the working directory,
-    # which `igorlmctl` relies on: it runs `cd $REPO && python3 -m ...`).
-    return subprocess.run(["/usr/bin/python3", "-E", "-s", "-m", "igorlm.model_profiles", *args],
-                          cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
+    # The system's own Python (tests/system_python.py) in an environment built from nothing:
+    # no PYTHON* variable but the UTF-8 mode igorlmctl itself sets on Windows, so no -E, which
+    # would drop that one too. -s: no user site (-I would also drop the working directory,
+    # which `igorlmctl` relies on: it runs the module from the install's root).
+    return system_python.run(
+        ["-s", "-m", "igorlm.model_profiles", *args], home, PATH=os.environ.get("PATH", ""),
+        IGORLM_CATALOG_FILE=catalog_file,
+        IGORLM_NVIDIA_SMI=os.path.join(_SANDBOX, "no-such-nvidia-smi"))
 
 
 def t23_the_cli_shows_sets_and_resets_on_the_system_python():
@@ -548,13 +551,12 @@ def t23_the_cli_shows_sets_and_resets_on_the_system_python():
 
 
 def t23_the_module_imports_with_no_third_party_package():
-    r = subprocess.run(["/usr/bin/python3", "-I", "-c",
-                        f"import sys; sys.path.insert(0, {ROOT!r}); "
-                        "import igorlm.model_profiles as m; "
-                        "bad=[n for n in sys.modules if n.split('.')[0] in "
-                        "('mcp','anyio','starlette','uvicorn','httpx','pydantic')]; "
-                        "print(bad); sys.exit(1 if bad else 0)"],
-                       cwd=ROOT, capture_output=True, text=True, timeout=60)
+    r = system_python.run(["-I", "-c",
+                           f"import sys; sys.path.insert(0, {ROOT!r}); "
+                           "import igorlm.model_profiles as m; "
+                           "bad=[n for n in sys.modules if n.split('.')[0] in "
+                           "('mcp','anyio','starlette','uvicorn','httpx','pydantic')]; "
+                           "print(bad); sys.exit(1 if bad else 0)"], _HOME)
     assert r.returncode == 0, (r.stdout, r.stderr)
 
 

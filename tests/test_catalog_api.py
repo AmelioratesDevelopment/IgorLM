@@ -55,6 +55,7 @@ import contextlib
 import copy
 import json
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -122,6 +123,8 @@ CHAT_ID = "qwen3.6-35b-a3b-ud-iq3xxs-172k"
 VISION_ID = "qwen3-vl-4b-instruct-q4km-8k"
 TIER_12_ID = "qwen3.5-9b-q8_0-64k"       # 12B, approved for the 12 GB tier (feature_vram_tiers 3.3)
 CREDIT = "IgorLM, created by Blake Azuela"
+# The system this suite runs on, in the catalog's own word for it (catalog.OSES).
+THIS_OS = {"Linux": "linux", "Windows": "windows", "Darwin": "darwin"}[platform.system()]
 with open(os.path.join(FIXTURES, "lmstudio_ps_ls_server.json")) as _f:
     SERVER_PS_LS = json.load(_f)
 LOCAL_IDENT = SERVER_PS_LS["ps"][0]["identifier"]
@@ -281,7 +284,7 @@ def t20_the_payload_shape_lmstudio_actions_and_about():
     assert lm["home"] == _LMS_HOME and lm["models_dir"] == models_dir(), lm
     assert lm["api_up"] is False and lm["api"] == LOCAL_URL, lm
     assert lm["guidance"] and "lmstudio.ai" in lm["guidance"]["text"], "FR-4: the guide"
-    assert lm["machine"]["os"] == "linux" and lm["machine"]["accelerator"]["kind"] == "unknown"
+    assert lm["machine"]["os"] == THIS_OS and lm["machine"]["accelerator"]["kind"] == "unknown"
     assert d["actions"]["ok"] is False, d["actions"]
     assert "LM Studio's API is not answering" in d["actions"]["reason"], d["actions"]
     about = d["about"]
