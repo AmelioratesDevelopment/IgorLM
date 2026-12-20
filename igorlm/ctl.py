@@ -1461,6 +1461,12 @@ def uninstall_app_left(tree):
     log(f"  {label:<26}  every installed version and its .venv (IgorLM's own files)")
 
 
+def pointer_path(tree):
+    """The install pointer (igorlm/integration.py pointer_path writes it; a test pins the two
+    together). Named here as a path, so uninstall works where that module cannot load."""
+    return os.path.join(tree.home, ".local", "state", "igorlm", "install.json")
+
+
 def do_uninstall(tree):
     from igorlm import service_control
     daemon, balancer = service_control.daemon_unit(), service_control.balancer_unit()
@@ -1490,7 +1496,7 @@ def do_uninstall(tree):
     launchers.refresh_entries(entry)
     uninstall_hooks(tree)
     uninstall_ctl_link(tree)
-    pointer = os.path.join(tree.home, ".local", "state", "igorlm", "install.json")
+    pointer = pointer_path(tree)
     if not os.path.exists(pointer):
         log(f"no install pointer to remove ({pointer})")
     elif remove_file(pointer):

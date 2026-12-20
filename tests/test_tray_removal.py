@@ -24,7 +24,9 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "lib", "legacy_tray.sh")
-CTL = os.path.join(ROOT, "bin", "igorlmctl")
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import ctl_fixture  # noqa: E402
+from igorlm.hostos import launchers  # noqa: E402
 INSTALL = os.path.join(ROOT, "install.sh")
 DOCTRINE = os.path.join(ROOT, "docs", "claude-instructions.md")
 ENTRY = os.path.join(".config", "autostart", "igorlm-tray.desktop")
@@ -88,11 +90,11 @@ def _reap(*procs):
 def t50_the_tray_code_and_its_suites_are_gone():
     left = [rel for rel in GONE if os.path.exists(os.path.join(ROOT, rel))]
     assert not left, f"still present: {left}"
-    with open(CTL, encoding="utf-8") as f:
+    with open(ctl_fixture.SOURCE, encoding="utf-8") as f:
         ctl = f.read()
     for fn in ("do_tray", "tray_pids", "tray_stop", "tray_restart", "tray_launch",
                "tray_deps_ok", "tray_wait_gone"):
-        assert not re.search(rf"^{fn}\(\)", ctl, re.M), f"bin/igorlmctl still defines {fn}"
+        assert not re.search(rf"^def {fn}\(", ctl, re.M), f"igorlm/ctl.py still defines {fn}"
 
 
 def t51_the_installer_has_no_gtk_check_and_no_autostart_writer():
@@ -236,20 +238,19 @@ def t52_install_check_reports_the_migration_in_a_staged_home():
 
 def t52_uninstall_removes_only_a_igorlm_legacy_autostart_entry():
     """`igorlmctl uninstall` keeps removing the legacy entry (U-4), by step 8a's rule. Run for
-    real under IGORLM_SKIP_SERVICES=1 with a throwaway HOME and a PATH of plain file tools
-    (no systemctl, no claude), so it can reach no unit and no registration."""
+    real under IGORLM_SKIP_SERVICES=1 with a throwaway HOME and a sealed PATH
+    (ctl_fixture.sealed_path: no systemctl, no schtasks, no claude), so it can reach no unit
+    and no registration."""
     with tempfile.TemporaryDirectory() as d:
-        tools = os.path.join(d, "bin")
-        os.makedirs(tools)
-        for tool in ("dirname", "readlink", "mktemp", "rm", "grep", "cat", "basename"):
-            os.symlink(shutil.which(tool), os.path.join(tools, tool))
+        tools = ctl_fixture.sealed_path(d)
         for exec_line, kept in (("/usr/bin/python3 /opt/ck/igorlm/tray.py", False),
                                 ("/usr/local/bin/my-own-tray", True)):
             home = os.path.join(d, "home-kept" if kept else "home-ours")
             entry = os.path.join(home, ENTRY)
             _write(entry, _legacy_entry(exec_line))
-            r = subprocess.run([CTL, "uninstall"], capture_output=True, text=True, timeout=60,
-                               env={"HOME": home, "PATH": tools, "IGORLM_SKIP_SERVICES": "1"})
+            r = subprocess.run(ctl_fixture.argv(ROOT, "uninstall"), capture_output=True,
+                               text=True, encoding="utf-8", timeout=60,
+                               stdin=subprocess.DEVNULL, env=ctl_fixture.env(home, tools))
             assert r.returncode == 0, r.stdout + r.stderr
             assert os.path.exists(entry) == kept, r.stdout + r.stderr
 
@@ -258,24 +259,32 @@ def t52_uninstall_removes_only_a_igorlm_legacy_autostart_entry():
 def h1_the_app_grid_launcher_runs_igorlmctl_open_never_tray():
     """Phase 5 gate H1: with the tray command gone, the app-grid entry must run `igorlmctl
     open` (Phase 4's launcher). `igorlmctl launcher` renders it for real under a throwaway
-    HOME with a PATH of plain file tools (no update-desktop-database, nothing else), and the
-    installer's own copy (install.sh step 8) may name no `igorlmctl tray` either."""
+    HOME with a sealed PATH (no update-desktop-database, nothing else), and the installer's
+    own copy (install.sh step 8) may name no `igorlmctl tray` either. Where the entry is a
+    Start Menu shortcut (Windows) it runs what `igorlmctl open` runs, igorlm.launch in this
+    tree, on the interpreter that opens no console."""
     with tempfile.TemporaryDirectory() as d:
-        tools = os.path.join(d, "bin")
-        os.makedirs(tools)
-        for tool in ("dirname", "readlink", "mktemp", "rm", "mkdir", "cat", "sed", "mv",
-                     "chmod"):
-            os.symlink(shutil.which(tool), os.path.join(tools, tool))
         home = os.path.join(d, "home")
-        os.makedirs(home)
-        r = subprocess.run([CTL, "launcher"], capture_output=True, text=True, timeout=60,
-                           env={"HOME": home, "PATH": tools})
-        entry = os.path.join(home, ".local", "share", "applications", "igorlm.desktop")
+        env = ctl_fixture.env(home, ctl_fixture.sealed_path(d))
+        r = subprocess.run(ctl_fixture.argv(ROOT, "launcher"), capture_output=True, text=True,
+                           encoding="utf-8", timeout=60, stdin=subprocess.DEVNULL, env=env)
+        entry = launchers.entry_path(home, env=env)
         assert r.returncode == 0 and os.path.isfile(entry), r.stdout + r.stderr
-        with open(entry, encoding="utf-8") as f:
-            text = f.read()
-    execs = [ln for ln in text.splitlines() if ln.startswith("Exec=")]
-    assert execs == [f"Exec={ROOT}/bin/igorlmctl open"], execs
+        assert entry.startswith(home + os.sep), f"the entry is outside the throwaway home: {entry}"
+        found = launchers.read_entry(entry)
+        text = ""
+        if entry.endswith(".desktop"):
+            with open(entry, encoding="utf-8") as f:
+                text = f.read()
+    if text:
+        execs = [ln for ln in text.splitlines() if ln.startswith("Exec=")]
+        assert execs == [f"Exec={ROOT}/bin/igorlmctl open"], execs
+    else:
+        assert found and found["exec"][1:] == ["-X", "utf8", "-m", "igorlm.launch"], found
+        assert os.path.normcase(found["cwd"]) == os.path.normcase(ROOT), found
+        assert os.path.basename(found["exec"][0]).lower().startswith("python"), found
+        text = " ".join(found["exec"]) + " " + found["comment"]
+    assert found["exec"] and found["comment"].startswith("IgorLM dashboard"), found
     rest = text.replace(ROOT, "<repo>")             # a checkout path may itself say "tray"
     assert not TRAY_WORD.search(rest), f"the launcher still names a tray:\n{rest}"
     with open(INSTALL, encoding="utf-8") as f:
@@ -284,14 +293,13 @@ def h1_the_app_grid_launcher_runs_igorlmctl_open_never_tray():
 
 # ---- T-53 (status half; U-4 removed the shim) -------------------------------------------------
 def t53_status_names_the_dashboard_and_the_tray_command_is_gone():
-    with open(CTL, encoding="utf-8") as f:
-        ctl = f.read()
-    body = ctl.split("\ndo_status() {", 1)[1].split("\n}\n", 1)[0]
+    body = ctl_fixture.function_source("do_status")
     assert not TRAY_WORD.search(body), "do_status still reports a tray"
-    assert re.search(r'echo "  dashboard : ', body), "do_status has no dashboard line"
+    assert 'log(f"  dashboard : ' in body, "do_status has no dashboard line"
     with tempfile.TemporaryDirectory() as home:
-        r = subprocess.run([CTL, "tray"], capture_output=True, text=True, timeout=30,
-                           env={**os.environ, "HOME": home})
+        r = subprocess.run(ctl_fixture.argv(ROOT, "tray"), capture_output=True, text=True,
+                           encoding="utf-8", timeout=30, stdin=subprocess.DEVNULL,
+                           env=ctl_fixture.env(home))
     assert r.returncode != 0 and "unknown command: tray" in r.stdout + r.stderr, r
 
 
@@ -323,7 +331,7 @@ ALLOWED = [
     ("", r"bug_update_tray_doctrine|bug_tray_gtk_wayland|test_tray_removal"),
     ("tests/test_igorlmctl_update.py", r"tray_\\w\+|do_tray|tray code|a legacy tray"),
     ("install.sh", r"legacy tray"),
-    ("bin/igorlmctl", r"legacy tray"),
+    ("igorlm/ctl.py", r"legacy tray|LEGACY_TRAY_TAIL|/igorlm/tray\.py"),
     ("README.md", r"legacy tray"),
     # LM Studio's own tray icon (how to quit LM Studio), not IgorLM's
     ("igorlm/setup_actions.py", r"tray icon"),
@@ -390,7 +398,8 @@ def t55_the_allow_list_rule_is_not_vacuous():
     assert not _allowed("README.md", "Click the tray icon")
     assert not _allowed("README.md", "the legacy tray is gone; use the tray menu")
     assert _allowed("README.md", "stops this user's running legacy tray processes")
-    assert _allowed("bin/igorlmctl", "AUTOSTART=$HOME/.config/autostart/igorlm-tray.desktop")
+    assert _allowed("igorlm/ctl.py",
+                    'LEGACY_AUTOSTART = (".config", "autostart", "igorlm-tray.desktop")')
     assert not TRAY_WORD.search("never leave a stray tmp file")
 
 

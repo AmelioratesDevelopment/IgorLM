@@ -31,9 +31,10 @@ clone tracking it; no network is touched).
     (systemd, or Task Scheduler on Windows)
 
 bug_update_fetch_failure (RT-8, RT-9): a failed fetch's reason is git's first meaningful stderr
-line, by one rule that dashboard_state.git_failure_reason() and bin/igorlmctl's fetch_reason()
-share (both are fed the same real stderr samples: a missing origin, ssh refused on loopback port
-1, a partial fetch); a failed fetch (FETCH_HEAD truncated to 0 bytes) is not reported as a fetch
+line, by ONE rule (igorlm/checkout.py failure_reason) that the dashboard
+(dashboard_state.git_failure_reason()) and `igorlmctl update` / `version --fetch` both print by:
+the same real failures (a missing origin, ssh refused on loopback port 1, a partial fetch) are
+put to the dashboard's fetch and to the real command, and the two reasons are compared; a failed fetch (FETCH_HEAD truncated to 0 bytes) is not reported as a fetch
 by fetched_at(), and last_fetch_failed() says it failed.
 
 MOCKING (RULE 5): none. Every gatherer reads real staged files or a real closed port.
@@ -49,7 +50,7 @@ The same on Linux and on Windows. What the fixtures do for that:
   * a staged repository is removed with its read-only object files (remove_tree);
   * the fetch that hangs runs a stand-in transport written in Python, started by git's own
     ext:: transport, and what is left running is read through igorlm.hostos.procs;
-  * bin/igorlmctl's fetch_reason() runs in the bash IgorLM's scripts use (hosttools.bash()).
+  * `igorlmctl` runs through this system's launcher (tests/ctl_fixture.py).
 
 Run: python3 tests/test_dashboard_state.py
 """
@@ -67,11 +68,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import test_setup_check as fx  # noqa: E402  (stages the hermetic world first)
+import ctl_fixture  # noqa: E402
 
 os.environ["USERPROFILE"] = os.environ["HOME"]     # the staged home is the home on Windows too
 
 from igorlm import backends  # noqa: E402
 from igorlm import capacity  # noqa: E402
+from igorlm import checkout  # noqa: E402
 from igorlm import ledger_stats  # noqa: E402
 from igorlm import model_select  # noqa: E402
 from igorlm import perf_render  # noqa: E402
@@ -79,7 +82,6 @@ from igorlm import performance as perf  # noqa: E402
 from igorlm import routing_mode  # noqa: E402
 from igorlm import service_control  # noqa: E402
 from igorlm.hostos import procs as hostprocs  # noqa: E402
-from igorlm.hostos import tools as hosttools  # noqa: E402
 try:
     from igorlm import dashboard_state as ds  # noqa: E402
 except ImportError as _exc:                    # the red phase: every test fails on its own
@@ -819,19 +821,23 @@ def t65_the_unmanaged_reason_names_this_hosts_service_manager():
 # ---- bug_update_fetch_failure: the reason and the failed fetch (RT-8, RT-9) --------------------
 SSH_UNREACHABLE = "ssh://git@127.0.0.1:1/x.git"       # loopback port 1: refused at once
 SSH_COMMAND = "ssh -F /dev/null -o BatchMode=yes -o ConnectTimeout=5"
-CTL = os.path.join(ROOT, "bin", "igorlmctl")
+CTL_FETCH_FAILED = "fetch failed: "
+CTL_FETCH_TAIL = " — ahead/behind are as of the last successful fetch"
 
 
-def bash_fetch_reason(text):
-    """bin/igorlmctl's own fetch_reason() (its definition, cut from the script) over `text`."""
-    script = ('eval "$(sed -n \'/^fetch_reason() {/,/^}/p\' "$1")"; '
-              'declare -F fetch_reason >/dev/null || exit 3; fetch_reason')
-    bash = hosttools.bash()                 # the bash IgorLM's scripts run in, on both systems
-    assert bash, hosttools.BASH_FIX
-    r = subprocess.run([bash, "-c", script, "_", hosttools.slashed(CTL)],
-                       input=text.encode("utf-8"), capture_output=True, timeout=30)
-    assert r.returncode == 0, ("fetch_reason is not in bin/igorlmctl", r.returncode, r.stderr)
-    return r.stdout.decode("utf-8").rstrip("\r\n")
+def ctl_fetch_reason(clone, env):
+    """The reason the real `igorlmctl version --fetch` prints for the failing fetch of
+    `clone` (the command is deployed into the clone and run through this system's launcher,
+    with the fetch's own environment; a failed fetch changes nothing)."""
+    ctl_fixture.deploy(clone)
+    r = subprocess.run(ctl_fixture.argv(clone, "version", "--fetch"),
+                       env={**env, "IGORLM_SKIP_SERVICES": "1", "IGORLM_NO_OPEN": "1"},
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                       encoding="utf-8", timeout=120)
+    lines = [ln for ln in r.stderr.splitlines() if ln.startswith(CTL_FETCH_FAILED)]
+    assert r.returncode == 1 and len(lines) == 1 and lines[0].endswith(CTL_FETCH_TAIL), \
+        (r.returncode, r.stdout, r.stderr)
+    return lines[0][len(CTL_FETCH_FAILED):-len(CTL_FETCH_TAIL)]
 
 
 def _raw_fetch_stderr(clone, env):
@@ -877,13 +883,18 @@ def _failing_clones():
 
 
 def rt8_one_reason_rule_in_python_and_bash():
+    """The dashboard and the control command give the same reason for the same failed fetch,
+    because there is one rule (it was a Python function here and an awk program in the bash
+    igorlmctl, held equal by this test; the name of the case is kept for the plan's sake)."""
+    assert ds.git_failure_reason("fatal: x\n") == checkout.failure_reason("fatal: x\n")
     for label, clone, env, want in _failing_clones():
         sample = _raw_fetch_stderr(clone, env)
         py = ds.git_failure_reason(sample)
         wants = (want,) if isinstance(want, str) else want
         assert py and any(w in py for w in wants), (label, py, sample)
         assert not py.endswith("try running"), (label, py)       # never cut mid-sentence
-        assert py == bash_fetch_reason(sample), (label, py, bash_fetch_reason(sample))
+        said = ctl_fetch_reason(clone, env)
+        assert py == said, (label, py, said)
         why = ds.fetch_origin(clone, env)
         assert why == py, (label, why, py)
         for boiler in ("and the repository exists.", "git remote prune origin",
@@ -893,15 +904,18 @@ def rt8_one_reason_rule_in_python_and_bash():
     noisy = ("\n  warning: redirecting to https://x/\nhint: try this\n"
              "Warning: Permanently added '[h]:22' (ED25519) to the list of known hosts.\n"
              "   fatal: the real reason  \nfatal: a later line\n")
-    assert ds.git_failure_reason(noisy) == "fatal: the real reason" == bash_fetch_reason(noisy)
+    assert ds.git_failure_reason(noisy) == "fatal: the real reason" == checkout.fetch_reason(noisy)
     quiet = "warning: only a warning\n\nhint: and a hint\n"
     assert ds.git_failure_reason(quiet) is None and ds.git_failure_reason("") is None
     # git 2.5x's whole report of a partial fetch: the reason is the sentence, not its lead-in
     new_git = ("error: some local refs could not be updated; try running\n"
                " 'git remote prune origin' to remove any old, conflicting branches\n")
     assert ds.git_failure_reason(new_git) == "error: some local refs could not be updated" \
-        == bash_fetch_reason(new_git)
-    assert bash_fetch_reason(quiet) == "git fetch failed" == bash_fetch_reason("")
+        == checkout.fetch_reason(new_git)
+    assert checkout.fetch_reason(quiet) == "git fetch failed" == checkout.fetch_reason("")
+    # ... and those two functions are what the command prints by: no rule of its own
+    for name in ("version_line", "do_update"):
+        assert "checkout.fetch_reason(" in ctl_fixture.function_source(name), name
 
 
 def rt9_a_failed_fetch_is_not_a_fetch_and_is_said_to_have_failed():
