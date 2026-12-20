@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""read_gate.py — the Read gate's decision (PreToolUse hook on Read, run by read_gate.sh).
+"""read_gate.py — the Read gate's decision (PreToolUse hook on Read: run by read_gate.sh on
+Linux, the path registered there since 2026-08-20, and started directly on Windows, which has
+no `#!` and needs no bash for it; igorlm/gates/launch.py states both commands).
 
 Two rules, both redirecting understanding-reads to the local LLM, both inert while IgorLM
 is down (the daemon's port or the balancer's /status does not answer):
@@ -19,7 +21,9 @@ is down (the daemon's port or the balancer's /status does not answer):
     escape could not work.
 
 <state>/gates.off turns every gate off. NEVER BREAKS A READ: bad input, a missing file or
-package, any exception: no output, exit 0 (the shim exits 0 even without python3).
+package, any exception, a stdout Claude Code already closed: no output, exit 0. This file
+keeps that promise itself (main() lets nothing out), so it holds where the shim is not in
+front of it; the shim adds only "exit 0 even without python3".
 """
 import json
 import os
@@ -31,6 +35,7 @@ _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 try:
     sys.path.append(_REPO)                        # after the stdlib, never ahead of it
     from igorlm import gate_journal, gate_kinds, view_policy
+    from igorlm.gates import launch
 except Exception:
     view_policy = None
 
@@ -88,13 +93,15 @@ def ranged_reason(path, tool_input, session, health):
     steps = view_policy.read_steps(offset, limit)
     if steps is None:
         return None
-    key = gate_journal.input_key(session, os.path.realpath(path), offset, limit)
+    def key():                                    # asked only when the journal is consulted
+        return gate_journal.input_key(session, os.path.realpath(path), offset, limit)
+
     verdict = view_policy.decide(path, steps, view_policy.READ, insist_key=key)
     if not verdict.deny or not health.up():
         return None
     try:
         gate_journal.write([gate_journal.record(gate_journal.DENY, path, session=session or None,
-                                                key=key)])
+                                                key=key())])
     except OSError:
         return None                               # EC-A7: no escape could be offered
     s = verdict.span
@@ -117,16 +124,23 @@ def reason(inp):
 
 
 def main():
-    """Read the hook input, print a deny when a rule fires; never raise, never block."""
+    """Read the hook input, print a deny when a rule fires; never raise, never block, and
+    leave nothing for the interpreter's exit to fail on: the exit status is 0."""
     try:
-        text = reason(json.load(sys.stdin))
-    except Exception:                             # NFR-2: a gate that raises blocks the Read
-        return
-    if text:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                                 "permissionDecision": "deny",
-                                                 "permissionDecisionReason": text}}))
+        text = reason(json.load(sys.stdin.buffer))     # bytes: UTF-8 on every system
+        if text:
+            sys.stdout.write(json.dumps(
+                {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                        "permissionDecision": "deny",
+                                        "permissionDecisionReason": text}}) + "\n")
+            sys.stdout.flush()
+    except BaseException:                         # NFR-2: a gate that raises blocks the Read
+        try:
+            launch.silence_stdout()               # a deny the reader never took: exit 0, not 120
+        except Exception:
+            pass
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

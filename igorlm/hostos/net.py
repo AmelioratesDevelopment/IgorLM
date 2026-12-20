@@ -36,8 +36,10 @@ The Linux readers take their files as arguments and their parsers are pure, so b
 tested on either system over text and trees a test writes.
 
 Probing a port. Linux refuses a connection to a closed loopback port in a tenth of a
-millisecond; Windows takes two seconds over it. port_open() gives up after PROBE_TIMEOUT_S, so
-"is it up" costs the same small time on both.
+millisecond; Windows takes two seconds over it. port_open() is hostos.ports' (kept in a module
+of its own, which the Claude Code hooks can afford to import on every firing): a connection
+attempt on Linux, the table of listening sockets on Windows, so "is it up" costs about a
+millisecond on both and never more than PROBE_TIMEOUT_S.
 
 Stdlib only (ctypes and winreg on Windows). Nothing is written and no command runs.
 """
@@ -48,9 +50,9 @@ import struct
 import sys
 
 from igorlm.hostos import WINDOWS
+from igorlm.hostos import ports
+from igorlm.hostos.ports import LOOPBACK, PROBE_TIMEOUT_S, port_open  # noqa: F401  (this module's API)
 
-PROBE_TIMEOUT_S = 0.25
-LOOPBACK = "127.0.0.1"
 PROC_TCP = ("/proc/net/tcp", "/proc/net/tcp6")
 SYS_NET = "/sys/class/net"
 PROC_NET = "/proc/net"
@@ -61,17 +63,6 @@ MAX_DEPTH = 8                     # stacked devices (bridge > bond > VLAN > NIC)
 _LISTEN_STATE = "0A"              # /proc/net/tcp's st column for a listening socket
 _ROUTE_FIELDS = 8                 # Iface Destination Gateway Flags RefCnt Use Metric Mask
 _INET6_FIELDS = 6                 # address ifindex prefix scope flags name
-
-
-def port_open(port, host=LOOPBACK, timeout=PROBE_TIMEOUT_S):
-    """Whether a TCP connection to `host`:`port` (default: this machine's loopback) is
-    accepted within `timeout` seconds. A refusal, a timeout and an unusable port are all
-    False. The connection is closed at once; nothing is sent."""
-    try:
-        with socket.create_connection((host, port), timeout=timeout):
-            return True
-    except (OSError, OverflowError, TypeError, ValueError):
-        return False
 
 
 def _listen_text(address, port):
@@ -231,9 +222,7 @@ if WINDOWS:
 
     _iphlp = ctypes.WinDLL("iphlpapi")
 
-    _AF_INET, _AF_INET6 = 2, 23
-    _LISTENERS_WITH_PID = 3              # TCP_TABLE_OWNER_PID_LISTENER (the IPv6 table has no
-    #                                      plainer class)
+    _AF_INET, _AF_INET6 = ports.AF_INET, ports.AF_INET6
     _TOO_SMALL = (111, 122)              # ERROR_BUFFER_OVERFLOW, ERROR_INSUFFICIENT_BUFFER
     _TRIES = 4                           # a table can grow between the size call and the read
     _GAA_FLAGS = 0x2 | 0x4 | 0x8 | 0x80  # no anycast, multicast or DNS lists; with gateways
@@ -304,10 +293,6 @@ if WINDOWS:
     class _StackRow(ctypes.Structure):   # MIB_IFSTACK_ROW
         _fields_ = [("higher", wintypes.ULONG), ("lower", wintypes.ULONG)]
 
-    _iphlp.GetExtendedTcpTable.argtypes = (
-        ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD), wintypes.BOOL, wintypes.ULONG,
-        ctypes.c_int, wintypes.ULONG)
-    _iphlp.GetExtendedTcpTable.restype = wintypes.DWORD
     _iphlp.GetAdaptersAddresses.argtypes = (
         wintypes.ULONG, wintypes.ULONG, ctypes.c_void_p, ctypes.c_void_p,
         ctypes.POINTER(wintypes.ULONG))
@@ -338,9 +323,9 @@ if WINDOWS:
 
     def _tcp_rows(family, row_type):
         """The rows of the system's table of listening TCP sockets of one address family, or
-        None when it could not be read."""
-        buf = _sized(lambda b, size: _iphlp.GetExtendedTcpTable(
-            b, size, False, family, _LISTENERS_WITH_PID, 0))
+        None when it could not be read (hostos.ports reads the table: the one caller of
+        GetExtendedTcpTable)."""
+        buf = ports.tcp_table(family)
         if buf is None:
             return None
         count = wintypes.DWORD.from_buffer(buf).value

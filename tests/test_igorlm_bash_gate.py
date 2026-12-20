@@ -33,10 +33,18 @@ stubs up, a bare `# direct` is no longer a bypass but a one-line fix-it (T-C11),
 "ESCAPE HATCH" case flips deliberately; DIRECT_CASES pin that a reasoned `# direct: <reason>`
 (or `- reason`, `(reason)`) still bypasses every rule (RT-C4), that `# directory` is not the
 marker, and that a bare marker passes while the daemon is down (EC-C2, no stub needed).
+
+Linux and Windows. The gate is started as Claude Code starts it on the system the suite runs
+on (tests/gate_stubs.py hook_argv: the script's own path on Linux, `python <script>` on
+Windows), with a throwaway home on both. On Windows the Bash tool is Git Bash, so a command
+may name a file as `C:\\dir\\f.c`, `C:/dir/f.c` or `/c/dir/f.c`: PATH_CASES run rule G, rule A
+and rule B with every spelling this system's shell accepts (on Linux they are one spelling).
 """
 import http.server, json, os, shutil, socket, subprocess, sys, tempfile, threading, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import gate_stubs  # noqa: E402  (hook_argv, home_env, bash_spelling; its stubs are not used here)
 GATE = os.path.join(ROOT, "igorlm", "gates", "bash_gate.py")
 BIG = "components/app_specific/power/src/power_manager.c"
 HUGE = "components/app_specific/power/src/huge_table.c"       # a source file over 200 KB
@@ -133,9 +141,9 @@ def _make_clew_fixture():
 
 CLEW_DIR, CLEW_REPOS, CLEW_HOME = _make_clew_fixture()
 GATE_HOME = tempfile.mkdtemp(prefix="igorlm-bash-gate-home-")
-GATE_ENV = dict(os.environ, IGORLM_DAEMON_PORT=str(DAEMON_PORT),
-                IGORLM_BALANCER_PORT=str(BALANCER_PORT), CLEW_STATE_HOME=CLEW_HOME,
-                HOME=GATE_HOME)
+GATE_ENV = gate_stubs.home_env(GATE_HOME, IGORLM_DAEMON_PORT=str(DAEMON_PORT),
+                               IGORLM_BALANCER_PORT=str(BALANCER_PORT),
+                               CLEW_STATE_HOME=CLEW_HOME)
 
 
 def _age(path, seconds=3600):
@@ -149,13 +157,13 @@ def _make_fixture():
     any real developer checkout. power_manager.c only needs to sit between the gate's
     32 KB floor and the (live, queried) context-budget ceiling; ~75 KB matches the
     original fixture's order of magnitude with comfortable margin either side."""
-    d = tempfile.mkdtemp(prefix="igorlm-bash-gate-test-")
+    d = os.path.realpath(tempfile.mkdtemp(prefix="igorlm-bash-gate-test-"))
     os.makedirs(os.path.join(d, "components", "app_specific", "power", "src"))
     os.makedirs(os.path.join(d, ".claude"))
-    with open(os.path.join(d, BIG), "w") as f:
+    with open(os.path.join(d, BIG), "w", newline="\n") as f:      # the same bytes everywhere
         f.write("// synthetic fixture line for gate size-threshold tests\n" * 1500)
     _age(os.path.join(d, BIG))
-    with open(os.path.join(d, HUGE), "w") as f:
+    with open(os.path.join(d, HUGE), "w", newline="\n") as f:
         f.write("// synthetic fixture line for gate size-threshold tests\n" * 4000)
     _age(os.path.join(d, HUGE))
     return d
@@ -203,7 +211,10 @@ CASES = [
 
 
 def _gate(cmd, cwd, gate=GATE, env=None):
-    return subprocess.run([sys.executable, gate], input=json.dumps(
+    """The gate as Claude Code starts it here: the registered command for the checkout's own
+    gate, the same form for a copy of it elsewhere."""
+    argv = gate_stubs.hook_argv("bash") if gate == GATE else gate_stubs.script_argv(gate)
+    return subprocess.run(argv, input=json.dumps(
         {"tool_input": {"command": cmd}, "cwd": cwd}),
         capture_output=True, text=True, env=env or GATE_ENV)
 
@@ -252,7 +263,7 @@ def _make_view_fixture():
     text = "".join(f"int line_{i:04d} = {i};  /* fixture */\n" for i in range(1, 601))
     for rel in ("big.c", "notes.md", "sub/big.c", "fresh/big.c", "cited/big.c", "granted/big.c"):
         os.makedirs(os.path.dirname(os.path.join(d, rel)), exist_ok=True)
-        with open(os.path.join(d, rel), "w") as f:
+        with open(os.path.join(d, rel), "w", newline="\n") as f:
             f.write(text)
         if not rel.startswith("fresh/"):
             _age(os.path.join(d, rel))
@@ -268,7 +279,7 @@ gate_journal.write([gate_journal.record(gate_journal.CITE, os.path.join(VIEW_DIR
                                         90, 410, now=time.time() - 600),
                     gate_journal.record(gate_journal.GRANT, os.path.join(VIEW_DIR, "granted"),
                                         now=time.time() - 300)], state=_EXEMPT_STATE)
-EXEMPT_ENV = dict(GATE_ENV, HOME=EXEMPT_HOME)
+EXEMPT_ENV = gate_stubs.home_env(EXEMPT_HOME, GATE_ENV)
 
 # (expect, label, command, cwd, env). VIEW = a deny of kind bash:view naming locate.
 VIEW_CASES = [
@@ -369,9 +380,9 @@ def _knob_home(lines_, nbytes):
 
 
 KNOB_HOME, JUNK_HOME = _knob_home(60, 1024), _knob_home("abc", "-5")
-KNOB_ENV = dict(GATE_ENV, HOME=KNOB_HOME)
-KNOB_DOWN_ENV = dict(DOWN_ENV, HOME=KNOB_HOME)
-JUNK_ENV = dict(GATE_ENV, HOME=JUNK_HOME)
+KNOB_ENV = gate_stubs.home_env(KNOB_HOME, GATE_ENV)
+KNOB_DOWN_ENV = gate_stubs.home_env(KNOB_HOME, DOWN_ENV)
+JUNK_ENV = gate_stubs.home_env(JUNK_HOME, GATE_ENV)
 # (expect, label, command, env). VIEW = a bash:view deny that names excerpt=True and the
 # threshold in force; the fixture's lines are ~36 B, so 70 lines are 2.5 KB (over 1024).
 KNOB_CASES = [
@@ -405,7 +416,43 @@ for expect, label, cmd, env in KNOB_CASES:
           + ("" if ok else f"\n      reason: {reason[:300]}\n      stderr: {p.stderr[-300:]}"))
 
 
-total = len(CASES) + len(CLEW_CASES) + len(VIEW_CASES) + len(KNOB_CASES) + len(DIRECT_CASES)
+# --- every spelling of a path this system's shell takes (rule G, rule A, rule B) ----------------
+def _spellings(path):
+    """`path` as a Bash command may name it here: the system's own way, with forward slashes,
+    and the way Git Bash spells it on Windows. One spelling on Linux."""
+    return sorted({path, path.replace(os.sep, "/"), gate_stubs.bash_spelling(path)})
+
+
+_VIEW_FILE = os.path.join(VIEW_DIR, "big.c")
+_CAT_FILE = os.path.join(CWD, *HUGE.split("/"))       # over locate's cap: rule A's, not G's
+_GREP_DIR = os.path.join(CWD, "components")
+# (label, command, the redirect's tool, the path its call must name: the system's spelling).
+PATH_CASES = []
+for _name in _spellings(_VIEW_FILE):
+    PATH_CASES.append((f"rule G, the file as {_name}", f"sed -n '100,400p' '{_name}'",
+                       "locate", _VIEW_FILE))
+for _name in _spellings(VIEW_DIR):
+    PATH_CASES.append((f"rule G after cd '{_name}'", f"cd '{_name}' && head -n 300 big.c",
+                       "locate", _VIEW_FILE))
+for _name in _spellings(_CAT_FILE):
+    PATH_CASES.append((f"rule A, the file as {_name}", f"cat '{_name}'", "digest", _CAT_FILE))
+for _name in _spellings(_GREP_DIR):
+    PATH_CASES.append((f"rule B, the directory as {_name}", f"grep -rn clock_trust '{_name}'",
+                       "search", _GREP_DIR))
+for label, cmd, tool, named in PATH_CASES:
+    p = _gate(cmd, ROOT)                          # a cwd that is none of the fixtures
+    reason = ""
+    if '"deny"' in p.stdout:
+        reason = json.loads(p.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+    ok = (p.returncode == 0 and f"mcp__igorlm__{tool}(" in reason
+          and json.dumps(named) in reason)
+    fails += (not ok)
+    print(f"  [{'ok ' if ok else 'FAIL'}] {'DENY' if reason else 'ALLOW':5s} (want DENY )  {label}"
+          + ("" if ok else f"\n      reason: {reason[:300]}\n      stderr: {p.stderr[-300:]}"))
+
+
+total = (len(CASES) + len(CLEW_CASES) + len(VIEW_CASES) + len(KNOB_CASES) + len(DIRECT_CASES)
+         + len(PATH_CASES))
 print(f"\n{total-fails}/{total} passed")
 shutil.rmtree(CWD, ignore_errors=True)
 shutil.rmtree(VIEW_DIR, ignore_errors=True)

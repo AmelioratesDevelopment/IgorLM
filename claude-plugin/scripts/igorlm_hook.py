@@ -16,15 +16,23 @@ plugin stays inert and session-start says which side to update.
 
 Inert (prints nothing; session-start prints one systemMessage naming the fix) when there is
 no pointer, it is unreadable, it names a checkout that is gone, the contract differs, or
-python3 is older than 3.11. Exits 0 whatever happens, so it can never block a tool (exit 2
-would). Stdlib only, and it must parse on Python 3.8 so an old python3 reaches the version
-check instead of a SyntaxError (NFR-4). Linux only for now (feature_cross_platform H-1..H-3).
+this Python is older than 3.11. Exits 0 whatever happens, so it can never block a tool (exit 2
+would). Stdlib only, and it must parse on Python 3.8 so an old Python reaches the version
+check instead of a SyntaxError (NFR-4).
+
+Linux and Windows. hooks.json starts this file through the shell Claude Code gives a hook
+(`sh` on Linux, Git Bash on Windows) with the system's Python, `python3` on Linux and
+`python` on Windows: the installed checkout's igorlm/gates/launch.py states that command and
+why it has that form. Nothing in this file depends on the system: the pointer is under the
+user's home on both, and it imports nothing from the checkout before it has found it.
 """
 import json
 import os
 import runpy
 import sys
-from typing import Optional, Tuple      # not tuple[...]: this file must run its check on 3.8
+
+# The annotations below are strings: `tuple[...]` would not run on 3.8, where this file must
+# still reach its version check, and importing `typing` costs every hook a millisecond or three.
 
 CONTRACT = 1
 MIN_PYTHON = (3, 11)
@@ -44,7 +52,7 @@ def pointer_path() -> str:
     return os.path.expanduser(POINTER)
 
 
-def _read_pointer(path: str) -> Tuple[Optional[dict], str]:
+def _read_pointer(path: str) -> "tuple[dict | None, str]":
     """(record, problem): the pointer's content, or None and the message to show."""
     try:
         with open(path, encoding="utf-8") as f:
@@ -66,12 +74,13 @@ def _read_pointer(path: str) -> Tuple[Optional[dict], str]:
     return data, ""
 
 
-def locate() -> Tuple[Optional[str], str]:
+def locate() -> "tuple[str | None, str]":
     """(entry path, problem): the installed entry to hand the hook to, or None and why not."""
     if sys.version_info < MIN_PYTHON:
-        return None, ("IgorLM plugin inactive: python3 is " + sys.executable + " "
+        return None, ("IgorLM plugin inactive: this Python is " + sys.executable + " "
                       + ".".join(str(n) for n in sys.version_info[:3]) + "; IgorLM needs "
-                      "Python 3.11 or newer as python3 on Claude Code's PATH")
+                      "Python 3.11 or newer as python3 (on Windows: python) on Claude "
+                      "Code's PATH")
     path = pointer_path()
     data, problem = _read_pointer(path)
     if data is None:

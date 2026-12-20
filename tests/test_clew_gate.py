@@ -175,24 +175,28 @@ def t36d_health_is_asked_only_when_about_to_deny():
 def ec34_an_unwritable_or_unreadable_journal_allows():
     """EC-3.4: no DENY record means no repeat escape, so the dossier passes; an unreadable
     journal cannot show a grant, so it passes too (fail open)."""
-    if os.geteuid() != 0:
+    if gate_stubs.CHMOD_BINDS:                    # a read-only state dir, where a mode binds
         state = new_state()
         os.chmod(state, 0o500)
         try:
             assert clew_gate.decide(hook({"subject": "x"}), up=True, state=state) is None
         finally:
             os.chmod(state, 0o700)
+    blocked = gate_stubs.unusable_dir(new_state() + "-is-a-file")   # every system, root too
+    assert clew_gate.decide(hook({"subject": "x"}), up=True, state=blocked) is None
+    assert os.path.isfile(blocked), "nothing was written"
     state = new_state()
     os.makedirs(gj.journal_path(state))           # a directory where the file should be
     assert clew_gate.decide(hook({"subject": "x"}), up=True, state=state) is None
 
 
 def _run(stdin, home, daemon=None, balancer=None):
-    env = dict(os.environ, HOME=home, CLEW_STATE_HOME=CLEW_HOME,
-               IGORLM_DAEMON_PORT=str(daemon or DAEMON),
-               IGORLM_BALANCER_PORT=str(balancer or BALANCER))
-    p = subprocess.run([GATE], input=stdin, capture_output=True, text=True, env=env,
-                       timeout=20)
+    """The hook as Claude Code starts it on this system (igorlm/gates/launch.py)."""
+    env = gate_stubs.home_env(home, CLEW_STATE_HOME=CLEW_HOME,
+                              IGORLM_DAEMON_PORT=str(daemon or DAEMON),
+                              IGORLM_BALANCER_PORT=str(balancer or BALANCER))
+    p = subprocess.run(gate_stubs.hook_argv("clew"), input=stdin, capture_output=True,
+                       text=True, env=env, timeout=20)
     return p
 
 
@@ -230,7 +234,7 @@ def nfr31_the_deny_path_is_fast():
                                 state=new_state())
         times.append((time.perf_counter() - t0) * 1000)
         assert text
-    assert statistics.median(times) < 100, times
+    assert statistics.median(times) < gate_stubs.budget_ms(100), times
 
 
 def nfrg1_the_gate_is_3_11_and_stdlib_only():

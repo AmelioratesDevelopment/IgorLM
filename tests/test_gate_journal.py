@@ -24,7 +24,19 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import gate_stubs  # noqa: E402  (CHMOD_BINDS: where chmod can make a file unreadable)
 from igorlm import gate_journal as gj  # noqa: E402
+from igorlm.hostos import files as hostfiles  # noqa: E402
+
+# Whether this system reads two spellings of a path that differ in case as one (Windows).
+FOLDS = os.path.normcase("A") == "a"
+
+
+def real(path):
+    """`path` as a record holds it: the journal stores os.path.realpath's spelling (on
+    Windows that adds the drive to a path written the Linux way)."""
+    return os.path.realpath(path)
 
 NOW = 1_800_000_000.0
 
@@ -41,13 +53,14 @@ def t_a1_append_and_tail_round_trip_and_a_partial_line_is_skipped():
                   gj.record(gj.GRANT, "/x", now=NOW + 1)], state=d)
         gj.write([gj.record(gj.DENY, "/x/b.py", session="s1", key="k1", now=NOW + 2)], state=d)
         path = gj.journal_path(d)
-        assert os.stat(path).st_mode & 0o777 == 0o600, oct(os.stat(path).st_mode)
+        if hostfiles.MODES_ENFORCED:              # Windows: private by its place, no mode
+            assert os.stat(path).st_mode & 0o777 == 0o600, oct(os.stat(path).st_mode)
         with open(path, "ab") as f:
             f.write(b'{"t": 1, "k": "ci')
         recs = gj.tail_records(d)
         assert _kinds(recs) == ["cite", "grant", "deny"], recs
         cite = recs[0]
-        assert (cite["p"], cite["a"], cite["b"]) == ("/x/a.py", 1, 5), cite
+        assert (cite["p"], cite["a"], cite["b"]) == (real("/x/a.py"), 1, 5), cite
         assert (recs[2]["s"], recs[2]["h"]) == ("s1", "k1"), recs[2]
         assert "a" not in recs[1] and "s" not in recs[1], "absent fields are not written"
 
@@ -67,7 +80,7 @@ def t_a2_rotation_keeps_a_recent_record_visible_through_dot_1():
         assert os.path.getsize(gj.journal_path(d)) < 1000, "a fresh journal after rotation"
         recs = gj.tail_records(d)
         assert gj.cited_covers(recs, "/x/a.py", 10, 20, NOW), "the cite crossed the rotation"
-        assert recs[-1]["p"] == "/after", recs[-1]
+        assert recs[-1]["p"] == real("/after"), recs[-1]
         assert len(recs) <= gj.TAIL_BYTES // size + 2, "the tail is bounded"
 
 
@@ -108,6 +121,36 @@ def t_a3b_grants_cover_files_under_a_directory_or_glob_root_for_ten_minutes():
         assert gj.has_grant([gj.record(gj.GRANT, glob_root, now=NOW)], f, NOW)
 
 
+def t_a3d_two_spellings_of_one_path_match_by_the_systems_own_rule():
+    """Paths are compared by the rule of the system the journal is on (same_path, under):
+    exactly on Linux; on Windows whatever the case and whichever separator, since the daemon
+    and Claude Code may each spell one file their own way. A record written with another
+    spelling is found there, and nowhere is a name prefix taken for a directory."""
+    with tempfile.TemporaryDirectory() as d:
+        sub = os.path.join(d, "Src")
+        os.makedirs(sub)
+        f = os.path.join(sub, "Main.c")
+        with open(f, "w") as fh:
+            fh.write("x\n")
+        f, sub = real(f), real(sub)
+        other = f.swapcase()                       # the same file only where case folds
+        assert gj.same_path(f, f) and gj.same_path(f, other) == FOLDS
+        assert gj.same_path(f, f.replace(os.sep, "/")), "either separator names it"
+        assert not gj.same_path(f, None) and not gj.same_path(None, None)
+        cite = {"t": NOW, "k": gj.CITE, "p": other, "a": 1, "b": 50}
+        assert gj.cited_covers([cite], f, 1, 50, NOW) == FOLDS
+        slashed = dict(cite, p=f.replace(os.sep, "/"))
+        assert gj.cited_covers([slashed], f, 1, 50, NOW)
+        grant = {"t": NOW, "k": gj.GRANT, "p": sub.swapcase()}
+        assert gj.has_grant([grant], f, NOW) == FOLDS
+        assert gj.under(f, sub) and gj.under(sub, sub) and not gj.under(sub, f)
+        assert gj.under(f, sub + os.sep), "a root given with its separator"
+        assert not gj.under(sub + "x", sub), "a prefix is not a directory"
+        assert not gj.under(f, None) and not gj.under(None, sub)
+        assert gj.grant_root(sub.replace(os.sep, "/") + "/**/*.c") == sub, \
+            "a glob written with forward slashes has the same static root"
+
+
 def t_a3c_denied_recently_matches_the_key_within_two_minutes():
     """FR-8 (d): the insist escape is the same key within 120 s."""
     recs = [gj.record(gj.DENY, "/x/a.py", session="s", key="abc", now=NOW - 30)]
@@ -133,12 +176,15 @@ def ec_a6_corrupt_lines_and_a_missing_journal_never_raise():
         recs = gj.tail_records(d)
         assert _kinds(recs) == ["grant"], recs
         assert not gj.cited_covers(recs, "/ok", 1, 2, NOW)
-        os.chmod(gj.journal_path(d), 0)
-        try:
-            if os.geteuid() != 0:
+        if gate_stubs.CHMOD_BINDS:                # a mode this user's read is refused by
+            os.chmod(gj.journal_path(d), 0)
+            try:
                 assert gj.tail_records(d) is None, "unreadable is None, not []"
-        finally:
-            os.chmod(gj.journal_path(d), 0o600)
+            finally:
+                os.chmod(gj.journal_path(d), 0o600)
+    with tempfile.TemporaryDirectory() as d:      # unreadable on every system, for root too:
+        os.makedirs(gj.journal_path(d))           # a directory stands where the journal is
+        assert gj.tail_records(d) is None, "unreadable is None, not []"
     with tempfile.TemporaryDirectory() as d:
         with open(gj.journal_path(d) + ".1", "w") as f:       # rotated, current not yet made
             f.write(json.dumps(gj.record(gj.CITE, "/r.c", 1, 2, now=NOW)) + "\n")
@@ -166,6 +212,7 @@ TESTS = [t_a1_append_and_tail_round_trip_and_a_partial_line_is_skipped,
          t_a3_cited_covers_slack_window_and_symlinks,
          t_a3b_grants_cover_files_under_a_directory_or_glob_root_for_ten_minutes,
          t_a3c_denied_recently_matches_the_key_within_two_minutes,
+         t_a3d_two_spellings_of_one_path_match_by_the_systems_own_rule,
          ec_a6_corrupt_lines_and_a_missing_journal_never_raise,
          t_a1b_a_failed_write_raises_oserror]
 

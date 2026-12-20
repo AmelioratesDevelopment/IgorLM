@@ -16,12 +16,13 @@ to split briefed from unbriefed subagents (R4).
 
 NEVER BREAKS A LAUNCH. Bad input, a missing or oversized doc, an unwritable state dir or any
 other error: exit 0, and stdout is either the whole payload or nothing. A state error still
-briefs. Stdlib only, on the system python3, importing nothing but igorlm.briefing_log;
-measured median ~20 ms (tests/test_subagent_brief.py T-17).
+briefs. Stdlib only, on the system Python, importing nothing but igorlm.briefing_log and,
+when it probes, the host layer's port probe (igorlm.hostos.ports: about a millisecond whether
+the port is open or closed, on Linux and on Windows); measured median ~20 ms on Linux
+(tests/test_subagent_brief.py T-17).
 """
 import json
 import os
-import socket
 import sys
 
 # Imported the bash_gate/clew_state way, after the stdlib on sys.path. Any failure (the hook
@@ -36,7 +37,6 @@ except Exception:
 DOC = os.path.join(_REPO, "docs", "subagent-briefing.md")
 # The daemon's port, overridable like bash_gate's so a test can point at a throwaway stub.
 DEFAULT_DAEMON_PORT = 1236
-PROBE_TIMEOUT_S = 0.3
 MAX_CHARS = 3000                # NFR-2: ~750 tokens; a longer doc injects nothing, never a cut
 # Built-in agent types that get no MCP tools, so a briefing about IgorLM would only mislead.
 NO_MCP_AGENTS = frozenset({"statusline-setup", "claude-code-guide"})
@@ -50,20 +50,19 @@ def payload(text):
 
 
 def daemon_up():
-    """True when something accepts a TCP connection on the daemon port. A malformed
-    IGORLM_DAEMON_PORT is an error main() swallows, so it can never fail the launch."""
+    """True when something accepts a TCP connection on the daemon port (the host layer's
+    bounded probe, imported here so that a firing that never probes does not pay for it). A
+    malformed IGORLM_DAEMON_PORT, or a checkout without the probe, is an error main()
+    swallows, so it can never fail the launch."""
     port = int(os.environ.get("IGORLM_DAEMON_PORT") or DEFAULT_DAEMON_PORT)
-    try:
-        with socket.create_connection(("127.0.0.1", port), timeout=PROBE_TIMEOUT_S):
-            return True
-    except OSError:
-        return False
+    from igorlm.hostos import ports
+    return ports.port_open(port)
 
 
 def _read_input():
     """The hook's stdin as a JSON object, or None for empty, malformed or non-object input."""
     try:
-        inp = json.loads(sys.stdin.read())
+        inp = json.loads(sys.stdin.buffer.read())     # bytes: UTF-8 on every system
     except ValueError:
         return None
     return inp if isinstance(inp, dict) else None

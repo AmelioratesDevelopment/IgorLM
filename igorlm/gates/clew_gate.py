@@ -129,7 +129,7 @@ def decide(inp, up, state=None, now=None):
 def main():
     """Read the hook input, print a deny when the rule fires; never raise, never block."""
     try:
-        text = decide(json.load(sys.stdin), up=view_policy.Health().up)
+        text = decide(json.load(sys.stdin.buffer), up=view_policy.Health().up)   # UTF-8 bytes
     except Exception:                             # NFR-G2: a gate that raises blocks the call
         return
     if text:
