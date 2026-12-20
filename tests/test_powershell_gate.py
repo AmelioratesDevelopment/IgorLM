@@ -117,7 +117,8 @@ def g1_the_syntax_it_reads():
                                                     (W, "a@b")]]]
     assert shape("x --% a | b ; c\nd")[0][0][1][0] == O, "--% : the rest of the line is not read"
     assert shape("x --% a | b ; c\nd")[1] == [[(W, "d")]]
-    assert shape("x @'\na | b ; '\n'@ y\nz")[1] == [[(W, "z")]], "a here-string is one unknown word"
+    assert shape("x @'\na | b ; '\n'@ y\nz")[1] == [[(W, "z")]], \
+        "a here-string is one unknown word"
     assert shape("[IO.File]::ReadAllText('a.py')")[0][0][0][0] == O
     for junk in ("gc 'a.py", 'gc "a.py', "gc (a.py", "gc a.py)", "x { y", "x }", "@'\nopen"):
         try:
@@ -208,7 +209,8 @@ def g2_views_and_the_lines_they_select():
                        ("head -n 300 big.py", "gc big.py -TotalCount 300"),
                        ("tail -n 300 big.py", "gc big.py -Tail 300"),
                        ("cat big.py | sed -n '100,400p'", "(gc big.py)[99..399]"),
-                       ("head -n 400 big.py | tail -n 301", "gc big.py -Head 400 | select -Last 301")):
+                       ("head -n 400 big.py | tail -n 301",
+                        "gc big.py -Head 400 | select -Last 301")):
         a = vp.select_ranges(vp.bash_views(bash, WORK)[0].steps, 600)
         b = vp.select_ranges(views(pwsh)[0][1], 600)
         assert a == b, (bash, a, pwsh, b)
@@ -385,13 +387,15 @@ LET_THROUGH = [
     "Get-Content big.py | select Length", "Get-Content big.py | select -ExpandProperty Length",
     "Get-Content big.py | select -First $n", "Get-Content big.py | select -Index 5..9",
     "Get-Content big.py | Out-String -Width 200", "Get-Content big.py | ConvertFrom-Json",
-    "(Get-Content big.py).Count", "(Get-Content big.py).Length", "(Get-Content big.py -Raw).Length",
-    "(Get-Content big.py) -join ''", "(Get-Content big.py)[$a..$b]", "(Get-Content big.py)[-9..-5]",
+    "(Get-Content big.py).Count", "(Get-Content big.py).Length",
+    "(Get-Content big.py -Raw).Length", "(Get-Content big.py) -join ''",
+    "(Get-Content big.py)[$a..$b]", "(Get-Content big.py)[-9..-5]",
     "(Get-Content big.py)[0..9+20..29]", "(Get-Content big.py; 1)[0]", "& (Get-Content big.py)",
     "[IO.File]::ReadAllText('big.py')", "[System.IO.File]::ReadAllLines(\"big.py\")",
     "foreach ($f in 'big.py') { Get-Content $f }", "if (Test-Path big.py) { Get-Content big.py }",
     "1..3 | ForEach-Object { Get-Content big.py }", "Invoke-Command { Get-Content big.py }",
-    "powershell -Command \"Get-Content big.py\"", "cmd /c type big.py", "Write-Output 'Get-Content big.py'",
+    "powershell -Command \"Get-Content big.py\"", "cmd /c type big.py",
+    "Write-Output 'Get-Content big.py'",
     "'Get-Content' big.py", "more /E big.py", "more +100 big.py", "more",
     "Get-Content big.py --% raw", "sed -n '1,5p;d' big.py", "head -c 100 big.py",
     "Get-Item big.py", "Test-Path big.py", "Get-ChildItem big.py",
@@ -587,11 +591,13 @@ def p1_a_powershell_command_is_redirected_exactly_as_its_bash_equivalent():
     for bash_cmd, pwsh_cmd, kind, tool, cwd in PARITY:
         a, _ = gate(BASH, bash_cmd, cwd)
         b, _ = gate(POWERSHELL, pwsh_cmd, cwd)
-        assert a and b, f"not denied: bash {bool(a)} `{bash_cmd}`, powershell {bool(b)} `{pwsh_cmd}`"
+        assert a and b, (f"not denied: bash {bool(a)} `{bash_cmd}`, "
+                         f"powershell {bool(b)} `{pwsh_cmd}`")
         for text in (a, b):
             assert gate_kinds.denial_kind(text) == kind, (kind, text)
             assert f"mcp__igorlm__{tool}(" in text and "`# direct: <reason>`" in text, text
-        assert call_of(a) == call_of(b), f"{pwsh_cmd}\nbash       {call_of(a)}\npowershell {call_of(b)}"
+        assert call_of(a) == call_of(b), \
+            f"{pwsh_cmd}\nbash       {call_of(a)}\npowershell {call_of(b)}"
         if kind == gate_kinds.BASH_VIEW:
             span = a[a.index(" ("):a.index("; views of")]
             assert span in b, f"{pwsh_cmd}: the lines differ\nbash {span}\npowershell {b}"

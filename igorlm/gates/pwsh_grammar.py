@@ -378,7 +378,7 @@ class _Lexer:
         else:
             self.i = i + 1
 
-    def _plain(self):
+    def _char(self):
         c = self.cmd[self.i]
         self._add(c, OTHER if c == "[" and self.kind is None else WORD)   # [type]::Member
         self.i += 1
@@ -410,7 +410,7 @@ class _Lexer:
             elif c in handlers:
                 handlers[c](self)
             else:
-                self._plain()
+                self._char()
         self._end_line()
         return self.lines
 
