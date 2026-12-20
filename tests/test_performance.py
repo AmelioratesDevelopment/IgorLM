@@ -287,11 +287,9 @@ def t24_cli_flags():
 def t26_a_ledger_that_is_a_directory_fails_only_the_ledger_sections():
     reset(ledger=False)
     os.makedirs(ENV["IGORLM_LEDGER"])
-    try:                                    # what this system says when a directory is opened
-        open(ENV["IGORLM_LEDGER"]).close()  # as a file: IsADirectoryError on Linux,
-        raise AssertionError("a directory opened as a file")
-    except OSError as e:                    # PermissionError on Windows
-        refusal = type(e).__name__
+    # ledger_stats.read_rows names a directory as one on both systems (opening one says
+    # "Permission denied" on Windows, which names the wrong fault).
+    refusal = "IsADirectoryError"
     data, r = run_json()
     for part in (data["igorlm"], data["overflow"], data["headline"]["savings"],
                  data["coverage"]["ledger"]):

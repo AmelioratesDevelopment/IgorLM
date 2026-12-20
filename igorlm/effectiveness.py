@@ -375,9 +375,13 @@ class _Store:
         self.bump("segments_settled")
 
     def settle_idle(self, files, now, settle_s):
+        """Settle every file idle for `settle_s`. A file's idle time is never negative: a
+        modification time ahead of `now` (a file written since the clock's last tick, which
+        on Windows before Python 3.13 is up to 16 ms ago; a clock that was set back) is idle
+        for 0 s, so `settle_s` 0 settles every file, as it says."""
         for entry in files.values():
             eff = entry.get("eff") or {}
-            if eff.get("log") and now - entry.get("mtime", now) >= settle_s:
+            if eff.get("log") and max(0.0, now - entry.get("mtime", now)) >= settle_s:
                 self.settle(entry)
 
     def close(self, files):

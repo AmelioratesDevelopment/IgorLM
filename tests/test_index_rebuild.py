@@ -484,8 +484,11 @@ def ec02_a_killed_rebuild_leaves_the_old_or_the_new_index_never_a_partial_one():
             child = subprocess.Popen([sys.executable, PERF, "--full", "--json"], env=env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             time.sleep(delay)
-            if child.poll() is None:
-                hostprocs.kill(child.pid)                 # SIGKILL | TerminateProcess
+            try:
+                if child.poll() is None:
+                    hostprocs.kill(child.pid)             # SIGKILL | TerminateProcess
+            except OSError:                               # it ended on its own just now
+                pass
             child.wait(timeout=30)
             for path, spec in ((u_idx, cost._INDEX_SPEC), (e_idx, eff._SPEC)):
                 state_ = sf.read_state(path, spec)

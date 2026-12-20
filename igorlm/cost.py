@@ -491,7 +491,7 @@ def _retention_days(settings_path=None):
     ~/.claude/settings.json; not settings.local.json or managed settings), and a
     retention raised AFTER deletions happened under-flags the months they emptied."""
     try:
-        with open(settings_path or CLAUDE_SETTINGS_PATH) as f:
+        with open(settings_path or CLAUDE_SETTINGS_PATH, encoding="utf-8") as f:
             doc = json.load(f)
     except (OSError, ValueError):
         return DEFAULT_RETENTION_DAYS
@@ -868,7 +868,7 @@ def _ledger_rows(path):
     """Each parsed ledger row (a JSON object); blank and unparseable lines are skipped."""
     if not os.path.isfile(path):
         return
-    with open(path, errors="replace") as f:
+    with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             if not line.strip():
                 continue
