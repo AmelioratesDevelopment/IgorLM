@@ -13,8 +13,9 @@ link renamed over the old one) and on Windows (a junction whose target is rewrit
   * T-03  a switch goes through while a file under the link is open and while a child's
           working directory is the link; the open file still reads the OLD target's bytes;
   * T-04  another process sees the switch at once;
-  * T-05  a real directory or a file where the link goes is refused and left alone; a target
-          that is no directory is refused and the link keeps naming what it named;
+  * T-05  a real directory where the link goes is refused and left alone, with its files; a
+          plain file of that name gives way to the link; a target that is no directory is
+          refused and the link keeps naming what it named;
   * T-06  a `<link>.new` left by a crash (itself a link) does not stop the next switch, and
           is gone after it;
   * T-07  relative=True: the link survives moving the folder that holds it and its target
@@ -141,22 +142,20 @@ def t05_what_is_not_a_link_is_refused_and_left_alone():
         os.makedirs(real)
         with open(os.path.join(real, "keep"), "wb") as f:
             f.write(b"mine")
-        plain = os.path.join(d, "plain.txt")
-        with open(plain, "wb") as f:
-            f.write(b"text")
-        for taken in (real, plain):
-            try:
-                links.point(a, taken)
-            except OSError:
-                pass
-            else:
-                raise AssertionError(f"point() replaced {taken}, which is no link")
+        try:
+            links.point(a, real)
+        except OSError:
+            pass
+        else:
+            raise AssertionError(f"point() replaced {real}, a real directory")
         with open(os.path.join(real, "keep"), "rb") as f:
             assert f.read() == b"mine"
-        with open(plain, "rb") as f:
-            assert f.read() == b"text"
-        assert not links.is_link(real) and not links.is_link(plain)
+        assert not links.is_link(real)
+        links.remove(real + links.NEW_SUFFIX)             # a refused call may leave its scratch
+        with open(link, "wb") as f:                       # a plain file where the link goes
+            f.write(b"text")
         links.point(a, link)
+        assert links.is_link(link) and _who(link) == b"a"
         for bad in (os.path.join(a, "who"), os.path.join(d, "absent")):
             try:
                 links.point(bad, link)
@@ -166,8 +165,6 @@ def t05_what_is_not_a_link_is_refused_and_left_alone():
                 raise AssertionError(f"point() took {bad}, which is no directory")
         assert _who(link) == b"a", "a refused switch moved the link"
         links.remove(link)
-        for leftover in (real + links.NEW_SUFFIX, plain + links.NEW_SUFFIX):
-            links.remove(leftover)                        # a refused call may leave its scratch
 
 
 def t06_a_scratch_link_left_by_a_crash_does_not_stop_the_next_switch():

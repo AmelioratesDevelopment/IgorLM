@@ -3,7 +3,8 @@ junction on Windows.
 
   directory(target, link)   make `link` name the existing directory `target`
   point(target, link)       make `link` name the directory `target` whether or not `link`
-                            already names another: the switch of a link that is in use
+                            already names another: the switch of a link that is in use. A
+                            plain file of that name is replaced; a real directory is refused
   is_link(path)             whether `path` is itself such a name (not what it names)
   remove(path)              remove the name, never what it names; whether one was removed
 
@@ -134,9 +135,9 @@ if WINDOWS:
 
     def point(target, link, relative=False):
         """Make `link` name the directory `target`, in one step for every reader (module
-        docstring). `link` is absent or a junction; anything else there is a FileExistsError
-        and is left alone. `relative` changes nothing here: a junction's target is absolute.
-        Raises OSError (NotADirectoryError when `target` is no directory)."""
+        docstring). `relative` changes nothing here: a junction's target is absolute.
+        Raises OSError (NotADirectoryError when `target` is no directory; a real directory
+        where the link goes is left alone)."""
         target = os.path.abspath(target)
         if not os.path.isdir(target):
             raise NotADirectoryError(f"{target} is not a directory")
@@ -151,11 +152,16 @@ if WINDOWS:
                     if time.monotonic() >= deadline:
                         raise
                     time.sleep(RETARGET_POLL_S)
-        if os.path.lexists(link):
-            raise FileExistsError(f"{link} exists and is not a junction")
+        if os.path.isdir(link) and not os.path.islink(link):
+            raise IsADirectoryError(f"{link} is a directory, not a link")
         scratch = link + NEW_SUFFIX
         remove(scratch)
         _winapi.CreateJunction(target, scratch)
+        # What else may stand there is no junction and no directory: a plain file, or a
+        # symbolic link somebody made by hand. Nothing can be renamed over it here, so it
+        # goes first; no reader was resolving a directory through a plain file.
+        if not remove(link) and os.path.lexists(link):
+            os.unlink(link)
         os.rename(scratch, link)
 
     def is_link(path):
@@ -185,9 +191,9 @@ else:
 
     def point(target, link, relative=False):
         """Make `link` name the directory `target`, in one step for every reader (module
-        docstring). `link` is absent or a symbolic link; a directory there is an OSError and
-        is left alone. `relative`: store the target's path relative to the link's folder.
-        Raises OSError (NotADirectoryError when `target` is no directory)."""
+        docstring). `relative`: store the target's path relative to the link's folder.
+        Raises OSError (NotADirectoryError when `target` is no directory; a real directory
+        where the link goes is left alone)."""
         if not os.path.isdir(target):
             raise NotADirectoryError(f"{target} is not a directory")
         target = os.path.abspath(target)

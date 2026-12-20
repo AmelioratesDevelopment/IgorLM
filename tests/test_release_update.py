@@ -44,7 +44,10 @@ the installer, the venv and the update client all run unchanged.
   * while the update lock is held, check and repair are refused and status shows the state
           without repairing (a repair never races a switch);
   * an unreadable release-state.json is set aside for a human and rebuilt from the link alone:
-    no previous version is guessed, so a rollback is refused.
+    no previous version is guessed, so a rollback is refused;
+  * the command line, started as a detached update starts it (`python -I -c ...`, which
+    ignores PYTHONUTF8), writes UTF-8 with "\\n" line ends whatever the locale: text outside
+    the console's code page (here the app root's own name) never ends a run.
 
 Run: <venv>/bin/python tests/test_release_update.py
 """
@@ -52,6 +55,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import sysconfig
 import tempfile
@@ -59,7 +63,8 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_fixture as fx  # noqa: E402
 import release_install_fixture as rif  # noqa: E402
-from release_client_fixture import HealthyStack, StaticServer, publish, write_static  # noqa: E402
+from release_client_fixture import (HealthyStack, StaticServer,  # noqa: E402
+                                    fake_complete_version, publish, write_static)
 from release_fixture import ROOT, MinisignKey  # noqa: E402
 
 sys.path.insert(0, ROOT)
@@ -390,6 +395,29 @@ def t_repair_runs_first():
         assert (st.current, st.previous) == ("0.9.3", "0.9.4"), (st, out)
 
 
+def t_the_command_line_writes_utf8_whatever_the_locale():
+    """`status` of an install whose app root has a name no Western code page holds, run in a
+    child started the way updater.detached_argv starts the job (isolated: PYTHONUTF8 is not
+    read), with its output going to a pipe as it goes to update.log: exit 0, and the path is
+    there in UTF-8. The child's home is a scratch directory and IGORLM_SKIP_SERVICES=1, so it
+    asks no service manager and probes no port."""
+    with tempfile.TemporaryDirectory() as tmp:
+        lay = layout.Layout(os.path.join(tmp, "app ✗ テスト"))
+        fake_complete_version(lay.versions, "0.9.3")
+        layout.switch(lay, "0.9.3")
+        home = os.path.join(tmp, "home")
+        os.makedirs(home)
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith(("IGORLM_", "PYTHON", "LC_", "LANG"))}
+        env.update(rif.home_vars(home), IGORLM_APP_DIR=lay.root, IGORLM_SKIP_SERVICES="1")
+        argv = [sys.executable, "-I", "-c", updater._SELF_START.format(root=ROOT), "status"]
+        r = subprocess.run(argv, env=env, capture_output=True, timeout=120,
+                           stdin=subprocess.DEVNULL)
+        assert r.returncode == 0, (r.returncode, r.stdout, r.stderr)
+        assert f"app: {lay.root}\n".encode("utf-8") in r.stdout, r.stdout
+        assert b"current: 0.9.3" in r.stdout and b"\r\n" not in r.stdout, r.stdout
+
+
 if __name__ == "__main__":
     fx.run([t12_check_reports_available_and_caches_it, fr7_update_installs_switches_and_records,
             it3_an_unhealthy_start_rolls_back_by_itself,
@@ -402,4 +430,5 @@ if __name__ == "__main__":
             t_a_signature_problem_refuses_the_update_before_any_download,
             ec25_the_detached_job_runs_from_the_resolved_version_never_through_current,
             t_check_status_and_repair_wait_for_a_running_update,
-            t_an_unreadable_state_is_set_aside_and_nothing_is_guessed, t_repair_runs_first])
+            t_an_unreadable_state_is_set_aside_and_nothing_is_guessed, t_repair_runs_first,
+            t_the_command_line_writes_utf8_whatever_the_locale])
