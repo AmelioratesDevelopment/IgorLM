@@ -35,9 +35,6 @@ test_gather_directories
 test_history_scan
 test_history_scan_api
 test_index_rebuild
-test_install_check
-test_install_probe
-test_install_release
 test_launch   # two cases left: a release layout's path forms (rt03, fr15)
 test_launch_execute
 test_ledger_stats
@@ -66,7 +63,6 @@ test_setup_cli
 test_setup_verify_chat
 test_tier_approval
 test_tier_candidates
-test_tier_installer
 test_tier_report
 test_transcripts
 test_tray_removal

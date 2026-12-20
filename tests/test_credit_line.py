@@ -48,7 +48,7 @@ CREDIT_MARKER = "{{CREDIT}}"
 # templates), the CLI, the shell libraries and the installer. Documentation (README, docs/)
 # carries the credit on purpose and is not a definition site.
 SOURCE_DIRS = ("igorlm", "bin", "lib")
-SOURCE_FILES = ("install.sh",)
+SOURCE_FILES = ("install.sh", "install.cmd")
 
 
 def parse(path):

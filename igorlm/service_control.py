@@ -1167,3 +1167,82 @@ def follow_log(unit: str, *, platform: str | None = None, out=None) -> int:
     except OSError as e:
         print(f"`{' '.join(argv)}` could not run: {e}", file=sys.stderr)
         return MISSING_TOOL
+# ---- the installer's calls (igorlm/installer.py, igorlm/hostos/install.py) ------------------
+# What an install asks of the service manager besides the calls above. Each is one systemd
+# call on Linux, written here because this file is the one place a systemctl call may be,
+# and its Task Scheduler counterpart on Windows.
+#
+#   session_reason()        `systemctl --user status`: is there a user session to install into
+#   enable_now(unit)        `systemctl --user enable --now <unit>`
+#   restart_installed(unit) `systemctl --user restart <unit>`: run the definition installed NOW
+#   exec_start(unit)        `systemctl --user show -p ExecStart --value <unit>`: what runs
+#   start_queued(unit)      `systemctl --user start --no-block <unit>`
+#   linger(user)            `loginctl show-user <user> -p Linger --value`
+LINGER_TIMEOUT_S = 10.0
+LOGINCTL = "loginctl"
+ACTIVE = "active"              # active_text()'s word for a unit that runs now
+
+
+def session_reason(*, platform: str | None = None) -> str | None:
+    """Why this user's service manager cannot be used right now, or None when it can:
+    `systemctl --user status` answers (a user session exists) | Task Scheduler can be driven."""
+    why = unsupported_reason(platform)
+    if why or _tasks(platform):
+        return why
+    ok, out = _run([SYSTEMCTL, "--user", "status"], SHOW_TIMEOUT_S)
+    return None if ok else out
+
+
+def enable_now(unit: str, *, platform: str | None = None) -> Outcome:
+    """`systemctl --user enable --now <unit>`: start at login from now on, and start it if
+    it is down (a unit that runs is left running). On Windows: the task's logon trigger is
+    switched on, then start()."""
+    if _on_tasks(platform):
+        out = Outcome(*hostservices.set_enabled(unit, True))
+        return Outcome(*hostservices.start(unit)) if out.ok else out
+    return _call([SYSTEMCTL, "--user", "enable", "--now", unit], START_TIMEOUT_S, platform)
+
+
+def restart_installed(unit: str, *, platform: str | None = None) -> Outcome:
+    """`systemctl --user restart <unit>`: stop it if it runs, start it as it is defined NOW,
+    and return once it has started (the installer's call after it rewrote the definition;
+    never for the caller's own unit: restart_self() queues that). On Windows:
+    hostservices.restart_fresh(), because a restart told to a running supervisor keeps the
+    command line that supervisor was started with, whatever is registered since."""
+    if _on_tasks(platform):
+        return Outcome(*hostservices.restart_fresh(unit))
+    return _call([SYSTEMCTL, "--user", "restart", unit], START_TIMEOUT_S, platform)
+
+
+def exec_start(unit: str, *, platform: str | None = None) -> str:
+    """What the manager says `unit` runs, as one text (`systemctl --user show -p ExecStart
+    --value`: the definition it has LOADED, which is not the file's while a reload is
+    owed); "" when it cannot be read. On Windows: the command the unit's task supervises."""
+    if unsupported_reason(platform):
+        return ""
+    if _tasks(platform):
+        return subprocess.list2cmdline(hostservices.facts(unit).exec_argv)
+    ok, out = _run([SYSTEMCTL, "--user", "show", "-p", "ExecStart", "--value", unit],
+                   SHOW_TIMEOUT_S)
+    return out if ok else ""
+
+
+def start_queued(unit: str, *, platform: str | None = None) -> Outcome:
+    """`systemctl --user start --no-block <unit>`: queue a start and return at once (a
+    oneshot that runs for minutes: the report timer's catch-up run). On Windows a timer's
+    task starts its first run when it is registered: nothing to queue."""
+    if _on_tasks(platform):
+        return Outcome(True, (), "")
+    return _call([SYSTEMCTL, "--user", "--no-block", "start", unit], RESTART_TIMEOUT_S,
+                 platform)
+
+
+def linger(user: str, *, platform: str | None = None) -> bool | None:
+    """Whether the user's services keep running after logout (`loginctl show-user <user> -p
+    Linger --value`); None when it cannot be told, and on Windows, where a per-user task
+    runs only while its user is logged on and no setting changes that."""
+    if _tasks(platform) or shutil.which(LOGINCTL) is None:
+        return None
+    ok, out = _run([LOGINCTL, "show-user", user, "-p", "Linger", "--value"], LINGER_TIMEOUT_S)
+    answer = out.strip() if ok else ""
+    return {"yes": True, "no": False}.get(answer)

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """T-32 (feature_release_updates NFR-1, D-R7): nothing in the release client or the maintainer
-tool elevates. A sweep of igorlm/release/ and tools/release/, and of Phase 3's files (install.sh,
+tool elevates. A sweep of igorlm/release/ and tools/release/, and of Phase 3's files (the
+installer: install.sh, install.cmd, igorlm/installer.py and its host half;
 bin/igorlmctl and lib/ whole, the update job, the update source and the outcome vocabulary),
 for sudo, pkexec, runas and `Start-Process -Verb` finds nothing.
 
@@ -16,7 +17,8 @@ from release_fixture import ROOT  # noqa: E402
 
 PATTERN = re.compile(r"\b(sudo|pkexec|runas)\b|Start-Process\s+[^\n]*-Verb", re.IGNORECASE)
 SWEPT = ("igorlm/release", "tools/release", "lib")
-SWEPT_FILES = ("install.sh", "bin/igorlmctl", "bin/igorlmctl.cmd", "igorlm/ctl.py",
+SWEPT_FILES = ("install.sh", "install.cmd", "igorlm/installer.py", "igorlm/hostos/install.py",
+               "igorlm/legacy_tray.py", "bin/igorlmctl", "bin/igorlmctl.cmd", "igorlm/ctl.py",
                "igorlm/ctl_link.py", "igorlm/checkout.py", "igorlm/hostos/launchers.py",
                "igorlm/update_job.py", "igorlm/update_source.py", "igorlm/update_result.py")
 
@@ -26,7 +28,7 @@ def _swept() -> list[str]:
     for top in SWEPT:
         for d, _dirs, names in os.walk(os.path.join(ROOT, top)):
             paths += [os.path.join(d, n) for n in names
-                      if n.endswith((".py", ".sh", ".ps1", ".txt", ".json"))]
+                      if n.endswith((".py", ".sh", ".ps1", ".cmd", ".txt", ".json"))]
     return paths
 
 

@@ -280,7 +280,10 @@ STDLIB_GATE_SIDE = ("igorlm/gate_journal.py", "igorlm/view_policy.py",
                     "igorlm/service_control.py", "igorlm/hostos/launchers.py",
                     "igorlm/hostos/_shortcut.py", "igorlm/hostos/desktop.py",
                     "igorlm/hostos/terminal.py",
-                    "igorlm/release/layout.py", "igorlm/release/tree.py")
+                    "igorlm/release/layout.py", "igorlm/release/tree.py",
+                    # the installer runs on the system Python before any venv exists
+                    "igorlm/installer.py", "igorlm/legacy_tray.py",
+                    "igorlm/hostos/install.py")
 
 
 def _imported_roots(tree):

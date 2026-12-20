@@ -6,8 +6,8 @@ Pinned:
 
   * the ONE template, assets/igorlm.desktop.in: Name=IgorLM, the dashboard Comment, and
     Exec=__REPO__/bin/igorlmctl open,
-  * `igorlmctl launcher` writes exactly the rendered template, and install.sh's step-8 render
-    and up-to-date comparison then call it current (the two writers can no longer drift),
+  * `igorlmctl launcher` writes exactly the rendered template, and the installer's step-8
+    up-to-date comparison then calls it current (the two writers can no longer drift),
   * T-46: `open`, `dashboard` and `settings` are in the usage header and dispatch; `open --help`
     is the launcher's own help; `dashboard [panel]` and `settings [panel]` print their URL and,
     with no desktop, open nothing and print the way in from another machine (an SSH tunnel
@@ -17,12 +17,13 @@ The command is igorlm/ctl.py behind this system's launcher (tests/ctl_fixture.py
 that must have no desktop, or one, is staged for real by tests/desktop_stage.py.
 
 HERMETIC: every command runs with the home pointed at a temp dir (ctl_fixture.env),
-IGORLM_SKIP_SERVICES=1, the setup summary off, and the daemon port pointed at a closed port. install.sh is not
-run whole (its --check probes the live balancer port): its step-8 render and comparison lines
-are run on their own. Nothing is opened, no unit is touched, and nothing is mocked.
+IGORLM_SKIP_SERVICES=1, the setup summary off, and the daemon port pointed at a closed port.
+The installer is not run whole (its step 1 asks the service manager): its step-8 comparison
+is asked on its own. Nothing is opened, no unit is touched, and nothing is mocked.
 
 Run: python3 tests/test_launch_entry.py
 """
+import inspect
 import os
 import socket
 import subprocess
@@ -37,7 +38,6 @@ import desktop_stage  # noqa: E402
 from igorlm.hostos import launchers  # noqa: E402
 
 CTL_SCRIPT = ctl_fixture.SOURCE      # igorlm/ctl.py: what both launchers start
-INSTALL = os.path.join(ROOT, "install.sh")
 TEMPLATE = os.path.join(ROOT, "assets", "igorlm.desktop.in")
 
 
@@ -83,38 +83,39 @@ def the_template_is_the_dashboard_launcher():
 
 
 def launcher_writes_the_template_and_install_check_calls_it_current():
-    """`igorlmctl launcher` writes the rendered template, and install.sh's own step-8 render
-    and comparison (`[ "$(cat "$path")" = "$content" ]` in install_desktop_entry) call it up to
-    date. The two install.sh lines run on their own: a whole `install.sh --check` would also
-    probe the live balancer port, which a test must not touch.
-
-    Where the app entry is no desktop-entry file (Windows: a Start Menu shortcut), the same
-    command writes the shortcut under the throwaway home: what `igorlmctl open` runs
-    (igorlm.launch in this tree), described by the template's Comment."""
+    """`igorlmctl launcher` writes the rendered template, and the installer's own step-8
+    comparison (igorlm.hostos.install.entry_current, over the same template) calls it up to
+    date. The comparison runs on its own: a whole installer run would also ask the service
+    manager, which this test has no reason to."""
+    from igorlm import installer
+    from igorlm.hostos import install as hostinstall
+    step8 = inspect.getsource(installer.Installer.step_8) \
+        + inspect.getsource(installer.Installer.desktop_entry)
+    assert installer.ENTRY_TEMPLATE == ("assets", "igorlm.desktop.in"), installer.ENTRY_TEMPLATE
+    assert "hostinstall.entry_current(path, template, self.repo)" in step8, \
+        "step 8's up-to-date check changed"
+    with open(os.path.join(ROOT, *installer.ENTRY_TEMPLATE), encoding="utf-8") as f:
+        template = f.read()
     with tempfile.TemporaryDirectory(prefix="igorlm-entry-") as home:
         r = ctl(home, "launcher")
         assert r.returncode == 0, r.stdout + r.stderr
         path = entry_of(home)
         assert path.startswith(home + os.sep) and path in r.stdout, (path, r.stdout)
         if not path.endswith(".desktop"):
+            # No desktop-entry file here (Windows: a Start Menu shortcut): the same command
+            # writes the shortcut under the throwaway home, starting what `igorlmctl open`
+            # runs (igorlm.launch in this tree), described by the template's Comment.
             found = launchers.read_entry(path)
             assert found and found["exec"][1:] == ["-X", "utf8", "-m", "igorlm.launch"], found
             assert os.path.normcase(found["cwd"]) == os.path.normcase(ROOT), found
             assert found["comment"] == "IgorLM dashboard: local-LLM offload for Claude Code"
-            return
-        with open(INSTALL, encoding="utf-8") as f:
-            install = f.read()
-        render = [line for line in install.splitlines() if line.startswith("LAUNCHER_WANT=")]
-        assert len(render) == 1 and "assets/igorlm.desktop.in" in render[0], render
-        compare = '[ -f "$path" ] && [ "$(cat "$path" 2>/dev/null)" = "$content" ]'
-        assert compare in install, "install_desktop_entry's up-to-date check changed"
-        with open(path, encoding="utf-8") as f:
-            assert f.read() == rendered()
-        script = (f'REPO="$1"; path="$2"; {render[0]}; content=$LAUNCHER_WANT; '
-                  f'if {compare}; then echo up-to-date; else echo stale; fi')
-        r = subprocess.run(["bash", "-c", script, "bash", ROOT, path], capture_output=True,
-                           text=True, timeout=30, env=staged_env(home))
-        assert r.stdout.strip() == "up-to-date", r.stdout + r.stderr
+        else:
+            with open(path, encoding="utf-8") as f:
+                assert f.read() == rendered()
+        assert hostinstall.entry_current(path, template, ROOT), \
+            "the installer would rewrite the entry `igorlmctl launcher` just wrote"
+        assert not hostinstall.entry_current(path, template + "X-Changed=1\n", ROOT)
+        assert not hostinstall.entry_foreign(path, ROOT)
 
 
 def a_missing_template_leaves_the_launcher_alone():

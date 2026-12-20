@@ -1009,3 +1009,30 @@ def environment():
             userenv.DestroyEnvironmentBlock(block)
     finally:
         k32.CloseHandle(token)
+
+
+# ---- the installer's restart ---------------------------------------------------------------------
+RESTART_GONE_WAIT_S = 30.0     # restart_fresh(): how long the running supervisor has to end
+
+
+def restart_fresh(unit, wait_s=START_WAIT_S, gone_wait_s=RESTART_GONE_WAIT_S):
+    """Restart the unit so that it runs its task AS REGISTERED NOW, and return once the
+    command has started: `systemctl restart` after a unit file was rewritten. A running
+    supervisor keeps the command line it was started with, whatever is registered since,
+    so it is told to stop and seen out, and the task is run again (start()). restart()
+    above keeps the running supervisor, which is right for a daemon that restarts itself
+    and wrong after an install."""
+    stopped = stop(unit)
+    if not stopped.ok:
+        return stopped
+    deadline = time.monotonic() + gone_wait_s
+    try:
+        while _view(unit).live:
+            if time.monotonic() >= deadline:
+                return Result(False, stopped.argv, f"{unit} was told to stop, but its "
+                                                   f"supervisor was still there after "
+                                                   f"{gone_wait_s:g} s")
+            time.sleep(POLL_S)
+    except ValueError as e:
+        return Result(False, (), str(e))
+    return start(unit, wait_s)

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""install.sh on a release install (feature_release_updates FR-12, FR-14, NFR-4; Task 3.1).
+"""The installer on a release install (feature_release_updates FR-12, FR-14, NFR-4; Task 3.1).
+
+The installer is igorlm/installer.py, one program for Linux and Windows; every case starts it
+as a user or the updater does, through the tree's install.sh (on Windows the install.cmd
+beside it; release_install_fixture.installer_argv).
 
 Pinned:
 
@@ -14,9 +18,10 @@ Pinned:
           says it would adopt it into <app>/versions/<v> and run <app>/current/install.sh; a
           release tree inside versions/ that is not current is refused;
   * RT-2  `install.sh --check` from a checkout prints byte-for-byte what the installer of the
-          reference commit prints (BASE_COMMIT, a commit made after the project took its present
-          name), run from the same path and HOME on the same host. It skips, with a message,
-          in a clone that does not hold that commit.
+          reference commit prints (BASE_COMMIT: the last commit whose install.sh was the whole
+          installer, in bash), run from the same path and HOME on the same host. It skips, with
+          a message, in a clone that does not hold that commit, and where that installer never
+          ran (Windows).
 
 The plan's T-24 asks `--check` to list the registered paths; --check names actions, not paths,
 and RT-2 forbids changing its output for checkouts, so T-24 inspects what a real --refresh writes
@@ -41,6 +46,11 @@ bug_release_install_fresh_findings Phase B (D2, D4's installer side, FR-16):
           These cases call Phase D's first-config, so they PASS only once Phase D
           (fix/backends-first-config) is merged: their names end in `_needs_phase_d`.
 
+Where a unit is a scheduled task and not a file (Windows), the cases about unit FILES check
+the rest of what a refresh registers (the link, the app entry, the pointer, the hooks) and
+say that the units are not checked here: these runs make no call to the service manager
+(IGORLM_SKIP_SERVICES=1), and tests/test_hostos_install.py registers real throwaway tasks.
+
 MOCKING (RULE 5): one double. RTM-02's fake `lms` (APPROVED by the user 2026-11-23 20:10, the
 plan's "User decisions"): an executable that replays a recorded-shape `lms ls --json` listing
 (one local row and one LM Link row), answers `lms ps --json` with no loaded model and records
@@ -52,6 +62,7 @@ Run: <venv>/bin/python tests/test_install_release.py
 """
 import glob
 import http.server
+import inspect
 import json
 import os
 import re
@@ -66,14 +77,29 @@ from collections.abc import Callable
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_fixture as fx  # noqa: E402
 import release_install_fixture as rif  # noqa: E402
+import standin  # noqa: E402
 
 ROOT = rif.ROOT
-# RT-2's reference: the branch tip when the comparison was re-based (feature_rename_project
-# Task 3.8). The output holds temp paths and host facts, so it is compared with a second run on
-# the same host, not with a stored text. The landing of that branch re-points this id.
-BASE_COMMIT = "a30f1028f2e2"
+from igorlm import ctl_link, installer  # noqa: E402
+from igorlm import service_control as sc  # noqa: E402
+from igorlm.hostos import WINDOWS  # noqa: E402
+from igorlm.hostos import install as hostinstall  # noqa: E402
+from igorlm.hostos import launchers  # noqa: E402
+from igorlm.hostos import links as hostlinks  # noqa: E402
+from igorlm.release import tree as release_tree  # noqa: E402
+
+# RT-2's reference: the last commit whose install.sh was the whole installer, in bash (the
+# installer became igorlm/installer.py, one program for Linux and Windows, in the commit
+# after it). The output holds temp paths and host facts, so it is compared with a second run
+# on the same host, not with a stored text.
+BASE_COMMIT = "9abf4599f888"
 UNITS = ("igorlm.service", "igorlm-balancer.service", "igorlm-report.service",
          "igorlm-report.timer")
+# Whether a unit is a file under the home, which these cases stage and read (module docstring).
+UNIT_FILES = sc.unit_path("igorlm.service") is not None
+SEP = os.sep
+LINK_NAME = launchers.CTL_NAME               # igorlmctl (igorlmctl.cmd on Windows)
+LINK_WORD = hostinstall.LINK_WORD            # symlink (launcher on Windows)
 
 
 def _read(path: str) -> str:
@@ -82,15 +108,26 @@ def _read(path: str) -> str:
 
 
 def _registered_paths(home: str) -> dict[str, str]:
-    """Every registration a refresh writes, as text."""
+    """Every registration a refresh writes, as text (the unit files where a unit is one)."""
     units = os.path.join(home, ".config", "systemd", "user")
-    found = {name: _read(os.path.join(units, name)) for name in UNITS}
-    found["link"] = os.readlink(os.path.join(home, ".local", "bin", "igorlmctl"))
-    found["desktop"] = _read(os.path.join(home, ".local", "share", "applications",
-                                          "igorlm.desktop"))
-    found["pointer"] = _read(os.path.join(home, ".local", "state", "igorlm", "install.json"))
+    found = {name: _read(os.path.join(units, name)) for name in UNITS} if UNIT_FILES else {}
+    found["link"] = launchers.link_text(ctl_link.link_path(home)) or ""
+    entry = launchers.read_entry(launchers.entry_path(home, rif.home_vars(home)))
+    found["desktop"] = " ".join([*entry["exec"], entry.get("cwd", "") + SEP,
+                                 entry["icon"]]) if entry else ""
+    with open(os.path.join(home, ".local", "state", "igorlm", "install.json"),
+              encoding="utf-8") as f:
+        found["pointer"] = json.load(f)["root"]
     found["hooks"] = "\n".join(rif.settings_hooks(home))
     return found
+
+
+def _link_current(app: str, version: str) -> None:
+    """<app>/current -> versions/<version>, as igorlm/release/layout.py links it."""
+    if WINDOWS:
+        hostlinks.directory(os.path.join(app, "versions", version), os.path.join(app, "current"))
+    else:
+        os.symlink(os.path.join("versions", version), os.path.join(app, "current"))
 
 
 def t24_refresh_through_current_registers_the_stable_root():
@@ -106,11 +143,18 @@ def t24_refresh_through_current_registers_the_stable_root():
         reg = _registered_paths(home)
         for name, text in reg.items():
             assert current in text, (name, text)
-            assert "/versions/" not in text, (name, text)
-        assert '"root": "%s"' % current in reg["pointer"], reg["pointer"]
-        for gate in rif.HOOK_GATES:
-            assert os.path.join(current, "igorlm", "gates", gate) in reg["hooks"], gate
-        assert "ExecStart=%s/.venv/bin/python" % current in reg["igorlm.service"]
+            assert SEP + "versions" + SEP not in text, (name, text)
+        assert reg["pointer"] == current, reg["pointer"]
+        gates = os.path.join(current, "igorlm", "gates")
+        registered = [h.argv[-1] for h in installer.claude_config.hook_table(current)]
+        assert len(registered) == len(rif.HOOK_GATES) and all(
+            script.startswith(gates + SEP) and script in reg["hooks"] for script in registered), \
+            (registered, reg["hooks"])
+        if UNIT_FILES:
+            assert "ExecStart=%s/.venv/bin/python" % current in reg["igorlm.service"]
+        else:
+            print("  (the units are scheduled tasks here and are not registered under "
+                  "IGORLM_SKIP_SERVICES=1: tests/test_hostos_install.py checks them)")
         out = r.stdout
         for never in (".service, enable --now", "confirmed running", "lms ", "LM Studio API",
                       "doctrine installed", "venv ready",
@@ -129,6 +173,9 @@ def t24_refresh_through_current_registers_the_stable_root():
 
 
 def t24_refresh_beside_another_root_needs_force():
+    if not UNIT_FILES:
+        raise fx.Skip("the collision staged here is a unit FILE of another root; where a unit "
+                      "is a scheduled task tests/test_hostos_install.py stages a real one")
     with tempfile.TemporaryDirectory() as tmp:
         home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
         other = os.path.join(tmp, "IgorLM-checkout")
@@ -147,6 +194,80 @@ def t24_refresh_beside_another_root_needs_force():
         assert current + "/igorlm/server.py" in _read(os.path.join(units, "igorlm.service"))
 
 
+def _task_text(unit: str) -> str:
+    """What the scheduled task of `unit` runs, as one text ("" when there is no such task)."""
+    from igorlm.hostos import services as hostservices
+    text, _error = hostservices.definition(unit)
+    if text is None:
+        return ""
+    task = hostservices.parse_task(text)
+    return " ".join((task.command, task.arguments, task.cwd))
+
+
+def t24w_refresh_registers_real_tasks_on_the_stable_root():
+    """T-24 where a unit is a scheduled task (Windows): a real `--refresh` through <app>/current
+    registers the daemon's and the balancer's tasks naming <app>\\current (never versions\\<v>),
+    starts neither, and says "up to date" the second time; a task of another root under the
+    same name is a collision (exit 2, left as it was) unless --force, which takes it over.
+
+    The tasks are REAL ones in this user's Task Scheduler, named IgorLM-test-p<pid>-... (never
+    IgorLM's own), registered and never started, and deleted in the `finally`."""
+    if UNIT_FILES:
+        raise fx.Skip("a unit is a file under the home here: t24 above reads the unit files")
+    from igorlm.hostos import install as hostinstall
+    from igorlm.hostos import services as hostservices
+    tag = f"IgorLM-test-p{os.getpid()}-t24w"
+    names = {"IGORLM_DAEMON_UNIT": f"{tag}-daemon.service",
+             "IGORLM_BALANCER_UNIT": f"{tag}-balancer.service",
+             "IGORLM_REPORT_UNIT": f"{tag}-report.timer"}
+    daemon, balancer = names["IGORLM_DAEMON_UNIT"], names["IGORLM_BALANCER_UNIT"]
+    saved = {k: os.environ.get(k) for k in (*names, "IGORLM_SERVICE_DIR")}
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.realpath(tmp)
+            home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
+            os.makedirs(home)
+            current = rif.release_app(app, "0.9.9")
+            script = os.path.join(current, "install.sh")
+            asked = dict(names, IGORLM_APP_DIR=app, IGORLM_SKIP_SERVICES="0",
+                         IGORLM_REPORT_TIMER="off",
+                         IGORLM_SERVICE_DIR=os.path.join(tmp, "services"))
+            os.environ.update({k: asked[k] for k in (*names, "IGORLM_SERVICE_DIR")})
+            r = rif.run_installer(script, home, "--refresh", **asked)
+            assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-1500:]
+            for unit in (daemon, balancer):
+                text = _task_text(unit)
+                assert current + SEP in text, (unit, text)
+                assert SEP + "versions" + SEP not in text, (unit, text)
+                assert not sc.unit_facts(unit).active, f"a refresh started {unit}"
+            assert release_tree.venv_python(current) in _task_text(daemon)
+            assert "unit written" in r.stdout and "confirmed running" not in r.stdout, r.stdout
+            before = (_task_text(daemon), _task_text(balancer))
+            again = rif.run_installer(script, home, "--refresh", **asked)
+            assert again.returncode == 0 and "daemon unit up to date" in again.stdout \
+                and "balancer unit up to date" in again.stdout, again.stdout[-2000:]
+            assert (_task_text(daemon), _task_text(balancer)) == before
+            other = os.path.join(tmp, "IgorLM-checkout")
+            shutil.copytree(os.path.join(ROOT, "systemd"), os.path.join(other, "systemd"))
+            hostinstall.daemon(other)[0].write()          # another root's task, same name
+            foreign = _task_text(daemon)
+            assert other + SEP in foreign, foreign
+            r = rif.run_installer(script, home, "--refresh", **asked)
+            assert r.returncode == 2 and "igorlm.service collision" in r.stdout, \
+                (r.returncode, r.stdout[-2000:])
+            assert _task_text(daemon) == foreign, "another root's task was overwritten"
+            r = rif.run_installer(script, home, "--refresh", "--force", **asked)
+            assert r.returncode == 0, r.stdout[-2000:]
+            assert current + SEP in _task_text(daemon) and other not in _task_text(daemon)
+    finally:
+        left = [u for u in names.values() if not hostservices.unregister(u).ok]
+        for k, v in saved.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+        assert not left, f"scheduled tasks could not be deleted: {left}"
+
+
 def t27_check_from_an_extracted_release_says_it_would_adopt_it():
     with tempfile.TemporaryDirectory() as tmp:
         home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
@@ -155,16 +276,51 @@ def t27_check_from_an_extracted_release_says_it_would_adopt_it():
         r = rif.run_installer(os.path.join(extracted, "install.sh"), home, "--check",
                               IGORLM_APP_DIR=app)
         assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-800:]
-        assert f"would adopt {extracted} into {app}/versions/0.9.9" in r.stdout, r.stdout[:1500]
-        assert f"{app}/current/install.sh" in r.stdout, r.stdout[:1500]
+        into = os.path.join(app, "versions", "0.9.9")
+        assert f"would adopt {extracted} into {into}" in r.stdout, r.stdout[:1500]
+        assert launchers.script(os.path.join(app, "current", "install.sh")) in r.stdout, \
+            r.stdout[:1500]
         assert not os.path.exists(app), "--check created the app root"
         # A version directory that is not current is never installed from.
         stale = rif.release_tree(os.path.join(app, "versions", "0.9.8"), "0.9.8")
-        os.symlink(os.path.join("versions", "0.9.9"), os.path.join(app, "current"))
         rif.release_tree(os.path.join(app, "versions", "0.9.9"), "0.9.9")
+        _link_current(app, "0.9.9")
         r = rif.run_installer(os.path.join(stale, "install.sh"), home, "--check",
                               IGORLM_APP_DIR=app)
         assert r.returncode == 1 and "not the current version" in r.stdout, r.stdout[-1500:]
+
+
+def t27_a_real_run_adopts_first_and_registers_nothing_when_that_fails():
+    """FR-14, the real path: a run from an extracted release adopts it before anything else
+    (copy, venv from requirements.lock, import smoke). Here the extracted tree's lock is
+    empty, so the new venv lacks the daemon's packages and the adoption fails at its smoke:
+    the installer says the folder was not adopted, exits 1, starts no step and registers
+    nothing in the home; `current` is never pointed at the half-made version. (The flag is
+    --claude-only, so even an adoption that went through would start no service.)"""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = os.path.realpath(tmp)
+        home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
+        os.makedirs(home)
+        extracted = os.path.join(tmp, "Downloads", "igorlm-0.9.9")
+        rif.copy_runtime(extracted)
+        with open(os.path.join(extracted, "RELEASE.json"), "w", encoding="utf-8") as f:
+            f.write(rif.release_json("0.9.9"))
+        with open(os.path.join(extracted, "requirements.lock"), "w", encoding="utf-8") as f:
+            f.write("# empty: nothing from PyPI\n")
+        r = subprocess.run([*rif.installer_argv(os.path.join(extracted, "install.sh")),
+                            "--claude-only"], capture_output=True, text=True, encoding="utf-8",
+                           timeout=600, env=rif.installer_env(home, IGORLM_APP_DIR=app),
+                           stdin=subprocess.DEVNULL)
+        out = r.stdout + r.stderr
+        assert r.returncode == 1, (r.returncode, out[-2500:])
+        assert f"first install: adopting {extracted} into {app}" in out, out[:800]
+        assert "was not adopted" in out and "nothing is registered" in out, out[-1500:]
+        assert "[1/11]" not in out, "a step ran from a release that was not adopted"
+        assert not os.path.lexists(os.path.join(app, "current")), "current names a broken version"
+        assert os.listdir(home) == [], f"something was registered: {os.listdir(home)}"
+        r = rif.run_installer(os.path.join(extracted, "install.sh"), home, "--refresh",
+                              IGORLM_APP_DIR=app)
+        assert r.returncode == 1 and "this folder is not installed yet" in r.stdout, r.stdout
 
 
 def t27_adopting_beside_a_running_git_install_is_refused():
@@ -177,7 +333,7 @@ def t27_adopting_beside_a_running_git_install_is_refused():
         state_dir = os.path.join(home, ".local", "state", "igorlm")
         os.makedirs(state_dir)
         with open(os.path.join(state_dir, "install.json"), "w") as f:
-            f.write('{"schema": 1, "root": "%s", "contract": 1}\n' % checkout)
+            json.dump({"schema": 1, "root": checkout, "contract": 1}, f)
         extracted = rif.release_tree(os.path.join(tmp, "igorlm-0.9.9"), "0.9.9")
         r = rif.run_installer(os.path.join(extracted, "install.sh"), home, "--check",
                               IGORLM_APP_DIR=app)
@@ -197,8 +353,11 @@ def _check_output(tree: str, home: str) -> str:
 
 def rt2_check_from_a_checkout_is_unchanged():
     """A checkout's `--check` output has not changed since the reference commit: that commit's
-    installer and today's, each staged as a checkout at the same path with the same empty
-    HOME, print the same bytes. Skipped where the commit is not in this clone's history."""
+    installer (bash) and today's (Python behind the same install.sh), each staged as a
+    checkout at the same path with the same empty HOME, print the same bytes. Skipped where
+    the commit is not in this clone's history, and where the bash installer never ran."""
+    if WINDOWS:
+        raise fx.Skip("the reference is the bash installer, which ran on Linux only")
     if _git("cat-file", "-e", BASE_COMMIT + "^{commit}").returncode != 0:
         raise fx.Skip(f"{BASE_COMMIT} is not in this clone's history (a shallow clone, or a "
                       "repository that starts after it)")
@@ -224,8 +383,20 @@ def rt2_check_from_a_checkout_is_unchanged():
 # something already answers on :1235 (a running IgorLM, as RT-2's scratch HOME holds no balancer
 # unit). Its ending said "every tool except describe_image will fail" and now says which calls
 # fail; tests/test_install_check.py pins the new wording against the server's call graph.
+# Three more since. With the installer's move to Python: jq is no prerequisite any more
+# (Python reads LM Studio's listings itself), and when LM Studio is missing the line that says
+# so is followed by where to get it and what to run (catalog.install_guidance(), the text
+# `igorlmctl setup` shows; the installer never installs LM Studio, so it has to say this
+# exactly).
 CHANGED_ON_PURPOSE: tuple[re.Pattern[str], ...] = (
     re.compile(r"port conflict: something already answers on :1235"),
+    re.compile(r"✓\x1b\[0m jq$"),
+    re.compile(r"^      (Download LM Studio from |  curl -fsSL https://lmstudio\.ai/|Then add "
+               r"lms to your PATH with:|  ~/\.lmstudio/bin/lms bootstrap|You need to run LM "
+               r"Studio at least once)"),
+    # the hook table's fifth row (the shell gate for Claude Code's PowerShell tool), which the
+    # reference commit's table did not have: one more line in step 10
+    re.compile(r"PowerShell gate hook "),
 )
 
 
@@ -252,10 +423,14 @@ def _igorlm_tree(path: str) -> str:
 
 
 def _ctl_link(home: str, target: str) -> str:
-    link = os.path.join(home, ".local", "bin", "igorlmctl")
-    os.makedirs(os.path.dirname(link), exist_ok=True)
-    os.symlink(target, link)
+    """The user's igorlmctl link, naming `target` (a symlink; a launcher script on Windows)."""
+    link = ctl_link.link_path(home)
+    launchers.link_write(link, target)
     return link
+
+
+def _link_text(link: str) -> str:
+    return launchers.link_text(link) or ""
 
 
 def _stale_link_setup(tmp: str) -> tuple[str, str, str, str]:
@@ -264,22 +439,23 @@ def _stale_link_setup(tmp: str) -> tuple[str, str, str, str]:
     home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
     old = _igorlm_tree(os.path.join(tmp, "old-checkout"))
     current = rif.release_app(app, "0.9.9")
-    return home, app, current, _ctl_link(home, os.path.join(old, "bin", "igorlmctl"))
+    return home, app, current, _ctl_link(home, ctl_link.target(old))
 
 
 def rt12_refresh_replaces_a_stale_link_with_the_current_one() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         home, app, current, link = _stale_link_setup(os.path.realpath(tmp))
-        was = os.readlink(link)
+        was = _link_text(link)
         script = os.path.join(current, "install.sh")
         r = rif.run_installer(script, home, "--check", IGORLM_APP_DIR=app)
         assert r.returncode == 0, r.stdout[-2000:]
-        assert "would replace the stale link ~/.local/bin/igorlmctl" in r.stdout, r.stdout[-3000:]
-        assert os.readlink(link) == was, "--check changed the link"
+        assert f"would replace the stale link ~/.local/bin/{LINK_NAME}" in r.stdout, \
+            r.stdout[-3000:]
+        assert _link_text(link) == was, "--check changed the link"
         r = rif.run_installer(script, home, "--refresh", IGORLM_APP_DIR=app)
         assert r.returncode == 0, (r.returncode, r.stdout[-3000:])
-        assert os.readlink(link) == os.path.join(current, "bin", "igorlmctl"), os.readlink(link)
-        assert f"replaced the stale link ~/.local/bin/igorlmctl (was -> {was})" in r.stdout, \
+        assert _link_text(link) == ctl_link.target(current), _link_text(link)
+        assert f"replaced the stale link ~/.local/bin/{LINK_NAME} (was -> {was})" in r.stdout, \
             r.stdout[-3000:]
         assert "collision" not in r.stdout, r.stdout[-3000:]
 
@@ -288,7 +464,7 @@ def rt13_a_link_to_another_program_is_still_a_collision() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tmp = os.path.realpath(tmp)
         home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
-        other = os.path.join(tmp, "other", "bin", "igorlmctl")
+        other = ctl_link.target(os.path.join(tmp, "other"))
         os.makedirs(os.path.dirname(other))
         with open(other, "w") as f:
             f.write("#!/bin/sh\n")
@@ -298,17 +474,21 @@ def rt13_a_link_to_another_program_is_still_a_collision() -> None:
         r = rif.run_installer(os.path.join(current, "install.sh"), home, "--refresh",
                               IGORLM_APP_DIR=app)
         assert r.returncode == 2, (r.returncode, r.stdout[-2000:])
-        assert "igorlmctl symlink collision" in r.stdout, r.stdout[-2000:]
-        assert os.readlink(link) == other, "an unrelated program's link was replaced"
+        assert f"igorlmctl {LINK_WORD} collision" in r.stdout, r.stdout[-2000:]
+        assert _link_text(link) == other, "an unrelated program's link was replaced"
 
 
 def rt14_a_claimed_tree_is_still_a_collision() -> None:
     """EC-10: the link's tree is claimed by a pointer naming another existing tree, or by an
     igorlm.service naming it."""
     for case in ("pointer", "unit"):
+        if case == "unit" and not UNIT_FILES:
+            print("  (the unit that claims the tree is staged as a unit FILE: not run where a "
+                  "unit is a scheduled task)")
+            continue
         with tempfile.TemporaryDirectory() as tmp:
             home, app, current, link = _stale_link_setup(os.path.realpath(tmp))
-            old = os.path.dirname(os.path.dirname(os.readlink(link)))
+            old = os.path.dirname(os.path.dirname(_link_text(link)))
             if case == "pointer":
                 state = os.path.join(home, ".local", "state", "igorlm")
                 os.makedirs(state)
@@ -319,12 +499,13 @@ def rt14_a_claimed_tree_is_still_a_collision() -> None:
                 os.makedirs(units)
                 with open(os.path.join(units, "igorlm.service"), "w") as f:
                     f.write(f"[Service]\nExecStart={old}/.venv/bin/python {old}/igorlm/server.py\n")
-            was = os.readlink(link)
+            was = _link_text(link)
             r = rif.run_installer(os.path.join(current, "install.sh"), home, "--refresh",
                                   IGORLM_APP_DIR=app)
             assert r.returncode == 2, (case, r.returncode, r.stdout[-2000:])
-            assert "igorlmctl symlink collision" in r.stdout, (case, r.stdout[-2000:])
-            assert os.readlink(link) == was, (case, "a claimed link was replaced")
+            assert f"igorlmctl {LINK_WORD} collision" in r.stdout, \
+                (case, r.stdout[-2000:])
+            assert _link_text(link) == was, (case, "a claimed link was replaced")
 
 
 def rt15_a_dangling_link_is_replaced() -> None:
@@ -332,12 +513,12 @@ def rt15_a_dangling_link_is_replaced() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         tmp = os.path.realpath(tmp)
         home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
-        link = _ctl_link(home, os.path.join(tmp, "deleted-checkout", "bin", "igorlmctl"))
+        link = _ctl_link(home, ctl_link.target(os.path.join(tmp, "deleted-checkout")))
         current = rif.release_app(app, "0.9.9")
         r = rif.run_installer(os.path.join(current, "install.sh"), home, "--refresh",
                               IGORLM_APP_DIR=app)
         assert r.returncode == 0, (r.returncode, r.stdout[-2000:])
-        assert os.readlink(link) == os.path.join(current, "bin", "igorlmctl")
+        assert _link_text(link) == ctl_link.target(current)
         assert "replaced the stale link" in r.stdout, r.stdout[-2000:]
 
 
@@ -366,7 +547,7 @@ def tb16a_a_new_enough_balancer_python_is_ok() -> None:
 
 
 def tb16b_a_missing_balancer_python_is_named() -> None:
-    missing = "/nonexistent/igorlm-test/python3"
+    missing = os.path.join(os.sep, "nonexistent", "igorlm-test", "python3")
     step1 = _check_with_balancer_python(missing)
     line = [ln for ln in step1.splitlines() if missing in ln]
     assert line and "✗" in line[0] and "3.11" in line[0], step1
@@ -381,7 +562,8 @@ def tb16c_a_real_run_refuses_without_it() -> None:
         current = rif.release_app(app, "0.9.9")
         r = rif.run_installer(os.path.join(current, "install.sh"), home, "--refresh",
                               IGORLM_APP_DIR=app,
-                              IGORLM_BALANCER_PYTHON="/nonexistent/igorlm-test/python3")
+                              IGORLM_BALANCER_PYTHON=os.path.join(os.sep, "nonexistent",
+                                                                  "igorlm-test", "python3"))
         assert r.returncode == 1, (r.returncode, r.stdout[-2000:])
         assert "missing hard prerequisites" in r.stdout and "[2/11]" not in r.stdout, r.stdout
 
@@ -415,12 +597,14 @@ def rt22_an_older_balancer_python_is_refused() -> None:
 # ---- Phase B: step 5 through first-config (D4: FR-12, FR-13; T-B5, RTM-02) -----------------
 
 def tb5_step5_calls_first_config_and_has_no_template_fallback() -> None:
-    """Static pins on install.sh's step 5 (the B/D contract): the first-config call with M, N
-    and step 4's local-copy fact, its exit codes mapped, and no template fallback left."""
-    text = _read(os.path.join(ROOT, "install.sh"))
-    step5 = text[text.index('echo "[5/11]'):text.index('echo "[6/11]')]
-    for want in ("python3 -m igorlm.backends first-config", '--chat-model "$CHAT_MODEL"',
-                 '--context "$CHAT_CTX"', '--local-copy "$CHAT_LOCAL_COPY"'):
+    """Static pins on the installer's step 5 (the B/D contract): the first-config call with
+    M, N and step 4's local-copy fact, its codes mapped (0 a ✓, 3 a →, anything else a ✗),
+    and no template fallback left."""
+    step5 = (inspect.getsource(installer.Installer.step_5)
+             + inspect.getsource(installer.Installer.first_config))
+    for want in ("backends.first_config(config, self.chat_model, context,",
+                 "self.chat_local_copy, url=self.lmstudio)", "igorlm.backends first-config",
+                 "if code == 0:", "elif code == 3:", "but no file was written"):
         assert want in step5, (want, step5)
     for gone in ("not reachable", "before first use", "backends.example.toml", "probe_local"):
         assert gone not in step5, (gone, step5)
@@ -428,13 +612,18 @@ def tb5_step5_calls_first_config_and_has_no_template_fallback() -> None:
 
 # RTM-02's double (APPROVED 2026-11-23): replays LISTING for `ls --json`, no loaded model for
 # `ps --json`, and records every other call (load, server start, get) without acting on it.
-FAKE_LMS = """#!/bin/sh
+FAKE_LMS = """
 # RTM-02's fake lms (bug_release_install_fresh_findings, APPROVED 2026-11-23): never LM Studio.
-case "$1 ${2:-}" in
-    "ls --json") cat '%(listing)s' ;;
-    "ps --json") echo '[]' ;;
-    *) printf '%%s\\n' "$*" >> '%(log)s' ;;
-esac
+import sys
+said = sys.argv[1:]
+if said == ["ls", "--json"]:
+    with open(%(listing)r, encoding="utf-8") as f:
+        sys.stdout.write(f.read())
+elif said == ["ps", "--json"]:
+    print("[]")
+else:
+    with open(%(log)r, "a", encoding="utf-8") as f:
+        f.write(" ".join(said) + "\\n")
 """
 RTM02_MODEL, RTM02_CTX = "rtm02-chat-model", "65536"
 LINK_DEVICE = "a1b2c3d4e5f60718293a4b5c6d7e8f90"   # an LM Link device hash (illustrative)
@@ -483,10 +672,10 @@ def _steps_1_to_5(tmp: str, rows: list[dict], url: str,
     """A REAL install.sh run of <app>/current (not --check: step 5 writes) that ends after step 5.
     `prepare(home)` runs first. Returns (result, the written backends.toml or "", the fake lms's
     call log)."""
-    script_text = _read(os.path.join(ROOT, "install.sh"))
     # Without the stop, a real run goes on to steps 6-7, which enable and restart the REAL user
     # units whatever HOME says: never run it then (the red phase fails here, safely).
-    assert "IGORLM_INSTALL_STOP_AFTER" in script_text, "install.sh has no stop after step 5"
+    assert 'os.environ.get("IGORLM_INSTALL_STOP_AFTER") == "5"' in inspect.getsource(
+        installer.Installer.run), "the installer has no stop after step 5"
     # The release tree's .venv links to THIS interpreter's environment: step 2 of a real run
     # would build into it when mcp/uvicorn are missing there. Never let it.
     probe = subprocess.run([sys.executable, "-c", "import mcp, uvicorn"], capture_output=True,
@@ -499,19 +688,18 @@ def _steps_1_to_5(tmp: str, rows: list[dict], url: str,
     if prepare is not None:
         prepare(home)
     current = rif.release_app(app, "0.9.9")
-    listing, log, lms = (os.path.join(tmp, n) for n in ("ls.json", "lms.log", "lms"))
+    listing, log, folder = (os.path.join(tmp, n) for n in ("ls.json", "lms.log", "lms-bin"))
     with open(listing, "w") as f:
         json.dump(rows, f)
-    with open(lms, "w") as f:
-        f.write(FAKE_LMS % {"listing": listing, "log": log})
-    os.chmod(lms, 0o755)
+    os.makedirs(folder)
+    lms = standin.program(folder, "lms", FAKE_LMS % {"listing": listing, "log": log})
     open(log, "w").close()
     env = rif.installer_env(home, IGORLM_APP_DIR=app, IGORLM_LMS=lms,
                             IGORLM_INSTALL_STOP_AFTER="5", IGORLM_INSTALL_LMSTUDIO=url,
                             IGORLM_CHAT_MODEL=RTM02_MODEL, IGORLM_CHAT_CTX=RTM02_CTX)
-    r = subprocess.run([os.path.join(current, "install.sh"), "--skip-models"],
-                       capture_output=True, text=True, timeout=300, env=env,
-                       stdin=subprocess.DEVNULL)
+    r = subprocess.run([*rif.installer_argv(os.path.join(current, "install.sh")),
+                        "--skip-models"], capture_output=True, text=True, encoding="utf-8",
+                       timeout=300, env=env, stdin=subprocess.DEVNULL)
     assert "[6/11]" not in r.stdout, "the run went past step 5"
     assert "venv present with deps" in _step(r.stdout, 2), _step(r.stdout, 2)
     config = os.path.join(home, ".config", "igorlm", "backends.toml")
@@ -615,7 +803,9 @@ def rtm02_an_error_is_a_failure_and_writes_nothing() -> None:
 if __name__ == "__main__":
     fx.run([t24_refresh_through_current_registers_the_stable_root,
             t24_refresh_beside_another_root_needs_force,
+            t24w_refresh_registers_real_tasks_on_the_stable_root,
             t27_check_from_an_extracted_release_says_it_would_adopt_it,
+            t27_a_real_run_adopts_first_and_registers_nothing_when_that_fails,
             t27_adopting_beside_a_running_git_install_is_refused,
             rt2_check_from_a_checkout_is_unchanged,
             rt12_refresh_replaces_a_stale_link_with_the_current_one,
