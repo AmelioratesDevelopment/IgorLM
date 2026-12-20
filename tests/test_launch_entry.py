@@ -81,7 +81,7 @@ def launcher_writes_the_template_and_install_check_calls_it_current():
     step8 = inspect.getsource(installer.Installer.step_8) \
         + inspect.getsource(installer.Installer.desktop_entry)
     assert installer.ENTRY_TEMPLATE == ("assets", "igorlm.desktop.in"), installer.ENTRY_TEMPLATE
-    assert "hostinstall.entry_current(path, template, marks)" in step8, \
+    assert "hostinstall.entry_current(path, template, self.repo)" in step8, \
         "step 8's up-to-date check changed"
     with open(os.path.join(ROOT, *installer.ENTRY_TEMPLATE), encoding="utf-8") as f:
         template = f.read()
@@ -91,10 +91,9 @@ def launcher_writes_the_template_and_install_check_calls_it_current():
         path = os.path.join(home, ".local", "share", "applications", "igorlm.desktop")
         with open(path, encoding="utf-8") as f:
             assert f.read() == rendered()
-        marks = {hostinstall.TEMPLATE_ROOT: ROOT}
-        assert hostinstall.entry_current(path, template, marks), \
+        assert hostinstall.entry_current(path, template, ROOT), \
             "the installer would rewrite the entry `igorlmctl launcher` just wrote"
-        assert not hostinstall.entry_current(path, template + "X-Changed=1\n", marks)
+        assert not hostinstall.entry_current(path, template + "X-Changed=1\n", ROOT)
         assert not hostinstall.entry_foreign(path, ROOT)
 
 

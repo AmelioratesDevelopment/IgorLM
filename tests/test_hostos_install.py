@@ -183,23 +183,23 @@ def h4_the_app_entry_is_current_only_for_its_tree_and_template():
     with open(os.path.join(ROOT, "assets", "igorlm.desktop.in"), encoding="utf-8") as f:
         template = f.read()
     path = launchers.entry_path(HOME, {"APPDATA": os.path.join(SCRATCH, "roaming")})
-    marks = {hostinstall.TEMPLATE_ROOT: tree}
-    assert not hostinstall.entry_current(path, template, marks)
+    assert not hostinstall.entry_current(path, template, tree)
     assert not hostinstall.entry_foreign(path, tree) and hostinstall.entry_shows(path) == []
-    launchers.write_entry(path, template, marks)
+    launchers.write_entry(path, template, tree)
     folder = sorted(os.listdir(os.path.dirname(path)))
-    assert hostinstall.entry_current(path, template, marks), "what was just written is current"
+    assert hostinstall.entry_current(path, template, tree), "what was just written is current"
     assert sorted(os.listdir(os.path.dirname(path))) == folder, \
         "asking whether the entry is current wrote beside it (a dry run asks too)"
     assert not hostinstall.entry_foreign(path, tree)
     shows = hostinstall.entry_shows(path)
-    assert any(ln.startswith("Exec=") and "open" in ln for ln in shows), shows
+    assert any(ln.startswith("Exec=") and ("open" in ln or "igorlm.launch" in ln)
+               for ln in shows), shows
     assert any(ln.startswith("Icon=") for ln in shows), shows
     for other in (sibling, os.path.join(SCRATCH, "elsewhere")):
         assert hostinstall.entry_foreign(path, other), f"the entry read as {other}'s"
-        assert not hostinstall.entry_current(path, template, {hostinstall.TEMPLATE_ROOT: other})
+        assert not hostinstall.entry_current(path, template, other)
     changed = template.replace("Comment=", "Comment=changed: ")
-    assert changed != template and not hostinstall.entry_current(path, changed, marks), \
+    assert changed != template and not hostinstall.entry_current(path, changed, tree), \
         "a changed template leaves the installed entry out of date"
 
 
@@ -226,7 +226,7 @@ def h5_paths_python_and_the_words_of_each_step():
         del os.environ["IGORLM_BALANCER_PYTHON"]
     for name in ("SESSION_OK", "SESSION_CLAUDE_ONLY", "SESSION_REFRESH", "SESSION_MISSING",
                  "START_NOW", "NOT_STARTED", "RELOAD_OK", "RELOAD_SKIPPED", "RELOAD_FAILED",
-                 "DESKTOP_NO_TIMER", "LINK_DO", "LINK_DID", "PORT_HINT"):
+                 "DESKTOP_NO_TIMER", "LINK_WORD", "LINK_DO", "LINK_DID", "PORT_HINT"):
         text = getattr(hostinstall, name)
         assert isinstance(text, str) and text.strip() and "\n" not in text, name
     assert "{port}" in hostinstall.PORT_HINT and "1235" in hostinstall.down_hints("x.service", 1235)

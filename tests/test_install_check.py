@@ -171,9 +171,9 @@ def _stage_home(home, other, entry_dir=None):
     rif.register_hooks(home, other)                            # .claude/settings.json
     env = {"APPDATA": entry_dir} if entry_dir else None
     entry = launchers.entry_path(home, env)
-    launchers.write_entry(entry, template, {"__REPO__": other})       # another checkout's
-    link = ctl_link.path(home)
-    ctl_link.write(link, ROOT)                                 # this checkout's
+    launchers.write_entry(entry, template, other)              # another checkout's
+    link = ctl_link.link_path(home)
+    launchers.link_write(link, ctl_link.target(ROOT))          # this checkout's
     missing = [p for p in GLOBAL_PATHS if not os.path.lexists(os.path.join(home, p))]
     assert not missing and os.path.isfile(entry) and os.path.lexists(link), \
         f"the staged home lacks {missing}"

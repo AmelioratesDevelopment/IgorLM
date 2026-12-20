@@ -110,9 +110,9 @@ Touches, outside this repo (all user-scope, no root):
 
 On Windows the same list reads (~ is %USERPROFILE%):
   REPO\\.venv                                        the same
-  ~\\.local\\bin\\igorlmctl.cmd, ~\\.local\\bin\\igorlmctl   launchers of REPO\\bin\\igorlmctl
-                                                      for cmd/PowerShell and for Git Bash
-                                                      (your PATH is never changed)
+  ~\\.local\\bin\\igorlmctl.cmd                    a two-line launcher of
+                                                      REPO\\bin\\igorlmctl.cmd (a stale one
+                                                      is replaced; your PATH is never changed)
   ~\\.config\\igorlm\\backends.toml                  the same
   scheduled tasks igorlm-balancer, igorlm (and igorlm-report on a host with no desktop):
                              per-user Task Scheduler tasks, started at logon; their state
@@ -611,11 +611,12 @@ class Installer:
             return False
 
     def step_3(self):
-        """`igorlmctl` on PATH: the link in ~/.local/bin (igorlm/ctl_link.py has the rules of
-        whose a link is; igorlm/hostos/launchers.py what a link is on each system)."""
-        link, target = ctl_link.path(self.home), ctl_link.target(self.repo)
-        shown = "~/.local/bin/" + os.path.basename(link)
-        noun = launchers.LINK_NOUN
+        """`igorlmctl` on PATH: the entry in ~/.local/bin (igorlm/ctl_link.py has the rules
+        of whose an entry is; igorlm/hostos/launchers.py what one is on each system: a
+        symbolic link, or a launcher script that states its target)."""
+        link, target = ctl_link.link_path(self.home), ctl_link.target(self.repo)
+        shown = "~/.local/bin/" + launchers.CTL_NAME
+        noun = hostinstall.LINK_WORD
         self.say(f"[3/11] igorlmctl on PATH ({shown})")
         is_collision = is_stale = False
         was = ""
@@ -663,9 +664,10 @@ class Installer:
         """What the entry at `link` names now, as step 3 compares it: a link's own text on a
         release install (it must name <app>/current itself, not the version behind it), the
         fully resolved path on a checkout (as always). "" when that cannot be told."""
+        text = launchers.link_text(link)
         if self.kind == layout.RELEASE:
-            return launchers.link_text(link) or ""
-        found = os.path.realpath(launchers.link_target(link) or link)
+            return text or ""
+        found = os.path.realpath(os.path.join(os.path.dirname(link), text) if text else link)
         return found if os.path.isdir(os.path.dirname(found)) else ""
 
     def link_points(self, link, target):
@@ -677,9 +679,9 @@ class Installer:
             and layout.canonical(now) == layout.canonical(target)
 
     def write_link(self, link, target):
-        """Point the link at this tree (ctl_link.write); whether it then does."""
+        """Point the entry at this tree (launchers.link_write); whether it then does."""
         try:
-            ctl_link.write(link, self.repo)
+            launchers.link_write(link, target)
         except OSError as e:
             print(f"{link}: {e}", file=sys.stderr)
             return False
@@ -968,7 +970,7 @@ class Installer:
         if self.skip_services:
             self.todo(f"IGORLM_SKIP_SERVICES=1 — {unit.unit} was not enabled or started")
             return False
-        sc.reload_manager()
+        sc.reload_units()
         sc.enable_now(unit.unit)
         done = sc.restart_installed(unit.unit)
         if not done.ok and done.message:
@@ -1066,7 +1068,6 @@ class Installer:
 
     def desktop_entry(self, path, label, template):
         """Write the entry, unless it is another checkout's (no --force) or up to date."""
-        marks = {hostinstall.TEMPLATE_ROOT: self.repo}
         if hostinstall.entry_foreign(path, self.repo):
             self.say(f"  ⚠ pre-existing {label} — {path} does not point into this repo:")
             for line in hostinstall.entry_shows(path):
@@ -1077,11 +1078,11 @@ class Installer:
                 return
             self.say("      --force: would replace it" if self.flags.check
                      else "      --force: replacing it")
-        if hostinstall.entry_current(path, template, marks):
+        if hostinstall.entry_current(path, template, self.repo):
             self.ok(f"{label} up to date")
         elif self.act(f"write {label} ({path})"):
             try:
-                launchers.write_entry(path, template, marks)
+                launchers.write_entry(path, template, self.repo)
                 self.ok(f"{label} installed")
             except OSError as e:
                 self.bad(f"could not write {path} ({e})")
@@ -1207,7 +1208,7 @@ class Installer:
             return
         if self.skip_services:
             self.todo(hostinstall.RELOAD_SKIPPED)
-        elif sc.reload_manager().ok:
+        elif sc.reload_units().ok:
             self.ok(hostinstall.RELOAD_OK)
         else:
             self.bad(hostinstall.RELOAD_FAILED)

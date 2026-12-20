@@ -83,6 +83,7 @@ ROOT = rif.ROOT
 from igorlm import ctl_link, installer  # noqa: E402
 from igorlm import service_control as sc  # noqa: E402
 from igorlm.hostos import WINDOWS  # noqa: E402
+from igorlm.hostos import install as hostinstall  # noqa: E402
 from igorlm.hostos import launchers  # noqa: E402
 from igorlm.hostos import links as hostlinks  # noqa: E402
 from igorlm.release import tree as release_tree  # noqa: E402
@@ -97,7 +98,8 @@ UNITS = ("igorlm.service", "igorlm-balancer.service", "igorlm-report.service",
 # Whether a unit is a file under the home, which these cases stage and read (module docstring).
 UNIT_FILES = sc.unit_path("igorlm.service") is not None
 SEP = os.sep
-LINK_NAME = os.path.basename(ctl_link.path("x"))        # igorlmctl (igorlmctl.cmd on Windows)
+LINK_NAME = launchers.CTL_NAME               # igorlmctl (igorlmctl.cmd on Windows)
+LINK_WORD = hostinstall.LINK_WORD            # symlink (launcher on Windows)
 
 
 def _read(path: str) -> str:
@@ -109,9 +111,10 @@ def _registered_paths(home: str) -> dict[str, str]:
     """Every registration a refresh writes, as text (the unit files where a unit is one)."""
     units = os.path.join(home, ".config", "systemd", "user")
     found = {name: _read(os.path.join(units, name)) for name in UNITS} if UNIT_FILES else {}
-    found["link"] = launchers.link_text(ctl_link.path(home)) or ""
+    found["link"] = launchers.link_text(ctl_link.link_path(home)) or ""
     entry = launchers.read_entry(launchers.entry_path(home, rif.home_vars(home)))
-    found["desktop"] = " ".join([*entry["exec"], entry["icon"]]) if entry else ""
+    found["desktop"] = " ".join([*entry["exec"], entry.get("cwd", "") + SEP,
+                                 entry["icon"]]) if entry else ""
     with open(os.path.join(home, ".local", "state", "igorlm", "install.json"),
               encoding="utf-8") as f:
         found["pointer"] = json.load(f)["root"]
@@ -375,19 +378,17 @@ def _first_difference(a: str, b: str) -> str:
 # ---- Phase B: the stale igorlmctl link (D2: FR-8, FR-9; RT-12..RT-15) --------------------
 
 def _igorlm_tree(path: str) -> str:
-    """An old IgorLM checkout: the igorlmctl launcher in bin/ beside igorlm/launch.py.
-    Returns `path`."""
-    for rel, source in ((os.path.relpath(ctl_link.target(path), path), "bin/igorlmctl"),
-                        ("igorlm/launch.py", "igorlm/launch.py")):
+    """An old IgorLM checkout: bin/igorlmctl beside igorlm/launch.py. Returns `path`."""
+    for rel in ("bin/igorlmctl", "igorlm/launch.py"):
         os.makedirs(os.path.dirname(os.path.join(path, rel)), exist_ok=True)
-        shutil.copy2(os.path.join(ROOT, source), os.path.join(path, rel))
+        shutil.copy2(os.path.join(ROOT, rel), os.path.join(path, rel))
     return path
 
 
 def _ctl_link(home: str, target: str) -> str:
     """The user's igorlmctl link, naming `target` (a symlink; a launcher script on Windows)."""
-    link = ctl_link.path(home)
-    launchers.write_link(link, target)
+    link = ctl_link.link_path(home)
+    launchers.link_write(link, target)
     return link
 
 
@@ -436,7 +437,7 @@ def rt13_a_link_to_another_program_is_still_a_collision() -> None:
         r = rif.run_installer(os.path.join(current, "install.sh"), home, "--refresh",
                               IGORLM_APP_DIR=app)
         assert r.returncode == 2, (r.returncode, r.stdout[-2000:])
-        assert f"igorlmctl {launchers.LINK_NOUN} collision" in r.stdout, r.stdout[-2000:]
+        assert f"igorlmctl {LINK_WORD} collision" in r.stdout, r.stdout[-2000:]
         assert _link_text(link) == other, "an unrelated program's link was replaced"
 
 
@@ -465,7 +466,7 @@ def rt14_a_claimed_tree_is_still_a_collision() -> None:
             r = rif.run_installer(os.path.join(current, "install.sh"), home, "--refresh",
                                   IGORLM_APP_DIR=app)
             assert r.returncode == 2, (case, r.returncode, r.stdout[-2000:])
-            assert f"igorlmctl {launchers.LINK_NOUN} collision" in r.stdout, \
+            assert f"igorlmctl {LINK_WORD} collision" in r.stdout, \
                 (case, r.stdout[-2000:])
             assert _link_text(link) == was, (case, "a claimed link was replaced")
 

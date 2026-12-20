@@ -1,5 +1,6 @@
-r"""What starts IgorLM from outside its own tree: the launchers in the tree, the command a
-user types, and the entry in the desktop's list of applications.
+r"""What starts IgorLM from outside its own tree, as the control command needs it: the
+launchers in the tree, the `igorlmctl` entry on the user's PATH, and the entry in the
+desktop's list of applications.
 
   command(name)            the file name of the launcher of the command `name` in a tree's
                            bin/ ("igorlmctl" | "igorlmctl.cmd")
@@ -7,20 +8,28 @@ user types, and the entry in the desktop's list of applications.
                            (`install.sh` | `install.cmd` beside it)
   script_argv(path)        the argument vector that starts that script, or None when this
                            system cannot start it
-  LINK_NOUN                what a link is called in a message ("symlink" | "launcher script")
-  link_text(link)          what the user's link `link` names (its text), or None when `link`
-                           is no link (absent, a regular file, somebody's own script)
-  link_target(link)        that text as a path (a relative one is beside the link), or None
-  write_link(link, target) make `link` a link to `target`, replacing a link that is there
+  python_utf8(env)         make the Python programs started with `env` read and write UTF-8
+  CTL_NAME                 the name of the `igorlmctl` entry in ~/.local/bin
+  NOT_A_LINK               the words for a file there that is no entry of IgorLM's
+  link_text(path)          what the entry `path` stands for (its text), or None when `path`
+                           is no entry (absent, a regular file, somebody's own script)
+  link_write(path, target) make `path` the entry for `target` (a tree's bin/igorlmctl)
+  link_twins(path)         the other files link_write() puts beside the entry
+  claims(tree, home)       the installed unit that still runs the tree `tree`, or None
   entry_path(home, env)    where this user's app entry is kept
-  write_entry(path, template, marks)
-                           write the app entry the desktop-entry template describes, each
-                           placeholder of `marks` ({"__REPO__": <tree>}) filled in
-  rendered(template, marks)  the template's text with the placeholders filled in
-  read_entry(path)         {"name", "comment", "exec", "icon"} of the app entry at `path`
-                           (None when there is none this system reads)
+  write_entry(path, template, repo)
+                           write the app entry of the tree `repo` from the desktop-entry
+                           template
+  read_entry(path)         what the app entry at `path` starts, as a dict (None when there
+                           is none this system reads)
   refresh_entries(path)    tell the desktop its list of entries changed, where it has to be
                            told
+
+The names CTL_NAME, NOT_A_LINK, TARGET_MARK, LAUNCHER_NOTE, home(), link_text(), link_write()
+and claims() are the ones the installer's host module (igorlm/hostos/install.py, written at
+the same time as this one) gives the same things, with the same file formats, so that
+igorlm/ctl_link.py reads an entry the installer wrote. Where both modules are in one tree,
+that one is the home of these names and this module's copies go.
 
 Launchers in the tree. A tree ships each launcher twice, with one body of code behind both:
 a `#!` script (bin/igorlmctl, install.sh, run-tests.sh) that Linux starts by its path and
@@ -30,112 +39,139 @@ Linux, when this user may execute it; on Windows the `.cmd` beside it, and for a
 has none (a test's stand-in, an older tree) Git for Windows' bash with the script, which is
 the bash IgorLM's scripts run in there (hostos.tools.bash()). None when neither is there.
 
-The command on PATH. On Linux it is a symbolic link, ~/.local/bin/igorlmctl ->
-<tree>/bin/igorlmctl, and the link's text says whose it is. Windows makes symbolic links only
-for an administrator or in developer mode, so there the link is a two-line `.cmd` file in
-the same folder, ~/.local/bin/igorlmctl.cmd, that starts <tree>\bin\igorlmctl.cmd with the
-same arguments; its second line is the link's text. A file of that name with any other
-content is not a link: it is somebody's own script, and is never taken for ours. A real
-symbolic link is read as one on both systems.
+UTF-8 for the programs a command starts. IgorLM's programs print "—" and "⚠" and read each
+other's output as UTF-8. A Linux Python writes UTF-8 in every locale this project supports
+(a C locale is coerced to it). A Windows Python writes a pipe or a file in the legacy code
+page unless it is told otherwise, and fails on a character that page lacks, so there
+python_utf8() sets PYTHONUTF8=1 for the children (the user's own setting of it stands).
+
+`igorlmctl` on PATH. Linux: the symbolic link ~/.local/bin/igorlmctl, whose text is
+<tree>/bin/igorlmctl. An ordinary Windows account may not create symbolic links, so there
+it is a small launcher script, ~/.local/bin/igorlmctl.cmd, with a `sh` twin
+(~/.local/bin/igorlmctl) for Git Bash, which runs no .cmd by its bare name. A launcher
+states the file it stands for on a line of its own (TARGET_MARK), which is what a link's
+text is: <tree>\bin\igorlmctl, the same path on both systems. A file without that line is
+not an entry of IgorLM's, and is never taken for one. The `.cmd` written here starts the
+tree's own bin\igorlmctl.cmd, which needs no bash.
+
+Which tree a unit runs. Linux: the ExecStart= and WorkingDirectory= lines of the daemon's
+and the balancer's unit files and drop-ins under <home>/.config/systemd/user (read as files:
+no manager is asked). Windows: the command, arguments and working directory of the two
+scheduled tasks, read from Task Scheduler's own store.
 
 The app entry. Linux desktops list ~/.local/share/applications/*.desktop; the entry is the
-desktop-entry text itself (mode 0644, written beside the target and moved over it, so a
-failed write never leaves a truncated entry), and `update-desktop-database` is run when the
-desktop has it. Windows lists the shortcuts under the Start Menu's Programs folder
-(%APPDATA%\Microsoft\Windows\Start Menu\Programs): the entry is a shortcut there, written
-through the shell's own IShellLink object (ctypes, no extra package) from the same template:
-Name is the shortcut's file name, Comment its description, Exec its program and arguments
-(the program's `.cmd` launcher when the template names the `#!` one), and Icon its icon
-when an `.ico` of that stem lies beside the named picture. The template's words are split
-BEFORE the placeholders are filled in, so a tree under a path with a space in it (a user
-profile often has one) stays one word. The shortcut starts its command minimised, so the
-launcher's console does not flash over the desktop. Nothing has to be refreshed there.
+template's text with the tree filled in (mode 0644, written beside the target and moved over
+it, so a failed write never leaves a truncated entry), and `update-desktop-database` is run
+when the desktop has it. Windows lists the shortcuts under the Start Menu's Programs folder
+(%APPDATA%\Microsoft\Windows\Start Menu\Programs): the entry is IgorLM.lnk there, which runs
+what `igorlmctl open` runs (python -m igorlm.launch in the tree) on the interpreter that
+opens no console window, so nothing flashes; its description is the template's Comment. It
+is written through the shell's own IShellLink object (igorlm/hostos/_shortcut.py: ctypes, no
+extra package). Nothing has to be refreshed there.
 
 Stdlib only (ctypes on Windows); importing it runs nothing and reads nothing.
 """
 import os
 import shlex
 import subprocess
+import sys
 import tempfile
 
 from igorlm.hostos import WINDOWS
 from igorlm.hostos import tools as hosttools
 
 CMD_EXT = ".cmd"
-ENTRY_KEYS = ("Name", "Comment", "Exec", "Icon")
-# The first line of a `.cmd` link: what tells it from somebody's own script of that name.
-LINK_MARK = "@rem IgorLM link (igorlm/hostos/launchers.py): this file is rewritten, not edited"
+COMMAND = "igorlmctl"
+TEMPLATE_ROOT = "__REPO__"                  # the app entry template's placeholder
+TARGET_MARK = "igorlmctl-target: "
+LAUNCHER_NOTE = ("IgorLM: `igorlmctl` on PATH. The installer wrote this file; run the "
+                 "installer again instead of editing it.")
+UNIT_DIR = (".config", "systemd", "user")
 DESKTOP_ENTRY = "igorlm.desktop"
-SHORTCUT_NAME, SHORTCUT_EXT = "IgorLM", ".lnk"
+SHORTCUT = "IgorLM.lnk"
+OPEN_ARGUMENTS = "-X utf8 -m igorlm.launch"     # what `igorlmctl open` runs, for a shortcut
 ENTRY_MODE = 0o644
 REFRESH_TOOL = "update-desktop-database"
 REFRESH_TIMEOUT_S = 30.0
+_EXEC_PREFIXES = "-@+!"                     # systemd's ExecStart= prefixes
+_CLAIM_KEYS = ("ExecStart=", "WorkingDirectory=")
 
 
-def rendered(template, marks):
-    """The desktop-entry `template` with every placeholder of `marks` replaced by its
-    value. Pure."""
-    for mark, value in marks.items():
-        template = template.replace(mark, value)
-    return template
+def home():
+    """The user's home directory (HOME; on Windows the profile, USERPROFILE)."""
+    return os.path.expanduser("~")
 
 
-def entry_fields(template, marks=None):
+def _read(path):
+    """The text of `path`, "" when it cannot be read."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def _replace_with(path, text, newline, mode=None):
+    """Make `text` the content of `path`: written beside it, then moved over it. OSError
+    when it could not be written (nothing is left behind)."""
+    folder = os.path.dirname(path)
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline=newline) as f:
+            f.write(text)
+        if mode is not None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def points_into(text, root):
+    """Whether `text` names something inside the tree `root`: the root and a separator, as
+    this system compares paths (a sibling whose name starts with the root's is another
+    tree)."""
+    return os.path.normcase(root + os.sep) in os.path.normcase(text)
+
+
+def entry_fields(template, repo=""):
     """The Name, Comment, Exec and Icon values of the desktop-entry `template`, as {"name",
-    "comment", "exec", "icon"}, with the placeholders of `marks` filled in. Exec is split
-    into its words first and filled in afterwards, so a value with a space in it stays inside
-    its word. A key the text lacks is "" (an empty list for Exec). Pure."""
-    marks = marks or {}
+    "comment", "exec", "icon"}, with the tree `repo` in place of TEMPLATE_ROOT. Exec is
+    split into its words first and filled in afterwards, so a tree under a path with a space
+    in it stays inside its word. A key the text lacks is "" (an empty list for Exec). Pure."""
     found = {}
     for line in template.splitlines():
         key, sep, value = line.partition("=")
-        if sep and key in ENTRY_KEYS and key not in found:
+        if sep and key in ("Name", "Comment", "Exec", "Icon") and key not in found:
             found[key] = value.strip()
     try:
         words = shlex.split(found.get("Exec", ""))
     except ValueError:
         words = found.get("Exec", "").split()
-    return {"name": rendered(found.get("Name", ""), marks),
-            "comment": rendered(found.get("Comment", ""), marks),
-            "exec": [rendered(word, marks) for word in words],
-            "icon": rendered(found.get("Icon", ""), marks)}
+
+    def filled(text):
+        return text.replace(TEMPLATE_ROOT, repo) if repo else text
+    return {"name": filled(found.get("Name", "")), "comment": filled(found.get("Comment", "")),
+            "exec": [filled(word) for word in words], "icon": filled(found.get("Icon", ""))}
 
 
-def _link_lines(target):
-    """The text of a `.cmd` link to `target`."""
-    return f'{LINK_MARK}\n@"{target}" %*\n'
-
-
-def cmd_link_text(text):
-    """What the `.cmd` link with the content `text` names, or None when `text` is not one
-    write_link() wrote. Pure: the same answer on both systems."""
-    lines = text.replace("\r\n", "\n").split("\n")
-    if len(lines) < 2 or lines[0] != LINK_MARK:
-        return None
-    body = lines[1]
-    if not (body.startswith('@"') and body.endswith('" %*')) or any(lines[2:]):
-        return None
-    return body[2:-4] or None
-
-
-def _symlink_text(link):
-    try:
-        return os.readlink(link) if os.path.islink(link) else None
-    except OSError:
-        return None
-
-
-def link_target(link):
-    """What `link` names, as a path: its text, taken from the link's own folder when it is
-    relative. None when `link` is no link."""
-    text = link_text(link)
-    if text is None:
-        return None
-    return text if os.path.isabs(text) else os.path.join(os.path.dirname(link), text)
+def marked_target(text):
+    """What a launcher script with the content `text` states it stands for: the rest of its
+    TARGET_MARK line, looked for in its first four lines. None when there is none. Pure."""
+    for line in text.splitlines()[:4]:
+        mark = line.find(TARGET_MARK)
+        if mark >= 0:
+            return line[mark + len(TARGET_MARK):].strip() or None
+    return None
 
 
 if WINDOWS:
-    LINK_NOUN = "launcher script"
+    CTL_NAME = COMMAND + CMD_EXT
+    NOT_A_LINK = "it is not an IgorLM launcher"
 
     def command(name):
         """The launcher file of the command `name` in a tree's bin/: `name.cmd`."""
@@ -158,36 +194,56 @@ if WINDOWS:
             return [shell, hosttools.slashed(path)]
         return None
 
-    def link_text(link):
-        """What the link `link` names: the target line of a `.cmd` link, or a symbolic
-        link's text. None for anything else."""
-        text = _symlink_text(link)
-        if text is not None:
-            return text
-        if not os.path.isfile(link):
-            return None
-        try:
-            with open(link, encoding="utf-8", errors="replace", newline="") as f:
-                return cmd_link_text(f.read(8192))
-        except OSError:
-            return None
+    def python_utf8(env=None):
+        """Make the Python programs started with `env` (default: this process's own
+        environment, changed in place) use UTF-8 for their text: PYTHONUTF8=1, unless the
+        variable is already set. Returns `env`."""
+        env = os.environ if env is None else env
+        env.setdefault("PYTHONUTF8", "1")
+        return env
 
-    def write_link(link, target):
-        """Make `link` a `.cmd` link to `target`, written beside it and moved over it.
-        OSError when it could not be written; a directory in its place is never removed."""
-        folder = os.path.dirname(link)
-        os.makedirs(folder, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=os.path.basename(link) + ".", dir=folder)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\r\n") as f:
-                f.write(_link_lines(target))
-            os.replace(tmp, link)
-        except BaseException:
+    def link_text(path):
+        """What the launcher `path` stands for (its TARGET_MARK line), or None when `path`
+        is no launcher of IgorLM's: missing, or any other file."""
+        return marked_target(_read(path)) if os.path.isfile(path) else None
+
+    def link_twins(path):
+        """The `sh` twin link_write() puts beside the launcher `path`: the same name
+        without .cmd."""
+        stem, ext = os.path.splitext(path)
+        return [stem] if ext.lower() == CMD_EXT else []
+
+    def link_write(path, target):
+        """Write the launcher `path` for `target` (a tree's bin\\igorlmctl), and its `sh`
+        twin unless a file that is not IgorLM's stands there. OSError."""
+        _replace_with(path, f"@rem {LAUNCHER_NOTE}\n@rem {TARGET_MARK}{target}\n"
+                            f'@"{script(target)}" %*\n', "\r\n")
+        for twin in link_twins(path):
+            if not os.path.lexists(twin) or link_text(twin) is not None:
+                _replace_with(twin, f"#!/bin/sh\n# {LAUNCHER_NOTE}\n# {TARGET_MARK}{target}\n"
+                                    f'exec "{hosttools.slashed(target)}" "$@"\n', "\n")
+
+    def claims(tree, home=None):
+        """The unit whose installed definition (its scheduled task) still runs the tree
+        `tree`, or None. Tasks are this user's whatever `home` is; a task that cannot be
+        read claims nothing."""
+        from igorlm import service_control
+        from igorlm.hostos import services as hostservices
+        for unit in (service_control.daemon_unit(), service_control.balancer_unit()):
             try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+                text, _error = hostservices.definition(unit)
+                task = hostservices.parse_task(text) if text is not None else None
+            except ValueError:
+                task = None
+            if task is not None and points_into(
+                    " ".join((task.command or "", task.arguments or "", task.cwd or "")), tree):
+                return unit
+        return None
+
+    def system_python():
+        """The interpreter IgorLM's programs outside the venv run on: the one this process
+        runs on, or the one its virtual environment was made from."""
+        return getattr(sys, "_base_executable", None) or sys.executable
 
     def entry_path(home=None, env=None):
         """This user's Start Menu shortcut for IgorLM: under %APPDATA% (the roaming profile
@@ -195,52 +251,39 @@ if WINDOWS:
         env = os.environ if env is None else env
         roaming = env.get("APPDATA") or os.path.join(
             home or os.path.expanduser("~"), "AppData", "Roaming")
-        return os.path.join(roaming, "Microsoft", "Windows", "Start Menu", "Programs",
-                            SHORTCUT_NAME + SHORTCUT_EXT)
+        return os.path.join(roaming, "Microsoft", "Windows", "Start Menu", "Programs", SHORTCUT)
 
     def refresh_entries(path):
         """Nothing to do: the Start Menu watches its folders itself."""
         return False
 
-    def write_entry(path, template, marks):
-        """Write the shortcut `path` from the desktop-entry `template` (module docstring).
-        OSError when it could not be written."""
+    def write_entry(path, template, repo):
+        """Write the shortcut `path` for the tree `repo` (module docstring); `template`
+        gives its description. OSError when it could not be written."""
         from igorlm.hostos import _shortcut
-        fields = entry_fields(template, marks)
-        if not fields["exec"]:
-            raise OSError(f"the desktop entry names no program (Exec=) for {path}")
-        program, *args = fields["exec"]
-        program = os.path.normpath(program)
-        launcher = script(program)
-        if os.path.isfile(launcher) or not os.path.isfile(program):
-            program = launcher
-        icon = os.path.splitext(os.path.normpath(fields["icon"]))[0] + ".ico" \
-            if fields["icon"] else ""
+        from igorlm.hostos import supervise
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        _shortcut.write(path, program, subprocess.list2cmdline(args),
-                        description=fields["comment"],
-                        cwd=os.path.dirname(os.path.dirname(program)),
-                        icon=icon if os.path.isfile(icon) else "")
+        _shortcut.write(path, supervise.windowless(system_python()), OPEN_ARGUMENTS,
+                        description=entry_fields(template, repo)["comment"], cwd=repo,
+                        icon=os.path.join(repo, "assets", "igorlm.ico"),
+                        show=_shortcut.SHOW_NORMAL)
 
     def read_entry(path):
-        """{"name", "comment", "exec", "icon"} of the shortcut at `path`, or None when it
-        cannot be read as one."""
+        """{"name", "comment", "exec", "cwd", "icon"} of the shortcut at `path`, or None
+        when it cannot be read as one."""
         from igorlm.hostos import _shortcut
+        from igorlm.hostos import services as hostservices
         try:
             found = _shortcut.read(path)
         except OSError:
             return None
-        args = _split_arguments(found["arguments"])
+        arguments = hostservices.split_command_line(found["arguments"])
         return {"name": os.path.splitext(os.path.basename(path))[0],
-                "comment": found["description"], "exec": [found["path"], *args],
-                "icon": found["icon"]}
-
-    def _split_arguments(text):
-        """A shortcut's argument text as words (the rule Windows programs split by)."""
-        from igorlm.hostos import services as hostservices
-        return list(hostservices.split_command_line(text)) if text else []
+                "comment": found["description"], "exec": [found["path"], *arguments],
+                "cwd": found["cwd"], "icon": found["icon"]}
 else:
-    LINK_NOUN = "symlink"
+    CTL_NAME = COMMAND
+    NOT_A_LINK = "it is not a symlink"
 
     def command(name):
         """The launcher file of the command `name` in a tree's bin/: the name itself."""
@@ -255,25 +298,67 @@ else:
         this user may execute it; else None."""
         return [path] if hosttools.is_program(path) else None
 
-    def link_text(link):
-        """What the symbolic link `link` names (its text); None when `link` is not one."""
-        return _symlink_text(link)
+    def python_utf8(env=None):
+        """Nothing to set: a Python here writes UTF-8 already (module docstring). Returns
+        `env` (default: this process's own environment)."""
+        return os.environ if env is None else env
 
-    def write_link(link, target):
-        """Make `link` a symbolic link to `target`, replacing a link or file that is there
-        (never descending into a link to a directory: `ln -sfn`). OSError on failure."""
-        folder = os.path.dirname(link)
-        os.makedirs(folder, exist_ok=True)
-        tmp = tempfile.mktemp(prefix=os.path.basename(link) + ".", dir=folder)
-        os.symlink(target, tmp)
+    def link_text(path):
+        """What the symbolic link `path` names (its own text), or None when `path` is no
+        symbolic link."""
         try:
-            os.replace(tmp, link)
-        except BaseException:
+            return os.readlink(path)
+        except OSError:
+            return None
+
+    def link_twins(path):
+        """No other file belongs to a symbolic link."""
+        return []
+
+    def link_write(path, target):
+        """Point the link `path` at `target`, replacing a link or a file of that name
+        (`ln -sfn`). OSError."""
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        if os.path.lexists(path):
+            os.unlink(path)
+        os.symlink(target, path)
+
+    def _unit_names_tree(path, tree):
+        """Whether an absolute word of the unit file's ExecStart= or WorkingDirectory= lines
+        resolves into `tree` (canonical). Both sides resolved, with a separator boundary, so
+        a sibling such as <tree>2 never counts and a symlinked spelling does."""
+        for line in _read(path).splitlines():
+            line = line.lstrip()
+            if not line.startswith(_CLAIM_KEYS):
+                continue
+            for word in line.partition("=")[2].split():
+                if word[:1] in _EXEC_PREFIXES:
+                    word = word[1:]
+                if not word.startswith("/"):
+                    continue
+                # An interpreter link such as .venv/bin/python resolves out of the tree; its
+                # parent directory still says where it lives.
+                for spelling in (word, os.path.dirname(word)):
+                    if (os.path.realpath(spelling) + "/").startswith(tree + "/"):
+                        return True
+        return False
+
+    def claims(tree, home=None):
+        """The unit file (or drop-in) under `home` (default: this user's), named relative to
+        the unit directory, that still runs the tree `tree`; None when none does."""
+        from igorlm import service_control
+        folder = os.path.join(home or os.path.expanduser("~"), *UNIT_DIR)
+        for unit in (service_control.daemon_unit(), service_control.balancer_unit()):
             try:
-                os.unlink(tmp)
+                extra = sorted(n for n in os.listdir(os.path.join(folder, unit + ".d"))
+                               if n.endswith(".conf"))
             except OSError:
-                pass
-            raise
+                extra = []
+            for rel in [unit] + [os.path.join(unit + ".d", n) for n in extra]:
+                path = os.path.join(folder, rel)
+                if os.path.isfile(path) and _unit_names_tree(path, tree):
+                    return rel
+        return None
 
     def entry_path(home=None, env=None):
         """This user's app-grid entry: ~/.local/share/applications/igorlm.desktop."""
@@ -294,25 +379,11 @@ else:
             return False
         return True
 
-    def write_entry(path, template, marks):
-        """Write the desktop entry `path`: the template with its placeholders filled in,
+    def write_entry(path, template, repo):
+        """Write the desktop entry `path`: the template with the tree `repo` filled in,
         written beside it with mode 0644 and then moved over it. OSError when it could not
         be written (nothing is left behind)."""
-        text = rendered(template, marks)
-        folder = os.path.dirname(path)
-        os.makedirs(folder, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", dir=folder)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-                f.write(text)
-            os.chmod(tmp, ENTRY_MODE)
-            os.replace(tmp, path)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+        _replace_with(path, template.replace(TEMPLATE_ROOT, repo), "", ENTRY_MODE)
 
     def read_entry(path):
         """{"name", "comment", "exec", "icon"} of the desktop entry at `path`, or None when

@@ -894,18 +894,11 @@ def _undo(changed: list[str], on: bool, failed: Outcome, platform: str | None) -
 # two branches meet.
 UNIT_DIR = (".config", "systemd", "user")
 MASK_TARGET = "/dev/null"
-_EXEC_PREFIXES = "-@+!:"       # systemd's ExecStart= prefixes before the program's path
-_CLAIM_KEYS = ("ExecStart=", "WorkingDirectory=")
 
 
 def is_active_argv(unit: str) -> list[str]:
     """The argv active_text() runs."""
     return [SYSTEMCTL, "--user", "is-active", unit]
-
-
-def reload_argv() -> list[str]:
-    """The argv reload_manager() runs."""
-    return [SYSTEMCTL, "--user", "daemon-reload"]
 
 
 def _said(argv: list[str], timeout: float) -> str:
@@ -934,12 +927,13 @@ def active_text(unit: str, *, platform: str | None = None) -> str:
     return unsupported_reason(platform) or _said(is_active_argv(unit), SHOW_TIMEOUT_S)
 
 
-def reload_manager(*, platform: str | None = None) -> Outcome:
-    """Have the manager read its unit files again (`systemctl --user daemon-reload`); nothing
-    to do where units are no files."""
+def reload_units(*, platform: str | None = None) -> Outcome:
+    """Make the manager read the unit files again (`systemctl --user daemon-reload`). Task
+    Scheduler holds each task's definition itself: nothing to read again."""
+    argv = [SYSTEMCTL, "--user", "daemon-reload"]
     if _on_tasks(platform):
         return Outcome(True, (), "")
-    return _call(reload_argv(), ENABLE_TIMEOUT_S, platform)
+    return _call(argv, ENABLE_TIMEOUT_S, platform)
 
 
 def unit_path(unit: str, home: str | None = None, *, platform: str | None = None) -> str | None:
@@ -962,68 +956,6 @@ def masked(path: str) -> bool:
 def unmask_text(unit: str) -> str:
     """The command that undoes a mask of `unit`, for a message."""
     return f"{SYSTEMCTL} --user unmask {unit}"
-
-
-def claim_words(text: str) -> list[str]:
-    """The absolute paths a unit file's `text` runs or works in: every word of its
-    ExecStart= and WorkingDirectory= lines that is an absolute path, systemd's ExecStart
-    prefixes (`-`, `@`, `+`, `!`, `:`) taken off. A line may be indented, and the last one
-    need not end in a line break. Pure."""
-    words = []
-    for line in text.splitlines():
-        line = line.lstrip()
-        if not line.startswith(_CLAIM_KEYS):
-            continue
-        for word in line.partition("=")[2].split():
-            word = word.lstrip(_EXEC_PREFIXES) if word[:1] in _EXEC_PREFIXES else word
-            if word.startswith("/"):
-                words.append(word)
-    return words
-
-
-def _unit_file_claims(home: str) -> list[tuple[str, list[str]]]:
-    """claims() of the unit files and drop-ins of igorlm.service and
-    igorlm-balancer.service under `home`."""
-    folder = os.path.join(home, *UNIT_DIR)
-    labels = [DAEMON_UNIT, BALANCER_UNIT]
-    for unit in (DAEMON_UNIT, BALANCER_UNIT):
-        try:
-            names = sorted(os.listdir(os.path.join(folder, unit + ".d")))
-        except OSError:
-            names = []
-        labels += [f"{unit}.d/{name}" for name in names if name.endswith(".conf")]
-    found = []
-    for label in labels:
-        path = os.path.join(folder, *label.split("/"))
-        if not os.path.isfile(path):
-            continue
-        try:
-            with open(path, encoding="utf-8", errors="replace") as f:
-                found.append((label, claim_words(f.read())))
-        except OSError:
-            continue
-    return found
-
-
-def claims(home: str | None = None, *, platform: str | None = None) -> list[tuple[str, list[str]]]:
-    """What each installed IgorLM unit runs, for "does a unit still use that tree": one
-    (label, paths) per unit file or drop-in of the daemon and the balancer under `home`
-    (default: this user's), the label being the file's name under the unit directory. On
-    Windows a unit is a scheduled task of this user, whatever `home` is: one (unit, paths)
-    per registered task (daemon_unit(), balancer_unit()), the paths being its command, each
-    argument and its working directory. A unit that cannot be read claims nothing."""
-    if _on_tasks(platform):
-        found = []
-        for unit in (daemon_unit(), balancer_unit()):
-            facts = hostservices.facts(unit)
-            words = [w for w in facts.exec_argv if os.path.isabs(w)]
-            if facts.loaded and words:
-                found.append((unit, words))
-        return found
-    if _tasks(platform):
-        return []
-    return _unit_file_claims(home or os.path.expanduser("~"))
-
 
 
 # ---- the installer's calls (igorlm/installer.py, igorlm/hostos/install.py) ------------------

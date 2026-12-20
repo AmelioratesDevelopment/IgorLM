@@ -21,7 +21,9 @@ desktop's app entry) is igorlm/hostos/launchers.py; this module holds the rest:
   on_path(directory), path_advice()
                       whether ~/.local/bin is on PATH, and how the user puts it there
   LEGACY_TRAY         whether this system ever had the legacy tray (step 8a)
-  LINK_DO, LINK_DID   the verb for making the `igorlmctl` link, and its past
+  LINK_WORD, LINK_DO, LINK_DID
+                      what the `igorlmctl` entry on PATH is called, the verb for making it,
+                      and that verb's past
   EXECUTABLE_BITS     whether a script starts by its execute bit
   enable_ansi()       make this console draw the installer's colours
 
@@ -62,15 +64,14 @@ from igorlm.hostos import tools as hosttools
 REPORT_UNIT_ENV = "IGORLM_REPORT_UNIT"
 REPORT_TIMER = "igorlm-report.timer"
 BALANCER_PYTHON_ENV = "IGORLM_BALANCER_PYTHON"
-TEMPLATE_ROOT = "__REPO__"
+TEMPLATE_ROOT = launchers.TEMPLATE_ROOT       # a unit template's placeholder for the tree
 CTL_SCRIPT = ("bin", "igorlmctl")
 EXECUTABLE_BITS = hostfiles.MODES_ENFORCED    # whether a script starts by its execute bit
 NOT_STARTED = "not started here: --refresh"
 
 
-def home():
-    """The user's home directory (HOME; on Windows the profile, USERPROFILE)."""
-    return os.path.expanduser("~")
+home = launchers.home                    # the user's home directory (the profile on Windows)
+points_into = launchers.points_into      # whether a text names something inside a tree
 
 
 def report_unit():
@@ -99,12 +100,6 @@ def _read(path):
             return f.read()
     except OSError:
         return ""
-
-
-def points_into(text, root):
-    """Whether `text` names something inside the tree `root`: the root and a separator, as
-    this system compares paths. The separator is the point: see the module docstring."""
-    return os.path.normcase(root + os.sep) in os.path.normcase(text)
 
 
 def ctl_argv(repo):
@@ -227,7 +222,7 @@ if WINDOWS:
     from ctypes import wintypes
 
     LEGACY_TRAY = False
-    LINK_DO, LINK_DID = "write the launcher script", "wrote the launcher script"
+    LINK_WORD, LINK_DO, LINK_DID = "launcher", "write the launcher", "wrote the launcher"
     WRITES_NEED_MANAGER = True      # a unit is a task: writing one is a call to the manager
     PORT_HINT = "netstat -ano | findstr :{port}"
     SESSION_OK = "Task Scheduler (per-user tasks)"
@@ -334,45 +329,43 @@ if WINDOWS:
         except (OSError, AttributeError):
             pass
 
-    def _entry_words(path):
-        found = launchers.read_entry(path)
-        return None if found is None else [*found["exec"], found["icon"]]
-
-    def entry_current(path, template_text, marks):
-        """Whether the shortcut at `path` is what launchers.write_entry() writes from this
-        template: the wanted one is written into a temporary folder, read back and compared
-        (what a shortcut holds is the shell's business, so the shell answers). Nothing is
-        written beside the entry: a dry run asks this too."""
+    def entry_current(path, template_text, repo):
+        """Whether the shortcut at `path` is what launchers.write_entry() writes for the
+        tree `repo` from this template: the wanted one is written into a temporary folder,
+        read back and compared (what a shortcut holds is the shell's business, so the shell
+        answers). Nothing is written beside the entry: a dry run asks this too."""
         have = launchers.read_entry(path)
         if have is None:
             return False
         try:
             with tempfile.TemporaryDirectory(prefix="igorlm-entry-") as folder:
                 probe = os.path.join(folder, os.path.basename(path))
-                launchers.write_entry(probe, template_text, marks)
+                launchers.write_entry(probe, template_text, repo)
                 want = launchers.read_entry(probe)
         except OSError:
             return False
-        keys = ("comment", "exec", "icon")
+        keys = ("comment", "exec", "cwd", "icon")
         return want is not None and [have[k] for k in keys] == [want[k] for k in keys]
 
     def entry_foreign(path, repo):
-        """Whether a shortcut is there that starts nothing inside the tree `repo`."""
-        words = _entry_words(path)
-        if words is None:
+        """Whether a shortcut is there that starts nothing inside the tree `repo` (it runs
+        in another folder, and names no file of this tree)."""
+        found = launchers.read_entry(path)
+        if found is None:
             return os.path.isfile(path)
-        return not any(points_into(word + os.sep, repo) or points_into(word, repo)
-                       for word in words)
+        words = [found["cwd"] + os.sep, *found["exec"], found["icon"]]
+        return not any(points_into(word, repo) for word in words)
 
     def entry_shows(path):
         """What the installed shortcut starts, in a desktop entry's words."""
         found = launchers.read_entry(path)
         if found is None:
             return []
-        return ["Exec=" + subprocess.list2cmdline(found["exec"]), f"Icon={found['icon']}"]
+        return ["Exec=" + subprocess.list2cmdline(found["exec"]) + f" (in {found['cwd']})",
+                f"Icon={found['icon']}"]
 else:
     LEGACY_TRAY = True
-    LINK_DO, LINK_DID = "symlink", "symlinked"
+    LINK_WORD, LINK_DO, LINK_DID = "symlink", "symlink", "symlinked"
     WRITES_NEED_MANAGER = False     # a unit is a file: the manager is asked afterwards
     PORT_HINT = "ss -ltnp | grep {port}"
     SESSION_OK = "systemd user session"
@@ -436,7 +429,7 @@ else:
         cold index build after an update that changed the indexed code, and the installer
         must not wait for it). The lines to print, as (level, text)."""
         service, timer = units[0].unit, units[-1].unit
-        sc.reload_manager()
+        sc.reload_units()
         if not sc.enable_now(timer).ok:
             return [("todo", "could not enable the report timer — try: systemctl --user "
                              f"enable --now {timer}")]
@@ -470,11 +463,11 @@ else:
     def enable_ansi():
         """Nothing: a Linux terminal draws ANSI colours."""
 
-    def entry_current(path, template_text, marks):
-        """Whether the desktop entry at `path` is the template's text with its placeholders
+    def entry_current(path, template_text, repo):
+        """Whether the desktop entry at `path` is the template's text with the tree `repo`
         filled in (the whole text, trailing line breaks aside: a change of any key of the
         template makes the entry out of date)."""
-        want = launchers.rendered(template_text, marks).rstrip("\n")
+        want = template_text.replace(TEMPLATE_ROOT, repo).rstrip("\n")
         return os.path.isfile(path) and _read(path).rstrip("\n") == want
 
     def entry_foreign(path, repo):
