@@ -325,6 +325,57 @@ def u6_a_state_file_being_replaced_still_reads_as_a_record():
         assert supervise.read(folder, "never-written") is None, "a missing file is no record"
 
 
+def u7_without_a_claude_command_the_status_reads_claude_codes_own_file():
+    """Claude Code installed as an editor extension only has no `claude` command to ask or to
+    run. Measured 2026-12-20 on such a Windows machine, after a real install: `igorlmctl
+    status` said "NOT registered — run: igorlmctl register", which cannot work there. The
+    status now reads ~/.claude.json (read only, the installer's rule), and where the server
+    is not in it names the way that works: the /mcp dialog. `register` says the same and
+    exits 1. The PATH is sealed (ctl_fixture.sealed_path): no claude, real or stand-in."""
+    with tempfile.TemporaryDirectory(prefix="igorlm-units-") as tmp:
+        home = os.path.join(tmp, "home")
+        env = ctl_fixture.env(home, ctl_fixture.sealed_path(tmp))
+
+        def run(*args):
+            return subprocess.run(ctl_fixture.argv(ROOT, *args), capture_output=True, text=True,
+                                  encoding="utf-8", timeout=120, stdin=subprocess.DEVNULL,
+                                  env=env, cwd=home)
+
+        r = run("status")
+        line = [ln for ln in r.stdout.splitlines() if ln.startswith("  claude    : ")]
+        assert len(line) == 1 and "NOT registered" in line[0] and "/mcp" in line[0], r.stdout
+        assert "igorlmctl register" not in line[0] and URL in line[0], line
+        r = run("register")
+        assert r.returncode == 1 and "/mcp" in r.stdout + r.stderr, r.stdout + r.stderr
+        with open(os.path.join(home, ".claude.json"), "w", encoding="utf-8") as f:
+            json.dump({"mcpServers": {"igorlm": {"type": "http", "url": URL}}, "other": 1}, f)
+        before = open(os.path.join(home, ".claude.json"), "rb").read()
+        r = run("status")
+        assert f"  claude    : registered ({URL}; read from ~/.claude.json" in r.stdout, r.stdout
+        assert open(os.path.join(home, ".claude.json"), "rb").read() == before, "read only"
+        with open(os.path.join(home, ".claude.json"), "w", encoding="utf-8") as f:
+            json.dump({"mcpServers": {"igorlm": {"type": "http", "url": "http://x/mcp"}}}, f)
+        assert "NOT registered" in run("status").stdout, "another URL is not this server"
+
+
+def u8_start_and_restart_wait_until_the_daemon_listens():
+    """After a start or restart the status is shown once the daemon listens, not the moment
+    its process runs (measured 2026-12-20 on Windows 11: 2 to 5 s apart, and the status said
+    "endpoint : DOWN" over a daemon starting fine). The wait ends as soon as it listens, and
+    gives up after its limit. The wait itself is the function under test; its clock is real."""
+    from igorlm import ctl
+    answers = iter([False, False, True])
+    start = time.monotonic()
+    assert ctl.wait_for_endpoint(up=lambda: next(answers), limit=30.0) is True
+    assert time.monotonic() - start < 5.0, "it returned as soon as the daemon listened"
+    start = time.monotonic()
+    assert ctl.wait_for_endpoint(up=lambda: False, limit=0.5) is False
+    assert 0.4 <= time.monotonic() - start < 5.0
+    assert ctl.wait_for_endpoint(up=lambda: False, limit=0.0) is False, "0 does not wait"
+    src = ctl_fixture.function_source("unit_verb")
+    assert 'verb != "stop"' in src and "wait_for_endpoint()" in src, src
+
+
 TESTS = [u1_status_prints_the_managers_words_and_the_registration,
          u2_start_stop_restart_act_on_the_daemon_unit_and_show_the_status,
          u3_logs_follows_the_units_journal,
@@ -332,7 +383,9 @@ TESTS = [u1_status_prints_the_managers_words_and_the_registration,
          u4b_register_says_so_and_exits_1_when_claude_refuses,
          u5_uninstall_outside_skip_mode_retires_the_units_in_order,
          u_tasks_the_whole_life_of_a_unit_through_igorlmctl,
-         u6_a_state_file_being_replaced_still_reads_as_a_record]
+         u6_a_state_file_being_replaced_still_reads_as_a_record,
+         u7_without_a_claude_command_the_status_reads_claude_codes_own_file,
+         u8_start_and_restart_wait_until_the_daemon_listens]
 
 if __name__ == "__main__":
     fx.run(TESTS)

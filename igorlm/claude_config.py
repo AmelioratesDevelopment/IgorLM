@@ -176,6 +176,19 @@ HOOKS = (
 
 
 # ---- files -----------------------------------------------------------------------------------
+def mcp_registered(home, name, url):
+    """Whether <home>/.claude.json (where Claude Code keeps user-scope MCP servers) names the
+    server `name` at `url`. Read only: that file is Claude Code's own and nothing here writes
+    it. It answers where there is no `claude` command to ask (Claude Code as an editor
+    extension only). False when the file cannot be read or says nothing of the kind."""
+    try:
+        with open(os.path.join(home, ".claude.json"), encoding="utf-8") as f:
+            server = json.load(f)["mcpServers"][name]
+        return server.get("url") == url
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def _default_mode():
     """The permission bits a new file gets from this process's umask."""
     mask = os.umask(0)

@@ -171,6 +171,7 @@ def env(home, path=None, **more):
     out = {k: os.environ[k] for k in SYSTEM_VARS if k in os.environ}
     out.update(HOME=home, PATH=os.environ.get("PATH", "") if path is None else path,
                IGORLM_SKIP_SERVICES="1", IGORLM_NO_OPEN="1", PYTHONDONTWRITEBYTECODE="1",
+               IGORLM_START_WAIT="0",        # start/restart show the status at once
                LC_ALL="C.UTF-8", **TEST_UNITS)
     if WINDOWS:
         out.update(USERPROFILE=home, APPDATA=os.path.join(home, "AppData", "Roaming"),

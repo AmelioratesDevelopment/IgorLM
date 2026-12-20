@@ -247,6 +247,14 @@ from igorlm.hostos import tools as hosttools    # noqa: E402
 
 PORT = 1236
 URL = f"http://127.0.0.1:{PORT}/mcp"
+MCP_NAME = "igorlm"
+# How the MCP server is added where there is no `claude` command (Claude Code as an editor
+# extension only): its own dialog. The installer's step 9 says the same.
+BY_HAND = (f"no claude command here: in the Claude Code panel type /mcp, choose Add server, "
+           f"name {MCP_NAME}, transport HTTP, URL {URL}, scope User")
+START_WAIT_S = 15.0            # how long start/restart wait for the daemon to listen
+START_WAIT_ENV = "IGORLM_START_WAIT"       # that wait in seconds; 0 shows the status at once
+START_POLL_S = 0.2
 BALANCER_STATUS = "http://127.0.0.1:1235/status"
 BALANCER_TIMEOUT_S = 2.0
 RELEASE_FILE = "RELEASE.json"
@@ -567,6 +575,14 @@ def registration():
     return found.group(0) if found else ""
 
 
+def registered_in_file(tree):
+    """Whether Claude Code's own file names the igorlm server at URL (claude_config, the
+    installer's rule): the answer where there is no `claude` command to ask, which is how
+    Claude Code is installed as an editor extension only."""
+    from igorlm import claude_config
+    return claude_config.mcp_registered(tree.home, MCP_NAME, URL)
+
+
 def status_credit(tree):
     """The author credit, read from igorlm/credit.py, its one definition (CREDIT = "..."):
     as text, so status works in a tree that cannot be imported."""
@@ -594,8 +610,12 @@ def do_status(tree):
     registered = registration()
     if registered is not None:
         log(f"  claude    : registered ({registered})")
-    else:
+    elif claude_cli():
         log("  claude    : NOT registered — run: igorlmctl register")
+    elif registered_in_file(tree):
+        log(f"  claude    : registered ({URL}; read from ~/.claude.json: no claude command here)")
+    else:
+        log(f"  claude    : NOT registered — {BY_HAND}")
     code, url = module_said(tree, "model_select", "url", errors="drop")
     log(f"  dashboard : {url.rstrip() if code == 0 else 'unknown (igorlmctl models url failed)'}")
     log(f"  balancer  : {'UP' if balancer_up() else 'DOWN — IgorLM will fail loud'}")
@@ -1312,6 +1332,7 @@ def do_register(tree):
     if not claude:
         warn("igorlmctl: claude: command not found")
         log("ERROR: claude mcp add failed")
+        log(f"  {BY_HAND}")
         return 1
     run([claude, "mcp", "remove", "igorlm", "-s", "project"], quiet=True)   # the old stdio entry
     run([claude, "mcp", "remove", "igorlm", "-s", "user"], quiet=True)
@@ -1537,12 +1558,37 @@ def do_uninstall(tree):
 
 # ---- the units, from a terminal --------------------------------------------------------------
 def unit_verb(tree, verb):
-    """start | stop | restart the daemon's unit and wait for it, then show the status."""
+    """start | stop | restart the daemon's unit and wait for it, then show the status. After
+    a start or restart the status waits until the daemon listens (wait_for_endpoint): the
+    manager answers once the process runs, which is seconds before it serves."""
     from igorlm import service_control
-    _code, text = service_control.control(verb, [service_control.daemon_unit()])
+    code, text = service_control.control(verb, [service_control.daemon_unit()])
     if text:
         warn(text)
+    if code == 0 and verb != "stop":
+        wait_for_endpoint()
     return do_status(tree)
+
+
+def wait_for_endpoint(up=None, limit=None):
+    """Wait until the daemon listens on its port, START_WAIT_S at most (IGORLM_START_WAIT
+    seconds when set). The daemon needs a moment between "its process runs" and "it serves":
+    measured 2026-12-20 on Windows 11, 2 to 5 s, in which `igorlmctl restart` printed
+    "endpoint : DOWN — Claude tools will fail loud" over a daemon that was starting fine.
+    True when it listens."""
+    up = port_up if up is None else up
+    if limit is None:
+        asked = os.environ.get(START_WAIT_ENV, "").strip()
+        try:
+            limit = float(asked) if asked else START_WAIT_S
+        except ValueError:
+            limit = START_WAIT_S
+    deadline = time.monotonic() + limit
+    while not up():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(START_POLL_S)
+    return True
 
 
 def do_logs():

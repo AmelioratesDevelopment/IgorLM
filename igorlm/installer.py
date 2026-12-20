@@ -308,15 +308,9 @@ def claude_extension(home):
 
 
 def mcp_registered(home):
-    """Whether ~/.claude.json (where Claude Code keeps user-scope MCP servers) already names
-    the igorlm server at MCP_URL. Read only: that file is Claude Code's own and is never
-    written here. False when it cannot be read."""
-    try:
-        with open(os.path.join(home, ".claude.json"), encoding="utf-8") as f:
-            server = json.load(f)["mcpServers"][MCP_NAME]
-        return server.get("url") == MCP_URL
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return False
+    """Whether Claude Code's own file already names the igorlm server at MCP_URL
+    (claude_config.mcp_registered, the rule `igorlmctl status` reads too)."""
+    return claude_config.mcp_registered(home, MCP_NAME, MCP_URL)
 
 
 class Installer:
