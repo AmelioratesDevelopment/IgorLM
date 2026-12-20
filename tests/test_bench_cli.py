@@ -68,6 +68,7 @@ import io
 import _thread
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -1063,7 +1064,12 @@ def tv4_tier_arguments_are_checked_before_anything_runs():
             assert e.code == 2
         else:
             raise AssertionError("--tier 6 parsed")
-        assert "4, 8, 12, 16" in err.getvalue(), err.getvalue()
+        # argparse words its own refusal, and how it shows the choices differs between Python
+        # releases (4, 8, 12, 16 in 3.11 and 3.14; '4', '8', '12', '16' in later 3.13s): the
+        # refusal must name every tier, however it is punctuated.
+        refusal = err.getvalue().strip().splitlines()[-1]
+        named = [int(n) for n in re.findall(r"\d+", refusal.split("choose from", 1)[-1])]
+        assert "choose from" in refusal and named == [4, 8, 12, 16], refusal
     args = bench_cli.parse_args(["--profile", ENTRY, "--target", "staged", "--tier", "12"])
     assert args.tier == 12
     assert bench_cli.parse_args([]).tier is None
