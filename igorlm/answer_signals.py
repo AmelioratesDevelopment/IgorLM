@@ -111,8 +111,9 @@ DYNAMIC_WARNING_MODULES = frozenset({"cost.py", "effectiveness.py", "routing_mod
                                      "setting.py"})
 _WARNING_RES = tuple((re.compile(p, re.I), flag) for p, flag in WARNING_PHRASES)
 
+# An absolute path: `/...` on Linux, `C:\...` (or `C:/...`) on Windows.
 RAW_RE = re.compile(r"(?:full raw output|raw hits|kept at|raw output|partial output \(if any\)):?"
-                    r"\s*(/[^\s)]+)")
+                    r"\s*((?:/|[A-Za-z]:[\\/])[^\s)]+)")
 NLINES_RE = re.compile(r"~(\d[\d,]{0,19}) result lines scanned")
 
 # A line number has at most 9 digits. A longer run is not one, and int() of a run over 4,300

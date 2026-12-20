@@ -411,12 +411,19 @@ SYSTEMCTL_SITES = {("lmstudio.py", "unit_show"), ("server.py", "_ensure_balancer
 # (_stop_own_vision), and at teardown any process still carrying that stage's
 # IGORLM_BENCH_STAGE mark (_stop_stage_processes; feature_igorlm_bench Tasks 2.1-2.4).
 # igorlm/hostos/procs.py is where a signal is actually sent on Linux (and a process ended on
-# Windows): its terminate, kill and kill_group are the only functions other modules may call
-# to end a process by pid, and a call of one of them is listed here like os.kill itself.
+# Windows): its terminate, kill, kill_group, end_group and stop_tree are the only functions
+# other modules may call to end a process by pid, and a call of one of them is listed here
+# like os.kill itself. end_group is the clew stop's "the process, with the group it leads"
+# (_signal_process); stop_tree ends a start_tree() child with everything it started.
+# The Windows port added two server sites, both IgorLM's own children: run_and_digest's
+# timed-out script with its whole tree (_run_to_file; until then only its bash was killed)
+# and a search engine past its timeout (_kill_engine; a kill through the host layer so its
+# return code reads as a kill on both systems).
 KILL_SITES = {("hostos/procs.py", "terminate"), ("hostos/procs.py", "kill"),
-              ("hostos/procs.py", "kill_group"),
+              ("hostos/procs.py", "kill_group"), ("hostos/procs.py", "end_group"),
               ("lmstudio_power.py", "_signal"), ("server.py", "_stop_own"),
               ("server.py", "_reap_orphans"), ("server.py", "_signal_process"),
+              ("server.py", "_run_to_file"), ("server.py", "_kill_engine"),
               ("clew_state.py", "_stop_probe"), ("dashboard_state.py", "_kill_group"),
               ("lmstudio_jobs.py", "_kill_group"),   # feature_lmstudio_management NFR-4
               ("bench_run.py", "kill"), ("bench_stage.py", "_stop_own_vision"),
@@ -427,7 +434,8 @@ KILL_SITES = {("hostos/procs.py", "terminate"), ("hostos/procs.py", "kill"),
 
 
 SIGNAL_CALLS = {"kill", "killpg", "send_signal", "pthread_kill"}
-HOST_STOPS = {"terminate", "kill", "kill_group"}     # igorlm.hostos.procs, imported as hostprocs
+# igorlm.hostos.procs, imported as hostprocs: every function of it that ends a process
+HOST_STOPS = {"terminate", "kill", "kill_group", "end_group", "stop_tree"}
 
 
 def _is_systemctl(node):
