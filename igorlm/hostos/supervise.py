@@ -49,7 +49,10 @@ no handler for it exits at once (the default, as for SIGTERM); one with a handle
 GUI program) cannot be asked, and is ended at once.
 
 Control. Three named events, which exist exactly while the supervisor runs:
-Global\\IgorLM-<user SID>-<name>-stop, ...-restart and ...-start. Setting `stop` stops the
+Global\\IgorLM-<user SID>-<directory>-<name>-stop, ...-restart and ...-start (<directory> is a
+digest of --dir, so only a caller that reads the same state directory reaches a supervisor:
+a process with another home, a test's say, cannot stop the user's real service by its name).
+Setting `stop` stops the
 command and ends the supervisor. Setting `restart` stops the command and starts it again at
 once. Setting `start` means "be running": it is nothing to a command that runs, ends the wait
 before a restart by starting now, and, set while a stop is under way, starts the command
@@ -67,6 +70,7 @@ the command line, the state view, the log) are tested; main() runs on Windows on
 """
 import argparse
 import collections
+import hashlib
 import json
 import os
 import subprocess
@@ -121,6 +125,13 @@ def key(name):
     if not low or len(low) > KEY_MAX or not set(low) <= _KEY_CHARS or low.startswith("."):
         raise ValueError(f"not a service name: {name!r}")
     return low
+
+
+def directory_id(directory):
+    """A short digest of a state directory, the same for every spelling of it (links and
+    short names resolved, case as the system compares it): part of a service's event names."""
+    real = os.path.normcase(os.path.realpath(directory))
+    return hashlib.sha256(real.encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
 
 def after_exit(policy, code):
@@ -231,6 +242,19 @@ def _same_process(pid, born):
     return hostprocs.valid_pid(pid) and born is not None and hostprocs.started(pid) == born
 
 
+def main_process(pid):
+    """The process that does the work of the command started as `pid`: `pid` itself, or
+    its one child that has the very same command line. A Python virtual environment's
+    python.exe on Windows is a redirector: it starts the real interpreter as its child
+    with its own command line and waits for it, so the program a service runs (the one
+    that asks "am I this unit's main process?") is that child."""
+    argv = hostprocs.cmdline(pid)
+    if not argv:
+        return pid
+    same = [c for c in hostprocs.children(pid) if hostprocs.cmdline(c) == argv]
+    return same[0] if len(same) == 1 else pid
+
+
 def view(record):
     """What a state record says NOW (the record was true when it was written).
 
@@ -238,7 +262,8 @@ def view(record):
     never there (found False), one that had ended in a final state keeps it, and one whose
     supervisor went without writing its end (killed, a logoff, a power cut) reads "failed"
     with the result "signal". A live supervisor's record is taken at its word; its main pid
-    is given only while that process is the one the record names.
+    is given only while the process the record names is that one, and is main_process() of
+    it (the interpreter behind a virtual environment's redirector).
     """
     gone = View(False, False, INACTIVE, None, None, SUCCESS, None, None, (), False)
     if not record:
@@ -254,6 +279,8 @@ def view(record):
         main = record.get("main_pid")
         if state != ACTIVE or not _same_process(main, record.get("main_born")):
             main = None
+        else:
+            main = main_process(main)
         since = record.get("since") if isinstance(record.get("since"), (int, float)) else None
         return View(True, True, state, main, since if main else None, result, status, error,
                     argv, collect)
@@ -409,15 +436,19 @@ if WINDOWS:
     _ntdll.NtResumeProcess.argtypes = (wintypes.HANDLE,)
     _ntdll.NtResumeProcess.restype = ctypes.c_long
 
-    def event_name(name, what):
-        """The kernel name of a service's `what` event (STOP, RESTART, START): this user's, in
-        the Global namespace so that every session of the user reaches it."""
-        return f"Global\\IgorLM-{hostprocs.me()}-{key(name)}-{what}"
+    def event_name(directory, name, what):
+        """The kernel name of the `what` event (STOP, RESTART, START) of the service `name`
+        whose state is under `directory`: this user's, in the Global namespace so that
+        every session of the user reaches it."""
+        return (f"Global\\IgorLM-{hostprocs.me()}-{directory_id(directory)}-{key(name)}"
+                f"-{what}")
 
-    def request(name, what):
-        """Set the `what` event of the service `name`. True when a supervisor of that name
-        runs and was told; False when none runs (there is then no such event)."""
-        handle = _k32.OpenEventW(_EVENT_MODIFY_STATE, False, event_name(name, what))
+    def request(directory, name, what):
+        """Set the `what` event of the service `name` under `directory`. True when a
+        supervisor of that name runs there and was told; False when none does (there is
+        then no such event)."""
+        handle = _k32.OpenEventW(_EVENT_MODIFY_STATE, False,
+                                 event_name(directory, name, what))
         if not handle:
             return False
         try:
@@ -425,13 +456,13 @@ if WINDOWS:
         finally:
             _k32.CloseHandle(handle)
 
-    def spawn_outside(line, env=None):
+    def spawn_outside(line, env=None, cwd=None):
         """Start `line` with no window, outside every Job Object of the caller's that lets
         a process leave (a supervisor's does): the process a stop of the caller's own
         service must not reach. Returns (Popen, outside): `outside` is False when the
         caller's job allows no leaving, and the process was started inside it."""
         common = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
-                  "stderr": subprocess.DEVNULL, "env": env, "close_fds": True}
+                  "stderr": subprocess.DEVNULL, "env": env, "cwd": cwd, "close_fds": True}
         try:
             return subprocess.Popen(line, creationflags=CREATE_NO_WINDOW
                                     | CREATE_BREAKAWAY_FROM_JOB, **common), True
@@ -666,13 +697,13 @@ if WINDOWS:
             os.makedirs(self.dir, exist_ok=True)
             ctypes.set_last_error(0)
             self.stop_event = _k32.CreateEventW(None, False, False,
-                                                event_name(self.name, STOP))
+                                                event_name(self.dir, self.name, STOP))
             if not self.stop_event or ctypes.get_last_error() == _ALREADY_EXISTS:
                 return EXIT_BUSY
-            self.restart_event = _k32.CreateEventW(None, False, False,
-                                                   event_name(self.name, RESTART))
-            self.start_event = _k32.CreateEventW(None, False, False,
-                                                 event_name(self.name, START))
+            self.restart_event = _k32.CreateEventW(
+                None, False, False, event_name(self.dir, self.name, RESTART))
+            self.start_event = _k32.CreateEventW(
+                None, False, False, event_name(self.dir, self.name, START))
             try:
                 return self._serve()
             finally:

@@ -54,7 +54,14 @@ IgorLM-test-...; tests/test_hostos_services.py covers the supervisor's own promi
     environment and log are the ones asked for, stop_units() ends it and it then reads
     "not-found"; a run over RuntimeMaxSec is ended; a property that cannot be kept is
     refused,
-  * WS-6 manager_environment() is the logon environment.
+  * WS-6 manager_environment() is the logon environment,
+  * WS-7 a daemon unit whose command is a virtual environment's python.exe (a redirector
+    that runs the real interpreter as its child, as IgorLM's daemon is run): managed_self()
+    asked from inside is True, MainPID is that interpreter, and run_transient() called by
+    it starts its run at once,
+  * WS-8 the unit files' restart promises, on real tasks: a unit whose command exits 1 is
+    started again after RestartSec, again and again, until stop_units(); a unit whose
+    command exits 2 (RestartPreventExitStatus) is not started again and reads "failed".
 
 HERMETIC: the only real `systemctl` calls are the read-only `systemctl --user show` and
 `systemctl --user is-enabled` of a unit name that does not exist (STAGED). No unit is started,
@@ -429,6 +436,11 @@ def t91_the_transient_argv_runs_the_command_outside_the_callers_cgroup():
                     "--property=RuntimeMaxSec=1800",
                     "--setenv=PATH=/home/u/.local/bin:/usr/bin",
                     "--", *COMMAND], argv
+    # a working directory is one more option, before the `--`; without one nothing changes
+    there = sc.transient_argv(UPDATE_UNIT, COMMAND, log_path=LOG, description=DESCRIPTION,
+                              cwd="/opt/app")
+    plain = sc.transient_argv(UPDATE_UNIT, COMMAND, log_path=LOG, description=DESCRIPTION)
+    assert there == plain[:7] + ["--working-directory=/opt/app"] + plain[7:], there
     assert sc.transient_show_argv(UPDATE_UNIT + ".service") == [
         "systemctl", "--user", "show", UPDATE_UNIT + ".service", "-p", "LoadState",
         "-p", "ActiveState", "-p", "Result", "-p", "ExecMainStatus"]
@@ -699,12 +711,15 @@ def ws5_a_transient_run_outlives_the_unit_that_started_it():
         (False, "not-found", False, None), gone
     # from this process: a run that ends by itself; one that RuntimeMaxSec ends; a refusal
     short, short_log = st.unit("ws5-short")[:-8], os.path.join(st.dir, "ws5-short.log")
-    out = sc.run_transient(short, [sys.executable, "-c", "print('short run done')"],
-                           log_path=short_log, description="IgorLM test run")
+    out = sc.run_transient(short, [sys.executable, "-c", "import os; print(os.getcwd())"],
+                           log_path=short_log, description="IgorLM test run", cwd=st.out)
     assert out.ok, out
     assert sf.wait_for(lambda: not sc.transient_status(short).loaded), sc.transient_status(short)
     with open(short_log, encoding="utf-8") as f:
-        assert f.read().strip() == "short run done", "only the command writes to its log"
+        said = f.read().strip()
+    assert os.path.normcase(os.path.realpath(said)) == \
+        os.path.normcase(os.path.realpath(st.out)), \
+        f"only the command writes to its log, and it ran in cwd: {said!r}"
     late = st.unit("ws5-late")[:-8]
     began = time.monotonic()
     out = sc.run_transient(late, st.command("ws5-late", "sleep"), log_path=short_log,
@@ -726,6 +741,74 @@ def ws6_the_manager_environment_is_the_logon_environment():
     got, why = sc.manager_environment()
     assert why is None and {"SYSTEMROOT", "USERPROFILE"} <= {k.upper() for k in got}, why
     assert sc.unsupported_reason() is None
+
+
+def ws7_a_daemon_run_by_a_virtual_environments_python():
+    st = _stage()
+    venv = st.venv_python()
+    dmn = st.unit("ws7-dmn")
+    made = sf.hostservices.register(sf.hostservices.ServiceSpec(
+        unit=dmn, argv=st.command("ws7-dmn", "managed", dmn, python=venv), restart_sec=1.0,
+        description="IgorLM test service ws7-dmn (safe to delete)"), service_dir=st.services)
+    assert made.ok and sc.start(dmn).ok
+    inside = st.started("ws7-dmn")[0]
+    assert not hostprocs.same_exe(hostprocs.exe(inside["pid"]), venv), "behind a redirector"
+    assert inside["managed"] is True, f"the daemon, asked from inside its venv: {inside}"
+    assert sc.unit_facts(dmn).main_pid == inside["pid"], (sc.unit_facts(dmn), inside)
+    child = st.started("ws7-dmn-sub")[0]
+    assert child["managed"] is False, child
+    assert sc.stop_units([dmn]).ok and _down(dmn)
+    assert _gone([inside["pid"], inside["parent"], child["pid"], child["parent"]])
+    run = st.unit("ws7-run")[:-len(".service")]
+    caller_unit = st.unit("ws7-caller")
+    made = sf.hostservices.register(sf.hostservices.ServiceSpec(
+        unit=caller_unit, restart_sec=60.0, description="IgorLM test service (safe to delete)",
+        argv=st.command("ws7-caller", "transient", run, os.path.join(st.dir, "ws7-run.log"),
+                        python=venv)), service_dir=st.services)
+    assert made.ok and sc.start(caller_unit).ok
+    began = time.monotonic()
+    caller = st.started("ws7-caller")[0]
+    assert caller["ok"] is True and "inside the caller's job" not in caller["message"], caller
+    assert time.monotonic() - began < 10, "run_transient saw its run start, and said so"
+    inner = st.started("ws7-caller-run")[0]
+    assert sc.transient_status(run).active
+    assert sc.stop_units([caller_unit]).ok and _down(caller_unit)
+    assert hostprocs.alive(inner["pid"]) and sc.transient_status(run).active
+    assert sc.stop_units([run]).ok and _gone([inner["pid"], inner["parent"]])
+    assert sf.wait_for(lambda: not sc.transient_status(run).loaded)
+
+
+def ws8_a_crash_is_restarted_and_exit_2_is_not():
+    st = _stage()
+    crash = st.register("ws8-crash", "exit", 1, 0.2, restart_sec=1.0,
+                        restart_prevent_exit_status=(2,))
+    assert sc.start(crash).ok
+    starts = st.started("ws8-crash", 3)
+    gaps = [b["at"] - a["at"] for a, b in zip(starts, starts[1:])]
+    assert all(1.1 <= g <= 5.0 for g in gaps), f"RestartSec=1 after a 0.2 s run: {gaps}"
+    seen = set()
+    sf.wait_for(lambda: seen.add(sc.unit_facts(crash).state) or
+                {"active", "activating"} <= seen, 8)
+    assert {"active", "activating"} <= seen, seen
+    assert sc.unit_facts(crash).active, "running or about to: the unit is active either way"
+    assert sc.stop_units([crash]).ok and _down(crash)
+    count = len(st.events("ws8-crash", "start"))
+    time.sleep(2.0)
+    assert len(st.events("ws8-crash", "start")) == count, "stopped: not restarted any more"
+    assert sc.unit_facts(crash).state == "inactive", sc.unit_facts(crash)
+    refused = st.register("ws8-two", "exit", 2, 0.2, restart_sec=0.5,
+                          restart_prevent_exit_status=(2,))
+    assert sc.start(refused).ok
+    assert sf.wait_for(lambda: sc.unit_facts(refused).state == "failed", 10), \
+        sc.unit_facts(refused)
+    time.sleep(1.5)
+    facts = sc.unit_facts(refused)
+    assert not facts.active and facts.main_pid is None and facts.loaded, facts
+    assert len(st.events("ws8-two", "start")) == 1, "exit 2 is never restarted"
+    assert not st.state(refused).live, "nothing of the unit is left running"
+    assert sc.start(refused).ok, "a start runs it again, once"
+    assert sf.wait_for(lambda: len(st.events("ws8-two", "start")) == 2, 10)
+    assert sf.wait_for(lambda: sc.unit_facts(refused).state == "failed", 10)
 
 
 TESTS = [t24_managed_self_is_false_for_a_process_systemd_did_not_start,
@@ -756,7 +839,9 @@ TESTS = [t24_managed_self_is_false_for_a_process_systemd_did_not_start,
          ws3_restart_self_is_queued_and_replaces_the_whole_tree,
          ws4_stop_self_from_inside_the_daemon_unit_stops_the_balancer_too,
          ws5_a_transient_run_outlives_the_unit_that_started_it,
-         ws6_the_manager_environment_is_the_logon_environment]
+         ws6_the_manager_environment_is_the_logon_environment,
+         ws7_a_daemon_run_by_a_virtual_environments_python,
+         ws8_a_crash_is_restarted_and_exit_2_is_not]
 
 if __name__ == "__main__":
     fx.run(TESTS, cleanup=[_close_stage])

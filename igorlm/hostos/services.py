@@ -51,7 +51,11 @@ that the Windows task is derived from the same systemd/*.service file the Linux 
 Where the state is. <state>/services/ under the user profile (IGORLM_SERVICE_DIR names
 another directory, and a supervisor exports it to its command, so everything inside a
 service agrees with its supervisor): <unit>.json is the supervisor's state, <unit>.log and
-<unit>.log.1 the service's output (journalctl's stand-in; bounded, see supervise.py).
+<unit>.log.1 the service's output (journalctl's stand-in; bounded, see supervise.py). That
+directory is also part of a supervisor's identity: its events are named for it, so stop(),
+restart() and main_pid() reach only the services of the state directory the caller reads.
+Task Scheduler's own names are per user whatever the home, exactly as systemd's units are:
+start(), enabled(), set_enabled() and register() act on the task of that name.
 
 Stdlib only. The pure parts (the XML, the command line, the unit file reader) run on every
 system and are tested on both; the calls that need Task Scheduler answer "unsupported" off
@@ -437,8 +441,10 @@ def unit_spec(text, unit, repo, *, program=None, timer_text=None):
 
     Read: Description, ExecStart, Type (oneshot: no restart), Restart, RestartSec,
     RestartPreventExitStatus, SuccessExitStatus, TimeoutStopSec, RuntimeMaxSec (a oneshot's
-    TimeoutStartSec), Nice, and After (any After= orders the task AFTER_DELAY_S after
-    logon). ValueError for a Restart= other than always or no, and for no ExecStart.
+    TimeoutStartSec), Nice, WorkingDirectory (default: the user's home, which is where
+    systemd's user manager runs a unit that names none), and After (any After= orders the
+    task AFTER_DELAY_S after logon). ValueError for a Restart= other than always or no, and
+    for no ExecStart.
     """
     v = _unit_values(text)
 
@@ -467,7 +473,7 @@ def unit_spec(text, unit, repo, *, program=None, timer_text=None):
     codes = lambda key: tuple(int(c) for c in get(key).split())     # noqa: E731
     return ServiceSpec(
         unit=unit, argv=tuple(words), description=v.get(("Unit", "Description"), ""),
-        restart=restart,
+        cwd=path(get("WorkingDirectory")) or os.path.expanduser("~"), restart=restart,
         restart_sec=_seconds(get("RestartSec")) if get("RestartSec") else 0.1,
         restart_prevent_exit_status=codes("RestartPreventExitStatus"),
         success_exit_status=codes("SuccessExitStatus"),
@@ -499,7 +505,8 @@ def balancer_spec(repo, python):
 
 def report_spec(repo, program):
     """igorlm-report.timer and its service as one task: systemd/igorlm-report.service every
-    OnUnitActiveSec. `program`: the words that run igorlmctl on this system."""
+    OnUnitActiveSec. `program`: the words that stand for ExecStart's first word
+    (__REPO__/bin/igorlmctl) on this system: what runs igorlmctl, the script included."""
     return unit_spec(_unit_file(repo, "igorlm-report.service"), "igorlm-report.timer", repo,
                      program=program, timer_text=_unit_file(repo, "igorlm-report.timer"))
 
@@ -660,7 +667,7 @@ def start(unit, wait_s=START_WAIT_S):
         if view.live:
             if view.error and _fresh(record, began):
                 return Result(False, argv, view.error)
-            supervise.request(task, supervise.START)
+            supervise.request(directory(), task, supervise.START)
         elif (ran_at is not None and view.found and _fresh(record, began)
               and _who(record) != before):
             # The supervisor this call started is over already. A command that could not
@@ -694,7 +701,7 @@ def _request(unit, what):
     why = _off_windows()
     if why:
         return Result(False, argv, why), False
-    told = supervise.request(task, what)
+    told = supervise.request(directory(), task, what)
     return Result(True, argv, QUEUED if told else NOT_RUNNING), told
 
 
@@ -711,17 +718,16 @@ def restart(unit):
     Only a supervisor whose command runs is sure to hear a restart request: one that is on
     its way out no longer listens, so that case goes through start(), which sees it out
     and runs the task again."""
+    if _off_windows():
+        return _request(unit, supervise.RESTART)[0]         # says why nothing runs
     try:
-        running = _off_windows() is None and _view(unit).state == supervise.ACTIVE \
-            and _view(unit).live
+        view = _view(unit)
     except ValueError as e:
         return Result(False, (), str(e))
-    if running:
+    if view.live and view.state == supervise.ACTIVE:
         result, told = _request(unit, supervise.RESTART)
         if told or not result.ok:
             return result
-    elif _off_windows():
-        return _request(unit, supervise.RESTART)[0]
     return start(unit)
 
 
@@ -839,9 +845,10 @@ def transient_line(unit, command, *, log_path, properties=(), service_dir=None):
 
 
 def run_transient(unit, command, *, log_path, description="", properties=(), env=None,
-                  wait_s=START_WAIT_S):
+                  cwd=None, wait_s=START_WAIT_S):
     """Start `command` as the transient unit `unit`, outside the caller's own service, and
-    return once it runs. `env` is added to this process's environment for it.
+    return once it runs. `env` is added to this process's environment for it; `cwd` is its
+    working directory (default: this process's).
 
     The run gets a supervisor of its own (a job of its own, a stop event, RuntimeMaxSec),
     started with CREATE_BREAKAWAY_FROM_JOB: it leaves the job of the caller's supervisor,
@@ -861,15 +868,19 @@ def run_transient(unit, command, *, log_path, description="", properties=(), env
         return Result(False, argv, f"{unit} already runs")
     merged = dict(os.environ)
     merged.update(env or {})
+    began = time.time()
     try:
         os.makedirs(folder, exist_ok=True)
-        proc, outside = supervise.spawn_outside(line, merged)
+        proc, outside = supervise.spawn_outside(line, merged, cwd)
     except OSError as e:
         return Result(False, argv, f"could not start {line[0]}: {e}")
     deadline = time.monotonic() + wait_s
     while True:
+        # The record of this name written since this call began is this run's: one name
+        # has one supervisor at a time. (Its pid is not `proc`'s when the interpreter is
+        # a virtual environment's redirector.)
         record = supervise.read(folder, task)
-        mine = bool(record) and record.get("pid") == proc.pid
+        mine = _fresh(record, began)
         view = supervise.view(record)
         if mine and view.live and view.state in TRANSIENT_RUNNING_STATES:
             note = "" if outside else (" (inside the caller's job, which lets no process "
@@ -943,7 +954,8 @@ def environment():
     token = wintypes.HANDLE()
     if not adv.OpenProcessToken(k32.GetCurrentProcess(), 0x0008 | 0x0002,   # query | duplicate
                                 ctypes.byref(token)):
-        return {}, f"the user's token could not be opened: {ctypes.WinError(ctypes.get_last_error())}"
+        return {}, ("the user's token could not be opened: "
+                    f"{ctypes.WinError(ctypes.get_last_error())}")
     try:
         block = ctypes.c_void_p()
         if not userenv.CreateEnvironmentBlock(ctypes.byref(block), token, False):

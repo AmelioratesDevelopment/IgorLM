@@ -14,7 +14,8 @@ named so that it can never be mistaken for IgorLM's own services, and is always 
     sees and sleeps, exits, ignores a stop, starts a grandchild, or asks service_control
     about itself, as the test asks),
   * Stage.close() stops and deletes every unit the suite made, and then checks that no
-    `IgorLM-test-` task of this suite and no process it started is left; sweep() (run at
+    `IgorLM-test-` task or supervisor of this suite is left and that no process on the
+    machine still runs the suite's stand-in; sweep() (run at
     the start and the end) does the same for leftovers of a suite that was killed. A task or
     supervisor whose name carries the pid of ANOTHER suite that is still running is left
     alone: two suites may run at once.
@@ -85,9 +86,9 @@ try:
 except OSError:                     # a child with no usable stdout
     pass
 if mode == "sleep":
-    say(event="start", **here())
+    say(event="start", rest=rest, **here())
 elif mode == "exit":
-    say(event="start")
+    say(event="start", parent=os.getppid())
     time.sleep(float(rest[1]) if len(rest) > 1 else 0.2)
     sys.exit(int(rest[0]))
 elif mode == "tree":
@@ -95,20 +96,20 @@ elif mode == "tree":
     # nearest thing to a process that tried to get away): both must end with the service
     child = sleeper("-sub")
     loose = sleeper("-loose", subprocess.CREATE_NEW_PROCESS_GROUP, subprocess.DETACHED_PROCESS)
-    say(event="start", child=child.pid, loose=loose.pid)
+    say(event="start", child=child.pid, loose=loose.pid, parent=os.getppid())
 elif mode == "polite":
     def leave(*_):
         say(event="break")
         sys.exit(0)
     signal.signal(signal.SIGBREAK, leave)
-    say(event="start")
+    say(event="start", parent=os.getppid())
 elif mode == "stubborn":
     signal.signal(signal.SIGBREAK, lambda *_: say(event="break"))
     say(event="start")
 elif mode == "managed":
     from igorlm import service_control as sc
     verdict = sc.managed_self(unit=rest[0])
-    say(event="start", managed=verdict.managed, reason=verdict.reason)
+    say(event="start", managed=verdict.managed, reason=verdict.reason, parent=os.getppid())
     if len(rest) < 2:               # the main process: its child asks the same question
         subprocess.Popen([sys.executable, sys.argv[0], root, out, tag + "-sub", "managed",
                           rest[0], "child"])
@@ -175,35 +176,63 @@ def test_tasks():
 
 
 def test_supervisors():
-    """{pid: service name} of every running supervisor of an `IgorLM-test-` service."""
+    """{pid: (service name, its state directory)} of every running supervisor of an
+    `IgorLM-test-` service."""
     found = {}
     for pid in hostprocs.pids():
         argv = hostprocs.cmdline(pid) or []
-        if len(argv) > 3 and os.path.basename(argv[1]).lower() == "supervise.py" \
-                and "--name" in argv:
+        if len(argv) > 5 and os.path.basename(argv[1]).lower() == "supervise.py" \
+                and "--name" in argv[:-1] and "--dir" in argv[:-1]:
             name = argv[argv.index("--name") + 1]
             if name.startswith(PREFIX):
-                found[pid] = name
+                found[pid] = (name, argv[argv.index("--dir") + 1])
     return found
+
+
+STAGE_PREFIX = "igorlm-svc-test-"
+
+
+def _drop_stage_of(folder):
+    """Remove the temporary directory of a dead suite, given its service directory
+    (<temp>/igorlm-svc-test-.../services); nothing else is ever removed."""
+    stage = os.path.dirname(os.path.abspath(folder or ""))
+    if os.path.basename(folder or "") == "services" and os.path.basename(stage).startswith(
+            STAGE_PREFIX) and hostprocs.same_exe(os.path.dirname(stage), tempfile.gettempdir()):
+        shutil.rmtree(stage, ignore_errors=True)
+
+
+def _task_dir(name):
+    """The --dir a registered test task gives its supervisor, or None."""
+    try:
+        text, _error = hostservices.definition(name)
+        words = hostservices.split_command_line(hostservices.parse_task(text).arguments)
+        return words[words.index("--dir") + 1]
+    except (ValueError, TypeError, IndexError):
+        return None
 
 
 def sweep(mine_too=False):
     """Stop and delete what an earlier, killed suite left: every `IgorLM-test-` supervisor
-    and task whose suite no longer runs (and this suite's own with `mine_too`). Returns
-    what it removed."""
-    removed = []
-    for pid, name in test_supervisors().items():
+    and task whose suite no longer runs (and this suite's own with `mine_too`), and that
+    suite's temporary directory. Returns what it removed."""
+    removed, folders = [], set()
+    for pid, (name, folder) in test_supervisors().items():
         if _owner_alive(name) or (not mine_too and f"-p{os.getpid()}-" in name):
             continue
-        supervise.request(_test_name(name), supervise.STOP)
+        supervise.request(folder, _test_name(name), supervise.STOP)
         if not wait_for(lambda: not hostprocs.alive(pid), 15):
             hostprocs.kill(pid)                # its job dies with it
         removed.append(f"supervisor {name} (pid {pid})")
+        folders.add(folder)
     for name in test_tasks():
         if _owner_alive(name) or (not mine_too and f"-p{os.getpid()}-" in name):
             continue
+        folders.add(_task_dir(_test_name(name)))
         hostservices.unregister(_test_name(name))
         removed.append(f"task {name}")
+    if not mine_too:                # this suite's own directory is close()'s to remove
+        for folder in folders - {None}:
+            _drop_stage_of(folder)
     return removed
 
 
@@ -214,7 +243,7 @@ class Stage:
     def __init__(self):
         assert WINDOWS, NOT_HERE
         self.swept = sweep()
-        self.dir = tempfile.mkdtemp(prefix="igorlm-svc-test-")
+        self.dir = tempfile.mkdtemp(prefix=STAGE_PREFIX)
         self.services = os.path.join(self.dir, "services")
         self.out = os.path.join(self.dir, "out")
         os.makedirs(self.out)
@@ -223,7 +252,7 @@ class Stage:
             f.write(STANDIN)
         self._old_dir = os.environ.get(hostservices.DIR_ENV)
         os.environ[hostservices.DIR_ENV] = self.services
-        self.units, self.procs = [], []
+        self.units, self.procs, self._venv = [], [], None
 
     # ---- names and commands ------------------------------------------------------------
     def unit(self, tag):
@@ -232,27 +261,39 @@ class Stage:
         self.units.append(name)
         return name
 
-    def command(self, tag, mode, *args):
-        """The stand-in's command line for `mode`, recording under `tag`."""
-        return (sys.executable, self.standin, ROOT, self.out, tag, mode, *map(str, args))
+    def command(self, tag, mode, *args, python=None):
+        """The stand-in's command line for `mode`, recording under `tag`, run by `python`
+        (default: this interpreter)."""
+        return (python or sys.executable, self.standin, ROOT, self.out, tag, mode,
+                *map(str, args))
 
-    def register(self, tag, mode, *args, **spec):
+    def venv_python(self):
+        """python.exe of a virtual environment made for this suite (no pip: about a
+        second). On Windows it is a redirector that runs the real interpreter as its
+        child, which is how IgorLM's daemon runs."""
+        if self._venv is None:
+            self._venv = os.path.join(self.dir, "venv")
+            subprocess.run([sys.executable, "-m", "venv", "--without-pip", self._venv],
+                           check=True, capture_output=True, timeout=300)
+        return os.path.join(self._venv, "Scripts", "python.exe")
+
+    def register(self, tag, mode, *args, python=None, **spec):
         """Register a test unit running the stand-in in `mode`. Returns the unit name."""
         unit = self.unit(tag)
         spec.setdefault("restart_sec", 1.0)
         made = hostservices.register(hostservices.ServiceSpec(
-            unit=_test_name(unit), argv=self.command(tag, mode, *args),
+            unit=_test_name(unit), argv=self.command(tag, mode, *args, python=python),
             description=f"IgorLM test service {tag} (safe to delete)", **spec),
             service_dir=self.services)
         assert made.ok, made
         return unit
 
-    def supervise(self, tag, mode, *args, **options):
+    def supervise(self, tag, mode, *args, python=None, **options):
         """Start a supervisor directly (no task) around the stand-in. (name, Popen)."""
         name = _test_name(self.unit(tag))[:-len(".service")]
-        line = supervise.command_line(supervise.windowless(sys.executable), name,
-                                      self.services, list(self.command(tag, mode, *args)),
-                                      **options)
+        line = supervise.command_line(
+            supervise.windowless(sys.executable), name, self.services,
+            list(self.command(tag, mode, *args, python=python)), **options)
         proc = subprocess.Popen(line, creationflags=supervise.CREATE_NO_WINDOW)
         self.procs.append(proc)
         return name, proc
@@ -271,14 +312,6 @@ class Stage:
         got = wait_for(lambda: len(self.events(tag, "start")) >= count, seconds)
         assert got, f"{tag}: {len(self.events(tag, 'start'))} of {count} starts in {seconds} s"
         return self.events(tag, "start")
-
-    def recorded_pids(self):
-        pids = set()
-        for name in os.listdir(self.out):
-            for row in self.events(name[:-len(".jsonl")]):
-                pids.update(v for k, v in row.items()
-                            if k in ("pid", "child", "loose") and isinstance(v, int))
-        return pids
 
     def state(self, unit):
         return supervise.view(supervise.read(self.services, hostservices.task_name(unit)))
@@ -310,16 +343,20 @@ class Stage:
                 proc.wait(15)
             mine = f"-p{os.getpid()}-"
             left += [f"task {n}" for n in test_tasks() if mine in n]
-            left += [f"supervisor {n} (pid {p})" for p, n in test_supervisors().items()
+            left += [f"supervisor {n} (pid {p})" for p, (n, _d) in test_supervisors().items()
                      if mine in n]
             if left:
                 sweep(mine_too=True)
             time.sleep(0.2)
-            for pid in sorted(self.recorded_pids()):
-                argv = hostprocs.cmdline(pid) or []
-                if hostprocs.alive(pid) and self.standin in argv:
-                    left.append(f"stand-in pid {pid}")
-                    hostprocs.kill(pid)
+            # every process on the machine whose command line names this suite's stand-in
+            # (the stand-ins themselves, and a supervisor around one)
+            for pid in hostprocs.pids():
+                if pid != os.getpid() and self.standin in (hostprocs.cmdline(pid) or []):
+                    left.append(f"process {pid} ({' '.join(hostprocs.cmdline(pid) or [])})")
+                    try:
+                        hostprocs.kill(pid)
+                    except OSError:
+                        pass
         finally:
             if self._old_dir is None:
                 os.environ.pop(hostservices.DIR_ENV, None)

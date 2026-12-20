@@ -28,7 +28,7 @@ On every system (pure, no process but this one):
 
 On Windows only, with REAL processes (tests/service_fixture.py: throwaway units named
 IgorLM-test-..., a stand-in command, everything removed and checked at the end). W-1..W-8
-run the supervisor directly; W-9..W-11 go through the real Task Scheduler:
+and W-12 run the supervisor directly; W-9..W-11 go through the real Task Scheduler:
 
   * W-1  Restart=always: a command that exits 1 is started again after RestartSec, again and
          again, and the unit reads "activating" in between,
@@ -42,19 +42,29 @@ run the supervisor directly; W-9..W-11 go through the real Task Scheduler:
          Job Object's kill-on-close), and the unit then reads "failed", not active,
   * W-6  a restart request ends the old command with its tree and starts a new one at
          once; a start request during the wait before a restart starts it now; a second
-         supervisor of the same name refuses to run (EXIT_BUSY),
+         supervisor of the same name refuses to run (EXIT_BUSY); a request made for
+         another state directory does not reach the supervisor (a process with another
+         home cannot stop this user's services by their name),
   * W-7  no console window: the supervisor has no console, the command and its child have
          one that is not visible; the command runs at normal priority, in the supervisor's
          directory setting,
   * W-8  the log: the command's output and the supervisor's own lines are in <unit>.log,
          and a small bound is kept (the older half in <unit>.log.1),
+  * W-12 a command run by a virtual environment's python.exe (a redirector that runs the
+         real interpreter as its child, which is how IgorLM's daemon runs): the unit's main
+         pid is the interpreter; a stop ends the redirector, the interpreter and everything
+         it started; the polite stop and the exit code pass through the redirector,
   * W-9  a registered task: facts() says loaded with the command; enabled() says the logon
          trigger; the task's XML read through schtasks equals the one read from Task
          Scheduler's store; set_enabled() switches it and back,
   * W-10 start() through Task Scheduler runs the command (main pid, start time); starting
          again changes nothing; set_enabled() while it runs leaves it running; stop();
          unregister() of a missing task is done already,
-  * W-11 environment() is the user's logon environment.
+  * W-11 environment() is the user's logon environment,
+  * W-13 the safety net of these suites themselves: what a suite that was KILLED left
+         behind (a registered task, a running supervisor and its command) is found by its
+         name and removed by the next suite's sweep, and a suite that still runs is left
+         alone.
 
 MOCKING (RULE 5): none.
 
@@ -131,6 +141,15 @@ def p2_a_units_task_name_is_never_a_path():
             continue
         raise AssertionError(f"{bad!r} was taken for a unit name")
     assert sv.state_path("d", "A.b").endswith("a.b.json")
+    # a state directory's id (part of its services' event names): one per directory,
+    # however the directory is spelled
+    with tempfile.TemporaryDirectory() as d:
+        one = sv.directory_id(d)
+        assert one == sv.directory_id(d + os.sep) == sv.directory_id(os.path.join(d, ".")), d
+        assert one == sv.directory_id(os.path.join(d, "x", "..")) and len(one) == 12
+        assert one != sv.directory_id(os.path.join(d, "other"))
+        if WINDOWS:
+            assert one == sv.directory_id(d.upper()) == sv.directory_id(d.lower())
 
 
 NASTY = ["plain", "two words", "", 'quo"te', "back\\slash", "trail\\", "trail space\\",
@@ -282,7 +301,8 @@ def p7_with_logon_switches_the_trigger_and_nothing_else():
     # Task Scheduler's own XML may leave a trigger's Enabled out (it means true): it is put
     # first, where the schema wants it, and a task disabled as a whole is enabled again
     bare = on.replace("      <Enabled>true</Enabled>\n      <UserId>", "      <UserId>") \
-             .replace("    <Enabled>true</Enabled>\n    <Hidden>", "    <Enabled>false</Enabled>\n    <Hidden>")
+             .replace("    <Enabled>true</Enabled>\n    <Hidden>",
+                      "    <Enabled>false</Enabled>\n    <Hidden>")
     assert hs.parse_task(bare).at_logon and not hs.parse_task(bare).enabled
     fixed = ET.fromstring(hs.with_logon(bare, False).split("?>", 1)[1])
     trigger = fixed.find(f"{NS}Triggers/{NS}LogonTrigger")
@@ -319,6 +339,11 @@ def p8_the_real_unit_files_become_the_windows_tasks():
     assert daemon.timeout_stop_sec == 10.0 and daemon.runtime_max_sec is None, daemon
     assert daemon.after_sec == hs.AFTER_DELAY_S, "After=igorlm-balancer.service"
     assert daemon.at_logon and daemon.every_sec is None and not daemon.low_priority, daemon
+    assert daemon.cwd == os.path.expanduser("~"), "where systemd's user manager runs a unit"
+    there = hs.unit_spec("[Service]\nExecStart=/bin/x\nWorkingDirectory=__REPO__/work\n",
+                         "x.service", repo)
+    assert there.cwd == os.path.join(repo, "work") and there.restart == sv.NO, there
+    assert there.restart_sec == 0.1 and there.argv == ("/bin/x",), there
     balancer = hs.unit_spec(_unit_file("igorlm-balancer.service"), "igorlm-balancer.service",
                             repo, program="python.exe")
     assert balancer.argv == ("python.exe", os.path.join(repo, "igorlm", "balancer.py"),
@@ -337,7 +362,9 @@ def p8_the_real_unit_files_become_the_windows_tasks():
     # the two specs an installer asks for read the same files of the tree it installs
     assert hs.daemon_spec(ROOT, venv_python).argv[1] == os.path.join(ROOT, "igorlm", "server.py")
     assert hs.balancer_spec(ROOT, "python.exe").restart_sec == 10.0
-    assert hs.report_spec(ROOT, ["bash.exe"]).every_sec == 900.0
+    ctl = ["bash.exe", os.path.join(ROOT, "bin", "igorlmctl")]
+    assert hs.report_spec(ROOT, ctl).every_sec == 900.0
+    assert hs.report_spec(ROOT, ctl).argv[:3] == (*ctl, "performance")
     hs.parse_task(_xml(daemon))                                  # and they render
     for text in ("[Service]\nExecStart=/bin/x\nRestart=on-failure\n", "[Service]\nRestart=no\n",
                  "[Service]\nExecStart=/bin/x\nRestartSec=1 fortnight\n"):
@@ -439,11 +466,11 @@ def w1_restart_always_starts_a_crashed_command_again_after_restart_sec():
     sf.wait_for(lambda: seen.add(st.state(name).state) or sv.ACTIVATING in seen, 5)
     assert sv.ACTIVATING in seen, f"waiting to restart reads activating: {seen}"
     assert proc.poll() is None, "the supervisor stays: it is the one that restarts"
-    assert sv.request(name, sv.STOP) is True
+    assert sv.request(st.services, name, sv.STOP) is True
     assert proc.wait(10) == 0
     view = st.state(name)
     assert not view.live and view.state == sv.INACTIVE and view.result == sv.SUCCESS, view
-    assert sv.request(name, sv.STOP) is False, "no supervisor, no event"
+    assert sv.request(st.services, name, sv.STOP) is False, "no supervisor, no event"
     count = len(st.events("crash", "start"))
     time.sleep(1.5)
     assert len(st.events("crash", "start")) == count, "a stopped service is not restarted"
@@ -488,7 +515,7 @@ def w3_a_stop_ends_the_command_and_everything_it_started():
     assert all(hostprocs.alive(p) for p in pids), pids
     assert st.state(name).main_pid == start["pid"], "the main pid is the command, not a child"
     began = time.monotonic()
-    assert sv.request(name, sv.STOP)
+    assert sv.request(st.services, name, sv.STOP)
     assert proc.wait(10) == 0
     took = time.monotonic() - began
     assert _gone(pids, 2), [p for p in pids if hostprocs.alive(p)]
@@ -502,7 +529,7 @@ def w4_the_polite_stop_and_its_bound():
     pid = st.started("polite")[0]["pid"]
     time.sleep(0.3)                             # its handler is installed before `start`
     began = time.monotonic()
-    assert sv.request(name, sv.STOP) and proc.wait(10) == 0
+    assert sv.request(st.services, name, sv.STOP) and proc.wait(10) == 0
     assert time.monotonic() - began < 4.0, "it left on its own, before the timeout"
     assert st.events("polite", "break"), "the command saw the stop request (SIGBREAK)"
     assert not hostprocs.alive(pid)
@@ -510,7 +537,7 @@ def w4_the_polite_stop_and_its_bound():
     pid = st.started("stubborn")[0]["pid"]
     time.sleep(0.3)
     began = time.monotonic()
-    assert sv.request(name, sv.STOP)
+    assert sv.request(st.services, name, sv.STOP)
     seen = set()
     sf.wait_for(lambda: seen.add(st.state(name).state) or proc.poll() is not None, 10)
     took = time.monotonic() - began
@@ -546,23 +573,36 @@ def w6_restart_start_now_and_single_instance():
     second = subprocess.run(line, creationflags=sv.CREATE_NO_WINDOW, timeout=30)
     assert second.returncode == sv.EXIT_BUSY, second.returncode
     assert st.state(name).main_pid == first["pid"], "the first is untouched"
+    elsewhere = os.path.join(st.dir, "another-home", "services")
+    for what in (sv.STOP, sv.RESTART, sv.START):
+        assert sv.request(elsewhere, name, what) is False, what
+    saved = os.environ[hs.DIR_ENV]
+    os.environ[hs.DIR_ENV] = elsewhere          # service_control's view from another home
+    try:
+        assert hs.stop(name + ".service").message == hs.NOT_RUNNING
+        assert hs.main_pid(name + ".service") == (None, None)
+    finally:
+        os.environ[hs.DIR_ENV] = saved
+    time.sleep(0.5)
+    assert st.state(name).main_pid == first["pid"] and hostprocs.alive(first["pid"]), \
+        "a request for another state directory reached this supervisor"
     began = time.monotonic()
-    assert sv.request(name, sv.RESTART)
+    assert sv.request(st.services, name, sv.RESTART)
     starts = st.started("again", 2)
     assert time.monotonic() - began < 10, "a restart does not wait RestartSec"
     assert _gone([first["pid"], first["child"], first["loose"]], 5), "the old tree is gone"
     assert sf.wait_for(lambda: st.state(name).main_pid == starts[1]["pid"], 5)
-    assert sv.request(name, sv.START), "be running: nothing to do"
+    assert sv.request(st.services, name, sv.START), "be running: nothing to do"
     time.sleep(0.5)
     assert len(st.events("again", "start")) == 2 and st.state(name).main_pid == starts[1]["pid"]
-    assert sv.request(name, sv.STOP) and proc.wait(10) == 0
+    assert sv.request(st.services, name, sv.STOP) and proc.wait(10) == 0
     # a start request during the wait before a restart starts the command now
     name, proc = st.supervise("soon", "exit", 1, 0.1, restart=sv.ALWAYS, restart_sec=60)
     st.started("soon")
     assert sf.wait_for(lambda: st.state(name).state == sv.ACTIVATING, 10), st.state(name)
-    assert sv.request(name, sv.START)
+    assert sv.request(st.services, name, sv.START)
     st.started("soon", 2, seconds=10)
-    assert sv.request(name, sv.STOP) and proc.wait(10) == 0
+    assert sv.request(st.services, name, sv.STOP) and proc.wait(10) == 0
 
 
 def w7_no_console_window_normal_priority():
@@ -579,7 +619,7 @@ def w7_no_console_window_normal_priority():
     assert sv.windowless(sys.executable).lower().endswith("pythonw.exe"), \
         "this Python has a windowless interpreter, which is what runs the supervisor"
     assert hostprocs.exe(proc.pid).lower().endswith("pythonw.exe"), hostprocs.exe(proc.pid)
-    assert sv.request(name, sv.STOP) and proc.wait(10) == 0
+    assert sv.request(st.services, name, sv.STOP) and proc.wait(10) == 0
 
 
 def w8_the_log_holds_the_output_and_stays_bounded():
@@ -588,13 +628,58 @@ def w8_the_log_holds_the_output_and_stays_bounded():
     st.started("chatty")
     path = sv.log_path(st.services, name)
     assert sf.wait_for(lambda: os.path.exists(path + ".1"), 10), "40 kB through a 10 kB bound"
-    assert sv.request(name, sv.STOP) and proc.wait(10) == 0
+
+    def settled():                  # all of the output has passed through the supervisor
+        size = os.path.getsize(path)
+        time.sleep(0.4)
+        return os.path.getsize(path) == size
+    assert sf.wait_for(settled, 15), "the output never stopped arriving"
+    assert sv.request(st.services, name, sv.STOP) and proc.wait(10) == 0
     sizes = [os.path.getsize(path), os.path.getsize(path + ".1")]
     assert all(s <= 10000 for s in sizes), sizes
-    with open(path, encoding="utf-8") as f:
-        text = f.read()
+    assert sorted(os.listdir(st.services)).count(os.path.basename(path) + ".1") == 1
+    with open(path + ".1", encoding="utf-8") as older, open(path, encoding="utf-8") as newest:
+        text = older.read() + newest.read()
     assert "igorlm-supervise[" + name + "]: stop requested" in text, text[-300:]
-    assert "ended (inactive)" in text and "x" * 99 in text
+    assert text.rstrip().endswith("ended (inactive)") and "x" * 99 in text, text[-300:]
+
+
+def w12_a_command_run_by_a_virtual_environments_python():
+    st = _stage()
+    venv = st.venv_python()
+    name, proc = st.supervise("venv", "tree", python=venv, restart=sv.ALWAYS,
+                              timeout_stop_sec=10)
+    start = st.started("venv")[0]
+    sub, loose = st.started("venv-sub")[0], st.started("venv-loose")[0]
+    redirector = start["parent"]
+    assert hostprocs.same_exe(hostprocs.exe(redirector), venv), hostprocs.exe(redirector)
+    assert not hostprocs.same_exe(hostprocs.exe(start["pid"]), venv), \
+        "the interpreter is another program, started by the venv's python.exe"
+    assert sv.read(st.services, name)["main_pid"] == redirector, "what the supervisor started"
+    assert st.state(name).main_pid == start["pid"], \
+        "the unit's main process is the interpreter that runs the command"
+    assert sv.main_process(start["pid"]) == start["pid"], "a child of its own is not it"
+    pids = [redirector, start["pid"], sub["pid"], sub["parent"], loose["pid"], loose["parent"]]
+    assert all(hostprocs.alive(p) for p in pids), pids
+    assert sv.request(st.services, name, sv.STOP) and proc.wait(10) == 0
+    assert _gone(pids, 3), [p for p in pids if hostprocs.alive(p)]
+    # the polite stop reaches the interpreter behind the redirector
+    name, proc = st.supervise("venv-polite", "polite", python=venv, restart=sv.ALWAYS,
+                              timeout_stop_sec=8)
+    seen = st.started("venv-polite")[0]
+    time.sleep(0.3)
+    began = time.monotonic()
+    assert sv.request(st.services, name, sv.STOP) and proc.wait(10) == 0
+    assert time.monotonic() - began < 4.0 and st.events("venv-polite", "break")
+    assert _gone([seen["pid"], seen["parent"]], 3)
+    # and its exit code comes back through it: 2 is not restarted
+    name, proc = st.supervise("venv-two", "exit", 2, 0.1, python=venv, restart=sv.ALWAYS,
+                              restart_sec=0.5, prevent=(2,))
+    assert proc.wait(20) == 0
+    view = st.state(name)
+    assert (view.state, view.result, view.exit_status) == (sv.FAILED, sv.EXIT_CODE, 2), view
+    time.sleep(1.0)
+    assert len(st.events("venv-two", "start")) == 1
 
 
 # ---- Windows: the real Task Scheduler ---------------------------------------------------------
@@ -617,13 +702,17 @@ def w9_a_registered_task_is_loaded_and_its_logon_trigger_is_what_enabled_says():
     assert facts.state == sv.INACTIVE and facts.main_pid is None and facts.started is None
     assert facts.exec_argv == st.command("reg", "sleep"), facts.exec_argv
     assert hs.enabled(unit) == hs.Login("enabled", True, None), "registered to start at logon"
-    stored, _ = hs.definition(unit)
     asked, error = hs.definition(unit, stored=False)
-    assert error is None and stored is not None, "this user can read Task Scheduler's store"
-    assert hs.parse_task(asked) == hs.parse_task(stored), "both ways of reading agree"
-    task = hs.parse_task(stored)
+    assert error is None and asked is not None, error
+    task = hs.parse_task(asked)
     assert task.cwd == st.dir and task.command.lower().endswith("pythonw.exe"), task
-    assert hostprocs.me() in stored, "the task and its trigger are this user's (by SID)"
+    assert hostprocs.me() in asked, "the task and its trigger are this user's (by SID)"
+    stored = hs._stored_xml(hs.task_name(unit))
+    if stored is None:              # then every read goes through schtasks, as above
+        print("  (Task Scheduler's store is not readable by this user here: schtasks is asked)")
+    else:
+        assert hs.parse_task(stored) == task, "both ways of reading agree"
+        assert hs.definition(unit) == (stored, None), "the store is read first: no process"
     off = hs.set_enabled(unit, False)
     assert off.ok, off
     assert hs.enabled(unit) == hs.Login("disabled", False, None)
@@ -632,12 +721,54 @@ def w9_a_registered_task_is_loaded_and_its_logon_trigger_is_what_enabled_says():
     assert hs.set_enabled(unit, True).ok and hs.enabled(unit).enabled
     assert hs.parse_task(hs.definition(unit, stored=False)[0]) == task
     assert hs.unregister(unit).ok and hs.definition(unit) == (None, None)
+    # characters outside the console's code page survive every way of reading, and reach
+    # the command; an After= delay is kept
+    odd = "\u0416\u0443\u043a \u65e5\u672c \u00fcn\u00ef & <x>"
+    unit = st.unit("uni")
+    spec = hs.ServiceSpec(unit=unit, argv=st.command("uni", "sleep", odd), after_sec=2,
+                          description="IgorLM test " + odd, restart_sec=1.0, at_logon=False)
+    assert hs.register(spec, service_dir=st.services).ok
+    assert hs.facts(unit).exec_argv == spec.argv, hs.facts(unit).exec_argv
+    asked, error = hs.definition(unit, stored=False)
+    assert error is None and hs.task_argv(hs.parse_task(asked)) == spec.argv, \
+        "schtasks' answer is read without loss"
+    assert "<Delay>PT2S</Delay>" in asked and odd.split(" & ")[0] in asked, asked[:400]
+    assert hs.set_enabled(unit, True).ok and hs.facts(unit).exec_argv == spec.argv, \
+        "registering again keeps the command"
+    assert hs.start(unit).ok
+    assert st.started("uni")[0]["rest"] == [odd], st.started("uni")[0]["rest"]
+    assert hs.stop(unit).ok and sf.wait_for(lambda: not st.state(unit).live, 10)
+
+
+def w9_the_real_unit_files_register_as_tasks():
+    """The tasks an installer makes from systemd/*.service, registered under test names
+    with start at logon off and NEVER started: Task Scheduler takes them as they are."""
+    import dataclasses
+    st = _stage()
+    venv_python = os.path.join(ROOT, ".venv", "Scripts", "python.exe")
+    specs = (hs.daemon_spec(ROOT, venv_python), hs.balancer_spec(ROOT, sys.executable),
+             hs.report_spec(ROOT, ["bash.exe", os.path.join(ROOT, "bin", "igorlmctl")]))
+    for real in specs:
+        unit = st.unit("real-" + hs.task_name(real.unit))
+        spec = dataclasses.replace(real, unit=unit, at_logon=False)
+        made = hs.register(spec, service_dir=st.services)
+        assert made.ok, (real.unit, made)
+        task = hs.parse_task(hs.definition(unit, stored=False)[0])
+        assert hs.task_argv(task) == real.argv and task.enabled and not task.at_logon, task
+        assert task.cwd == os.path.expanduser("~"), task.cwd
+        opts = sv.parse_args(hs.split_command_line(task.arguments)[1:])
+        assert (opts.restart, opts.restart_sec, opts.timeout_stop_sec) == \
+            (real.restart, real.restart_sec, real.timeout_stop_sec), (real.unit, opts)
+        assert tuple(opts.restart_prevent_exit_status) == real.restart_prevent_exit_status
+        assert hs.enabled(unit).state == "disabled" and not hs.facts(unit).active
+        assert hs.unregister(unit).ok
+    assert specs[0].restart_prevent_exit_status == (2,) and specs[0].after_sec > 0
 
 
 def w10_start_stop_and_the_switch_through_task_scheduler():
     st = _stage()
     unit = st.register("svc", "sleep", at_logon=False)
-    assert hs.enabled(unit).state == "disabled"
+    assert hs.enabled(unit).state == "disabled", hs.enabled(unit)
     before = time.time()
     began = time.monotonic()
     started = hs.start(unit)
@@ -646,47 +777,56 @@ def w10_start_stop_and_the_switch_through_task_scheduler():
     facts = hs.facts(unit)
     assert facts.active and facts.state == sv.ACTIVE and facts.loaded, facts
     start = st.started("svc")[0]
-    assert facts.main_pid == start["pid"] and hs.main_pid(unit) == (start["pid"], None)
+    assert facts.main_pid == start["pid"] and hs.main_pid(unit) == (start["pid"], None), \
+        (facts, hs.main_pid(unit), start)
     assert before - 1 <= facts.started <= time.time(), facts
     assert start["priority"] == 0x20, "a task's default priority is below normal: not here"
     assert not start["console_visible"] and start["service_dir"] == st.services, start
     assert took < 10, f"start took {took:.1f} s"
     again = hs.start(unit)
     assert again.ok and hs.main_pid(unit)[0] == start["pid"], "start of a running unit: no-op"
-    assert hs.set_enabled(unit, True).ok and hs.enabled(unit).enabled
+    switched = hs.set_enabled(unit, True)
+    assert switched.ok and hs.enabled(unit).enabled, (switched, hs.enabled(unit))
     time.sleep(0.5)
     assert hs.main_pid(unit)[0] == start["pid"] and hostprocs.alive(start["pid"]), \
         "switching start at logon does not touch the running service"
-    assert len(st.events("svc", "start")) == 1
+    assert len(st.events("svc", "start")) == 1, st.events("svc", "start")
     stopped = hs.stop(unit)
     assert stopped.ok and stopped.message == hs.QUEUED, stopped
-    assert sf.wait_for(lambda: not hs.facts(unit).active, 10)
-    assert _gone([start["pid"]], 5) and hs.main_pid(unit) == (None, None)
-    assert hs.facts(unit).state == sv.INACTIVE and hs.facts(unit).loaded
+    assert sf.wait_for(lambda: not hs.facts(unit).active, 10), hs.facts(unit)
+    assert _gone([start["pid"]], 5) and hs.main_pid(unit) == (None, None), hs.main_pid(unit)
+    assert sf.wait_for(lambda: not st.state(unit).live, 10), "the supervisor ends too"
+    assert hs.facts(unit).state == sv.INACTIVE and hs.facts(unit).loaded, hs.facts(unit)
     # restart() of a unit that is down starts it; of one that runs, replaces its process
-    assert hs.restart(unit).ok
+    restarted = hs.restart(unit)
+    assert restarted.ok, restarted
     second = st.started("svc", 2)[1]
-    assert hs.main_pid(unit)[0] == second["pid"]
+    assert sf.wait_for(lambda: hs.main_pid(unit)[0] == second["pid"], 5), \
+        (hs.main_pid(unit), second)
     assert hs.restart(unit) == hs.Result(True, ("igorlm-supervise", "restart",
                                                 hs.task_name(unit)), hs.QUEUED)
     third = st.started("svc", 3)[2]
-    assert sf.wait_for(lambda: hs.main_pid(unit)[0] == third["pid"], 5)
-    assert _gone([second["pid"]], 5)
-    assert hs.stop(unit).ok and sf.wait_for(lambda: not st.state(unit).live, 10)
+    assert sf.wait_for(lambda: hs.main_pid(unit)[0] == third["pid"], 5), hs.main_pid(unit)
+    assert _gone([second["pid"]], 5), "the process before the restart is gone"
+    assert hs.stop(unit).ok and sf.wait_for(lambda: not st.state(unit).live, 10), \
+        st.state(unit)
     # a unit whose command exits with a code that is never restarted: start() says so
     # a command that exits with a code that is never restarted WAS started (as systemctl
     # reports a simple unit); what became of it is the unit's state
     bad = st.register("refused", "exit", 2, 0, restart_prevent_exit_status=(2,))
-    assert hs.start(bad).ok
+    began_bad = hs.start(bad)
+    assert began_bad.ok, began_bad
     assert sf.wait_for(lambda: hs.facts(bad).state == sv.FAILED, 10), hs.facts(bad)
-    assert not hs.facts(bad).active and len(st.events("refused", "start")) == 1
+    assert not hs.facts(bad).active and len(st.events("refused", "start")) == 1, \
+        (hs.facts(bad), st.events("refused", "start"))
     absent = st.register("absent", "sleep")
     assert hs.register(hs.ServiceSpec(unit=absent, argv=(os.path.join(st.dir, "no.exe"),),
                                       restart_sec=30), service_dir=st.services).ok
     failed = hs.start(absent)
     assert failed.ok is False and "could not start" in failed.message, failed
-    assert hs.facts(absent).state == sv.ACTIVATING, "Restart=always keeps trying, as systemd"
-    assert hs.stop(absent).ok
+    assert hs.facts(absent).state == sv.ACTIVATING, \
+        f"Restart=always keeps trying, as systemd: {hs.facts(absent)}"
+    assert hs.stop(absent).ok and sf.wait_for(lambda: not st.state(absent).live, 10)
 
 
 def w11_the_logon_environment():
@@ -704,6 +844,50 @@ def w11_the_logon_environment():
         del os.environ[marker]
 
 
+KILLED_SUITE = r'''
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import service_fixture as sf
+from igorlm.hostos import services as hs
+stage = sf.Stage()
+unit = stage.register("killed", "tree")
+assert hs.start(unit).ok
+start = stage.started("killed")[0]
+stage.started("killed-sub"), stage.started("killed-loose")
+print(unit, start["pid"], start["child"], start["loose"], stage.dir, flush=True)
+time.sleep(300)
+'''
+
+
+def w13_what_a_killed_suite_left_is_swept_by_the_next():
+    st = _stage()
+    other = subprocess.Popen([sys.executable, "-c", KILLED_SUITE, os.path.dirname(
+        os.path.abspath(__file__))], stdout=subprocess.PIPE, text=True)
+    try:
+        words = other.stdout.readline().split(None, 4)
+        assert len(words) == 5, f"the other suite did not get going: {words}"
+        unit, pids, its_dir = words[0], [int(w) for w in words[1:4]], words[4].strip()
+        task = hs.task_name(unit)
+        assert task in sf.test_tasks() and task in [n for n, _d in
+                                                    sf.test_supervisors().values()]
+        assert sf.sweep() == [], "a suite that still runs is not swept"
+        assert task in sf.test_tasks() and all(hostprocs.alive(p) for p in pids)
+    finally:
+        other.kill()                # the suite dies with its services still up
+        other.wait(30)
+        other.stdout.close()
+    assert all(hostprocs.alive(p) for p in pids), "a service outlives the suite that made it"
+    removed = sf.sweep()
+    assert f"task {task}" in removed and any(r.startswith(f"supervisor {task} ")
+                                             for r in removed), removed
+    assert task not in sf.test_tasks(), sf.test_tasks()
+    assert task not in [n for n, _d in sf.test_supervisors().values()]
+    assert _gone(pids, 5), [p for p in pids if hostprocs.alive(p)]
+    assert sf.wait_for(lambda: not os.path.exists(its_dir), 5), "its temporary directory too"
+    assert os.path.isdir(st.services) or not os.path.exists(st.services), "ours is untouched"
+    assert os.path.isfile(st.standin)
+
+
 TESTS = [p1_which_manager_and_where_it_is_unsupported, p2_a_units_task_name_is_never_a_path,
          p3_split_command_line_is_the_inverse_of_list2cmdline, p4_the_restart_rule,
          p5_a_supervisor_command_line_reads_back, p6_the_task_xml_says_what_the_spec_says,
@@ -718,8 +902,11 @@ TESTS = [p1_which_manager_and_where_it_is_unsupported, p2_a_units_task_name_is_n
          w5_a_killed_supervisor_takes_the_whole_service_with_it,
          w6_restart_start_now_and_single_instance, w7_no_console_window_normal_priority,
          w8_the_log_holds_the_output_and_stays_bounded,
+         w12_a_command_run_by_a_virtual_environments_python,
          w9_a_registered_task_is_loaded_and_its_logon_trigger_is_what_enabled_says,
-         w10_start_stop_and_the_switch_through_task_scheduler, w11_the_logon_environment]
+         w9_the_real_unit_files_register_as_tasks,
+         w10_start_stop_and_the_switch_through_task_scheduler, w11_the_logon_environment,
+         w13_what_a_killed_suite_left_is_swept_by_the_next]
 
 if __name__ == "__main__":
     fx.run(TESTS, cleanup=[_close_stage])

@@ -507,14 +507,15 @@ def stop_self(*, platform: str | None = None) -> Outcome:
 # ---- transient units (feature_dashboard Phase 9, FR-51, FR-52) ------------------------------
 def transient_argv(unit: str, command: list[str] | tuple[str, ...], *, log_path: str,
                    description: str, properties: tuple[str, ...] = (),
-                   env: dict[str, str] | None = None) -> list[str]:
+                   env: dict[str, str] | None = None, cwd: str | None = None) -> list[str]:
     """The argv run_transient() runs: `command` as the transient user unit `unit`, collected
     once it ends (--collect: a failed run is not left behind), its stdout and stderr appended
-    to `log_path`, with `properties` (Key=Value) and `env` set on it. `--` ends the options, so
-    the command is never read as one."""
+    to `log_path`, with `properties` (Key=Value) and `env` set on it, in the working directory
+    `cwd` when one is given. `--` ends the options, so the command is never read as one."""
     argv = [SYSTEMD_RUN, "--user", f"--unit={unit}", "--collect", f"--description={description}",
             f"--property=StandardOutput=append:{log_path}",
             f"--property=StandardError=append:{log_path}"]
+    argv += [f"--working-directory={cwd}"] if cwd else []
     argv += [f"--property={p}" for p in properties]
     argv += [f"--setenv={k}={v}" for k, v in sorted((env or {}).items())]
     return argv + ["--", *command]
@@ -522,7 +523,8 @@ def transient_argv(unit: str, command: list[str] | tuple[str, ...], *, log_path:
 
 def run_transient(unit: str, command: list[str] | tuple[str, ...], *, log_path: str,
                   description: str, properties: tuple[str, ...] = (),
-                  env: dict[str, str] | None = None, platform: str | None = None) -> Outcome:
+                  env: dict[str, str] | None = None, cwd: str | None = None,
+                  platform: str | None = None) -> Outcome:
     """Start `command` in the transient user unit `unit` (transient_argv()) and return once
     systemd has started it. The unit belongs to the user manager, not to the caller's cgroup,
     so it outlives a stop or restart of the caller's own unit.
@@ -534,9 +536,9 @@ def run_transient(unit: str, command: list[str] | tuple[str, ...], *, log_path: 
     if _on_tasks(platform):
         return Outcome(*hostservices.run_transient(
             unit, command, log_path=log_path, description=description,
-            properties=properties, env=env))
+            properties=properties, env=env, cwd=cwd))
     argv = transient_argv(unit, command, log_path=log_path, description=description,
-                          properties=properties, env=env)
+                          properties=properties, env=env, cwd=cwd)
     why = unsupported_reason(platform)
     if why:
         return Outcome(False, tuple(argv), why)
