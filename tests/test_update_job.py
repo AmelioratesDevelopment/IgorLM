@@ -42,8 +42,10 @@ output in tests/test_service_control.py); the record and the log are real staged
 
 Run: python3 tests/test_update_job.py
 """
+import atexit
 import datetime
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -62,6 +64,7 @@ except ImportError as _exc:                # the red phase: every test fails on 
     uj = None
 
 SAFE = tempfile.mkdtemp(prefix="igorlm-update-job-test-")
+atexit.register(shutil.rmtree, SAFE, ignore_errors=True)    # staged records and logs only
 REPO = "/home/u/IgorLM"
 USER_HOME = "/home/u"
 
