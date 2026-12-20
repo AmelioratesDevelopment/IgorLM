@@ -78,7 +78,7 @@ which runs the model. [Architecture](#architecture) has the diagram.
 The first release supports Ubuntu with an NVIDIA GPU of 16 GB or more. You need
 [LM Studio](https://lmstudio.ai) with its `lms` command, Claude Code, Python 3.11 or newer as
 the system `python3` (Ubuntu 24.04 ships 3.12; 22.04 ships 3.10, which the installer refuses),
-`jq`, `unzip` and `python3-venv`; [Prerequisites](#prerequisites) has the full list. The first
+`unzip` and `python3-venv`; [Prerequisites](#prerequisites) has the full list. The first
 install downloads about 17 GB of models unless you already have them or pass `--skip-models`.
 
 Download `igorlm-<version>.zip` from the
@@ -95,6 +95,50 @@ checks the install. [Quick setup](#quick-setup) says what the installer writes a
 backs up first, and covers installing from a git clone, checking a download's signature by
 hand, updates and rollback. `igorlmctl uninstall` takes it out again, and
 [Uninstall](#uninstall) lists what it leaves for you to delete.
+
+### On Windows
+
+The installer is one program for Linux and Windows: `install.sh` and `install.cmd` only start
+it, and it takes the same flags and prints the same eleven steps on both. On Windows 11 you
+need, before you start:
+
+1. **An NVIDIA GPU of 16 GB or more with its driver**, so that `nvidia-smi` answers in a
+   terminal.
+2. **[LM Studio](https://lmstudio.ai)**, installed and opened once. IgorLM never installs LM
+   Studio; opening it once is what puts its `lms.exe` command in `%USERPROFILE%\.lmstudio\bin`.
+3. **Python 3.11 or newer from [python.org](https://www.python.org/downloads/windows/)**, with
+   "Add python.exe to PATH" ticked (or `winget install Python.Python.3.13`). `python --version`
+   in a NEW terminal must print the version; if it opens the Microsoft Store instead, that is
+   the Store's placeholder and not Python.
+4. **[Git for Windows](https://git-scm.com/download/win)**. It brings Git Bash, which Claude
+   Code's Bash tool and IgorLM's `run_and_digest` tool run their commands in.
+5. **Claude Code** (the `claude` CLI, or the VS Code extension).
+
+Then, in PowerShell or cmd:
+
+```powershell
+git clone https://github.com/AmelioratesDevelopment/IgorLM.git IgorLM
+cd IgorLM
+.\install.cmd --check   # dry run: reports what is present or missing, changes nothing
+.\install.cmd           # installs it, starts it and registers it with Claude Code
+```
+
+Nothing asks for an administrator. What differs from Linux is only where things go:
+
+- the two services are per-user **Task Scheduler** tasks, `igorlm-balancer` and `igorlm`, which
+  start when you log on (their logs are in `%USERPROFILE%\.local\state\igorlm\services`);
+- `igorlmctl` is a small launcher, `%USERPROFILE%\.local\bin\igorlmctl.cmd`. The installer
+  never changes your PATH: when that folder is not on it, step 3 prints the one PowerShell
+  line that adds it;
+- the dashboard is opened from the **Start Menu** entry "IgorLM";
+- settings, state and the engine config are in the same places under your profile as on Linux
+  (`%USERPROFILE%\.claude`, `.config\igorlm`, `.local\state\igorlm`).
+
+With Claude Code installed as the VS Code extension only there is no `claude` command for
+the installer to run, so step 9 cannot register the MCP server itself and says so. Add it
+once in the Claude Code panel: type `/mcp`, choose **Add server**, name `igorlm`, transport
+HTTP, URL `http://127.0.0.1:1236/mcp`, scope User. The gate hooks and the doctrine are
+installed either way (the extension reads the same `settings.json` and `CLAUDE.md`).
 
 ## Honest by design
 
@@ -179,7 +223,8 @@ LM Studio (local, :1234) ── + optionally more engines and LM Link models (se
 
 ## Prerequisites
 
-Required (checked by `./install.sh`):
+Required (checked by `./install.sh`; on Windows by `install.cmd`, see
+[On Windows](#on-windows) for that system's list):
 - [LM Studio](https://lmstudio.ai) with its `lms` CLI at `~/.lmstudio/bin/lms` (override
   with `$IGORLM_LMS`), serving its API on `:1234` — installed LM Studio's GUI only and
   don't have `lms` yet? run `lms bootstrap` once to set up the CLI
@@ -192,7 +237,6 @@ Required (checked by `./install.sh`):
   unit always names `/usr/bin/python3`, so `install.sh` refuses on a stock 22.04. Use Ubuntu
   24.04 or newer (24.04 ships 3.12); on 22.04 IgorLM installs only once `/usr/bin/python3`
   itself is 3.11 or newer
-- `jq` (used by the installer)
 - an NVIDIA GPU of 16 GB or more with its driver installed, so that `nvidia-smi` answers (on
   Ubuntu `sudo ubuntu-drivers install`, then reboot; IgorLM never installs the driver).
   `./install.sh` only notes a missing `nvidia-smi` and goes on, but setup check S11, "The
@@ -213,7 +257,7 @@ Also needed, and not checked by `./install.sh` before it starts:
   is still to download plus 2 GiB, and never less than the catalog entry's own floor (15,000
   MiB for the 16 GB chat model)
 
-On Ubuntu the three packages are one command: `sudo apt install jq unzip python3-venv`.
+On Ubuntu the two packages are one command: `sudo apt install unzip python3-venv`.
 
 **First-run download:** unless you already have both downloaded in LM Studio, `./install.sh`
 downloads two models from Hugging Face via `lms get` — `qwen3.6-35b-a3b` (~14 GB, chat)
