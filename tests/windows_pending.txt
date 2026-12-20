@@ -24,7 +24,6 @@ test_bench_stage
 test_catalog   # three cases left: they spawn /usr/bin/python3 (t_09, t_09b, t_28)
 test_catalog_api
 test_catalog_ctx_variant
-test_catalog_healer
 test_catalog_jobs
 test_clew_build
 test_clew_digest
@@ -38,12 +37,11 @@ test_credit_line
 test_ctl_link
 test_daemon_budget
 test_daemon_selection
-test_daemon_sigterm
 test_dashboard_api
 test_dashboard_autostart
 test_dashboard_power
 test_dashboard_restart
-test_dashboard_state
+test_dashboard_state   # passes (39/39) on a quiet machine; t17's 300 ms Home poll is three git starts, 290-500 ms at 60 % CPU load
 test_dashboard_stop_order
 test_dashboard_stop_pending
 test_dashboard_update
@@ -77,8 +75,6 @@ test_launch_execute
 test_ledger_stats
 test_ledger_telemetry   # passes since run_and_digest and search work here, but 1 run of 6 was 29/30
 test_lmstudio_api
-test_lmstudio_jobs
-test_lmstudio_launch
 test_lmstudio_owner
 test_lmstudio_power
 test_locate

@@ -1076,6 +1076,68 @@ def t_a11_a_kept_units_end_reads_the_same_from_either_service_manager():
     assert ("STATUS_ACCESS_VIOLATION" in text) == WINDOWS, "named where it is a crash status"
 
 
+def t_a12_the_systemd_calls_of_a_launch_are_the_ones_they_always_were():
+    """The launch's three service_control calls with platform="linux" and a recording runner
+    (pure: nothing is run, so this pins systemd's argvs on Windows too): show-environment,
+    then reset-failed BEFORE systemd-run (no --collect, no log property, the app's working
+    directory), then the read-only show of SHOW_PROPS; each within the launch's bounds. The
+    texts a journal line and doctor name are the command on Linux and its equivalent on
+    Windows, and doctor's line takes them from its caller."""
+    cmds = []
+
+    def run(argv, timeout):
+        cmds.append((list(argv), timeout))
+        return (0, UNIT_ACTIVE) if argv[:3] == ["systemctl", "--user", "show"] else (0, "")
+
+    sc = service_control
+    inst = {"kind": "desktop-app", "path": "/opt/LM-Studio/lm-studio",
+            "argv": ["/opt/LM-Studio/lm-studio"], "cwd": "/opt/LM-Studio"}
+    assert sc.show_environment(run=run, platform="linux") == (0, "")
+    started = sc.run_transient(lmstudio.UNIT, lmstudio.direct_argv(inst), log_path=None,
+                               description=lmstudio.DESCRIPTION, cwd=inst["cwd"],
+                               collect=False, run=run, platform="linux")
+    assert started.ok and list(started.argv) == lmstudio.launch_argv(inst), started
+    props = sc.kept_properties(lmstudio.UNIT, run=run, platform="linux")
+    assert lmstudio.unit_outcome(props, 1.0).state == "running", props
+    assert cmds == [
+        (["systemctl", "--user", "show-environment"], 5),
+        (["systemctl", "--user", "reset-failed", "igorlm-lmstudio.service"], 5),
+        (["systemd-run", "--user", "--unit=igorlm-lmstudio",
+          "--description=LM Studio, started by IgorLM", "--working-directory=/opt/LM-Studio",
+          "--", "/opt/LM-Studio/lm-studio", "--run-as-service"], 15),
+        (["systemctl", "--user", "show", "-p", SHOW_PROPS, "igorlm-lmstudio.service"], 5)], cmds
+    failed = sc.run_transient("u", ["x"], log_path=None, description="d", collect=False,
+                              run=lambda argv, timeout: (1, "Failed to connect to bus\n"),
+                              platform="linux")
+    assert (failed.ok, failed.message) == (False, "systemd-run failed (rc=1): Failed to "
+                                           "connect to bus"), failed
+    assert sc.kept_properties("u", run=lambda a, t: (1, "x"), platform="linux") == {}
+    collected = sc.transient_argv("u", ["x"], log_path="/l", description="d")
+    assert collected[3] == "--collect" and "--property=StandardOutput=append:/l" in collected
+    for nowhere in ("darwin", "sunos5"):
+        assert sc.show_environment(run=run, platform=nowhere)[0] != 0
+        assert sc.kept_properties("u", run=run, platform=nowhere) == {}
+        assert not sc.run_transient("u", ["x"], log_path=None, description="d", run=run,
+                                    platform=nowhere).ok
+    assert len(cmds) == 4, "nothing was run for a platform with no service manager"
+
+    assert sc.start_text("igorlm-balancer.service", platform="linux") == \
+        "systemctl --user start igorlm-balancer.service"
+    assert sc.transient_text(lmstudio.UNIT, platform="linux") == \
+        "systemd-run --user --unit=igorlm-lmstudio"
+    assert sc.log_text(lmstudio.UNIT, platform="linux") == "journalctl --user -u igorlm-lmstudio"
+    assert sc.start_text("igorlm-balancer.service", platform="win32") == \
+        "schtasks.exe /Run /TN igorlm-balancer"
+    assert "igorlm-lmstudio" in sc.transient_text(lmstudio.UNIT, platform="win32")
+    assert "systemd" not in sc.transient_text(lmstudio.UNIT, platform="win32")
+    log = sc.log_text(lmstudio.UNIT, platform="win32")
+    assert log.endswith("igorlm-lmstudio.log") and "journalctl" not in log, log
+    line = lmstudio.doctor_line(_view(launch_how="a supervised run named igorlm-lmstudio",
+                                      launch_log=log))
+    assert "a supervised run named igorlm-lmstudio" in line and log in line, line
+    assert "systemd-run" not in line and "journalctl" not in line, line
+
+
 TESTS = [rt_a1_the_launch_plan_never_starts_the_desktop_app_with_a_bare_server_start,
          rt_a2_the_user_managers_environment_has_a_session_and_the_daemons_has_none,
          rt_a3_lms_is_not_run_while_lm_studio_is_not_running,
@@ -1099,6 +1161,7 @@ TESTS = [rt_a1_the_launch_plan_never_starts_the_desktop_app_with_a_bare_server_s
          t_lmstudio_job_wiring_builds_its_ports_without_running_anything,
          t_merge_m1_the_vision_reconcile_waits_while_lm_studio_is_held,
          t_a11_a_kept_units_end_reads_the_same_from_either_service_manager,
+         t_a12_the_systemd_calls_of_a_launch_are_the_ones_they_always_were,
          wl3_without_a_desktop_session_the_app_is_refused_and_nothing_is_started,
          wl1_the_healer_starts_the_app_reads_its_death_backs_off_and_starts_it_again,
          wl2_the_healer_starts_the_balancers_unit_when_its_port_is_down]

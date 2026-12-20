@@ -133,7 +133,7 @@ from igorlm import vision_ram          # may the own CPU vision engine start: ho
 from igorlm import profiles_api        # the model profiles' dashboard block (stdlib)
 from igorlm.credit import CREDIT       # the author credit, doctor's last line (D-8)
 from igorlm.hostos import files as hostfiles    # replacing a file a reader may hold open
-from igorlm.hostos import net as hostnet        # the bounded loopback probe (port_open)
+from igorlm.hostos import net as hostnet        # the bounded loopback probe (port_closed)
 from igorlm.hostos import procs as hostprocs    # process facts and stops (Linux | Windows)
 from igorlm.hostos import session as hostsession    # is there a desktop to show a window in
 from igorlm.hostos import tools as hosttools    # external programs: names, bash, libraries
@@ -4015,9 +4015,10 @@ def _autoload_load_keys(model):
 
 def _loopback_closed(url):
     """Whether `url` names a port of THIS machine that accepts no connection now
-    (hostnet.port_open, bounded at a quarter second: a refused loopback connect costs 2 s on
-    Windows, and the healer asks "is it up" at every step). False for every other host and
-    for a URL with no readable port: those are asked the usual way, with the caller's own
+    (hostnet.port_closed: a tenth of a millisecond on Linux, about one on Windows, where the
+    refused loopback connect itself costs 2 s and the healer asks "is it up" at every step;
+    never more than hostnet.port_open's quarter second). False for every other host and for
+    a URL with no readable port: those are asked the usual way, with the caller's own
     timeout."""
     if not _lmstudio.is_loopback_url(url):
         return False
@@ -4026,7 +4027,7 @@ def _loopback_closed(url):
         port = parts.port or (443 if parts.scheme == "https" else 80)
     except ValueError:
         return False
-    return not hostnet.port_open(port, parts.hostname)
+    return hostnet.port_closed(port, parts.hostname)
 
 
 def _open_local(url, timeout):
@@ -4542,8 +4543,10 @@ def _ensure_balancer():
         return True
     _set_stack_state("starting-balancer", service_control.start_text(BALANCER_UNIT))
     try:
-        service_control.start(BALANCER_UNIT)        # systemd | Task Scheduler; result unused:
-    except Exception:                               # the answer on :1235 below is the test
+        started = service_control.start(BALANCER_UNIT)      # systemd | Task Scheduler
+        if not started.ok:                  # for the journal; the answer on :1235 decides
+            print(f"igorlm: balancer start: {started.message}", file=sys.stderr)
+    except Exception:
         pass
     time.sleep(2)
     if not _url_ok(_balancer_status_url()):

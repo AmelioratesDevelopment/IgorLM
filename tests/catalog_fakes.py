@@ -21,11 +21,11 @@ import contextlib
 import http.server
 import json
 import os
-import stat
-import sys
 import tempfile
 import threading
 import time
+
+import standin         # tests/ is on sys.path of every suite that imports this module
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 
@@ -130,7 +130,7 @@ class FakeLMStudio:
 
 
 # ---- TM-2: the fake `lms` ------------------------------------------------------------------
-_FAKE_LMS = r"""#!{python}
+_FAKE_LMS = r"""
 import json, os, sys, time
 HERE = {here!r}
 args = sys.argv[1:]
@@ -179,12 +179,10 @@ class FakeLms:
 
     def __init__(self, scenario):
         self.dir = tempfile.mkdtemp(prefix="igorlm-tm2-lms-")
-        self.exe = os.path.join(self.dir, "lms")
         with open(os.path.join(self.dir, "scenario.json"), "w") as f:
             json.dump(scenario, f)
-        with open(self.exe, "w") as f:
-            f.write(_FAKE_LMS.format(python=sys.executable, here=self.dir))
-        os.chmod(self.exe, os.stat(self.exe).st_mode | stat.S_IEXEC)
+        # started by path on Linux and on Windows (tests/standin.py)
+        self.exe = standin.program(self.dir, "lms", _FAKE_LMS.format(here=self.dir))
 
     def argv(self):
         """Every argv the fake was run with, in order."""

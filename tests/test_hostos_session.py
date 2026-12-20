@@ -9,6 +9,9 @@ assertions on Linux and on Windows:
   * igorlm/hostos/procs.py end_tree(): a start_tree() process and everything it started are
     gone when it returns, a member that ignores a polite stop included, within its bound;
     a tree that has already ended is quiet,
+  * igorlm/hostos/net.py port_closed(): True for a port nothing listens on, in a few
+    milliseconds on both systems (the refused connect alone costs Windows a quarter second),
+    False for a listening port, and never True for a port that accepts a connection,
   * igorlm/marked_run.py (the long verbs' wrapper, started by path on both systems): the
     command's output comes first and its exit code is the last line, one line of its own
     ending in a bare newline; a command that does not exist is 127, with a line saying so;
@@ -31,6 +34,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from igorlm import marked_run  # noqa: E402
 from igorlm.hostos import WINDOWS  # noqa: E402
+from igorlm.hostos import net as hostnet  # noqa: E402
 from igorlm.hostos import procs as hostprocs  # noqa: E402
 from igorlm.hostos import session  # noqa: E402
 
@@ -178,12 +182,32 @@ def t07_the_wrapper_names_a_command_that_does_not_exist():
     assert bare.returncode == 2 and marked_run.MARK.encode() not in bare.stdout, bare
 
 
+def t08_port_closed_knows_a_dead_local_port_at_once_and_never_guesses():
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        assert hostnet.port_closed(port) is True, "bound but not listening accepts nothing"
+        s.listen()
+        assert hostnet.port_closed(port) is False and hostnet.port_open(port) is True
+        assert hostnet.port_closed(port, "localhost") is False
+    began = time.perf_counter()
+    for _ in range(5):
+        assert hostnet.port_closed(port) is True, "released: nothing listens there"
+    each = (time.perf_counter() - began) / 5
+    print(f"  a closed loopback port is known closed in {each * 1000:.2f} ms")
+    assert each < 0.1, f"{each * 1000:.0f} ms: the refused connect was waited out"
+    for bad in (0, -1, 70000, None, "x"):
+        assert isinstance(hostnet.port_closed(bad), bool), bad
+
+
 TESTS = [t01_desktop_answers_for_this_process_and_agrees_with_the_hosts_rule,
          t02_the_display_socket_rule_over_real_files, t03_the_interactive_session_rule,
          t04_end_tree_leaves_nothing_of_the_tree_within_its_bound,
          t05_end_tree_of_a_child_that_ended_by_itself_is_quiet,
          t06_the_wrapper_records_the_exit_code_as_the_last_line,
-         t07_the_wrapper_names_a_command_that_does_not_exist]
+         t07_the_wrapper_names_a_command_that_does_not_exist,
+         t08_port_closed_knows_a_dead_local_port_at_once_and_never_guesses]
 
 if __name__ == "__main__":
     failed = 0

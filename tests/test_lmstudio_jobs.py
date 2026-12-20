@@ -51,7 +51,6 @@ import copy
 import json
 import os
 import shutil
-import signal
 import stat
 import subprocess
 import sys
@@ -426,8 +425,9 @@ def _standin(d):
 
 def t_tm2_restart_and_reload_holds_quits_releases_launches_kicks_and_verifies_in_order():
     """TM-2 (approved 2026-11-22; FR-11, FR-15, FR-16, Task 2.4): a stand-in app (_standin:
-    its exe replaced on disk where the system allows that); Quit runs while the hold is live, the hold is released before the launch,
-    then the kick and the verify; launch_plan answers "held" while the hold is live."""
+    its exe replaced on disk where the system allows that); Quit runs while the hold is
+    live, the hold is released before the launch, then the kick and the verify; launch_plan
+    answers "held" while the hold is live."""
     with tempfile.TemporaryDirectory() as d:
         state = os.path.join(d, "state")
         proc, exe = _standin(d)
@@ -1551,7 +1551,7 @@ def wt1_a_long_verb_in_a_transient_unit_records_its_output_and_exit_code():
         assert f"{lj.EXIT_MARK} 0" in job["log_tail"], job
         unit = job["handle"]
         assert unit.startswith("IgorLM-test-"), unit
-        assert not lj.service_control.transient_status(unit).active
+        assert not lj.service_control.transient_status(unit).active, "the unit ended"
         r.start(lj.Spec("X", "fail", argv=_py("import sys; print('boom'); sys.exit(3)"),
                         long=True, disruptive=False), lj.NOW)
         job = _done(r, 30)
@@ -1576,7 +1576,11 @@ def wt2_a_transient_verb_past_its_bound_is_stopped_with_its_whole_tree():
         assert job["error"].startswith("timeout") or "time limit" in job["error"], job
         for pid in pids:
             assert _gone(pid, 20), f"process {pid} of the unit is still alive"
-        assert not lj.service_control.transient_status(job["handle"]).active
+        deadline = time.monotonic() + 20         # the stop is queued: the unit ends after it
+        while lj.service_control.transient_status(job["handle"]).active \
+                and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert not lj.service_control.transient_status(job["handle"]).active, "the unit ended"
 
 
 def wt3_a_new_runner_reattaches_to_a_transient_verb_by_its_unit_name():

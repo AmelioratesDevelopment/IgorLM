@@ -55,10 +55,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
+import sparse_file  # noqa: E402
 from catalog_fakes import FakeLMStudio, fake_lms  # noqa: E402  TM-1 and TM-2 (approved)
 from catalog_fakes import tree as _tree  # noqa: E402  RT-08's snapshot (not a stand-in)
 
 FILES = st.stage("igorlm-cat3b-healer-")
+os.environ["USERPROFILE"] = os.environ["HOME"]     # what "~" means on Windows: the staged home
 LOCAL_URL = st.closed_url()
 FILES.write_toml(st.toml_engine("local", LOCAL_URL, "box-test-local", budget=65536))
 _NOWHERE = os.path.join(tempfile.gettempdir(), "no-such-dir-igorlm-cat3b-test")
@@ -120,7 +122,7 @@ def cache_file():
 
 
 def kv_file():
-    return os.path.join(_LMS_HOME, catalog.MODEL_DEFAULT_CONFIG_DIR,
+    return os.path.join(_LMS_HOME, *catalog.MODEL_DEFAULT_CONFIG_DIR.split("/"),
                         *chat()["files"][0]["path"].split("/")) + ".json"
 
 
@@ -131,8 +133,7 @@ def verified():
     per-model defaults file and its backup, so each test starts clean)."""
     path = chat_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "wb") as f:
-        f.truncate(chat()["files"][0]["size"])
+    sparse_file.make(path, chat()["files"][0]["size"])    # stores nothing on either system
     s = os.stat(path)
     os.makedirs(os.path.dirname(cache_file()), exist_ok=True)
     with open(cache_file(), "w") as f:
@@ -456,8 +457,7 @@ def rt_02_the_install_verdict_and_the_one_catalog_load_agree():
     ident = identity()
     with verified() as path:
         proj = os.path.join(os.path.dirname(path), "mmproj-F32.gguf")
-        with open(proj, "wb") as f:
-            f.truncate(1786305248)
+        sparse_file.make(proj, 1786305248)
         before = _tree(models_dir())
         try:
             runner = cj.Runner(statedir=briefing_log.state_dir, models_dir=models_dir,

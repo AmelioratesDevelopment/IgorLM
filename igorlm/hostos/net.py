@@ -9,6 +9,9 @@ the same answers from the Windows IP Helper API.
                        every interface, or None when they could not be read
   port_open(port)      whether something accepts a connection on this machine's loopback
                        `port`, answered within a bounded time on both systems
+  port_closed(port)    whether NOTHING accepts one: "is it down", as fast as each system can
+                       say it (Windows: at once from the listener table when no socket
+                       listens on the port, without waiting out the refused connect)
 
 Interfaces. `networks` are the interface's own IP networks ("172.17.0.0/16", "fd00::/64"): a
 server can only listen on an address of this machine, so a listening address lies in the
@@ -72,6 +75,19 @@ def port_open(port, host=LOOPBACK, timeout=PROBE_TIMEOUT_S):
             return True
     except (OSError, OverflowError, TypeError, ValueError):
         return False
+
+
+def port_closed(port, host=LOOPBACK, timeout=PROBE_TIMEOUT_S):
+    """Whether nothing accepts a TCP connection on this machine's `port` (`host`: the
+    loopback name or address a caller's URL carries). The answer a poll needs when a local
+    service is DOWN, at the same small cost on both systems: on Linux the refused connect is
+    the answer in a tenth of a millisecond; on Windows it would be PROBE_TIMEOUT_S, so there
+    the listener table is read first (half a millisecond) and a port no socket listens on is
+    closed at once. A port with a listener, or a table that could not be read, is asked by
+    port_open(), so "closed" is never a guess."""
+    if WINDOWS and listeners(port) == []:
+        return True
+    return not port_open(port, host, timeout)
 
 
 def _listen_text(address, port):

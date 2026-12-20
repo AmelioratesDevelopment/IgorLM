@@ -42,7 +42,11 @@ supervisor to stop or restart through its named events, and reads its state file
                          caller's job (CREATE_BREAKAWAY_FROM_JOB), so a stop or restart of
                          the caller's service does not reach it; no task is registered
   transient_status(unit) that run's state; one that has ended reads "not-found", as a
-                         `systemd-run --collect` unit does
+                         `systemd-run --collect` unit does. A run started with
+                         collect=False keeps its last state instead (how it ended, its exit
+                         code) until the next run of that name, as a unit started without
+                         --collect stays readable: LM Studio's launch reads an early death
+                         from it
   environment()          the user's logon environment (CreateEnvironmentBlock): what Task
                          Scheduler gives a task, as `systemctl show-environment` is what
                          systemd gives a unit

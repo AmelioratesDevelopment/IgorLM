@@ -326,7 +326,7 @@ def report_facts(path: str | None = None, now: float | None = None) -> dict:
 def balancer_status(base: str | None = None, timeout: float = STATUS_TIMEOUT_S) -> dict | None:
     """The balancer's /status (model_select.balancer_base() by default), or None when it does
     not answer with a JSON object within `timeout`. A balancer on this machine whose port
-    accepts no connection is None as soon as hostnet.port_open() says so (_closed_here)."""
+    accepts no connection is None as soon as hostnet.port_closed() says so (_closed_here)."""
     base = base or model_select.balancer_base()
     if _closed_here(base, timeout):
         return None
@@ -341,7 +341,7 @@ def balancer_status(base: str | None = None, timeout: float = STATUS_TIMEOUT_S) 
 
 def _closed_here(base: str, timeout: float) -> bool:
     """Whether `base` names a port of this machine (lmstudio.is_loopback_url) that accepts no
-    connection within the host layer's bounded probe (hostnet.port_open, at most `timeout`).
+    connection, by the host layer's bounded probe (hostnet.port_closed, at most `timeout`).
     Windows takes two seconds to refuse a closed loopback port, so without the probe every
     Home poll would wait the whole read timeout while the balancer is down; an open port is
     accepted at once on both systems, and the read that follows keeps its full `timeout`.
@@ -353,7 +353,7 @@ def _closed_here(base: str, timeout: float) -> bool:
         port = parts.port or (443 if parts.scheme == "https" else 80)
     except ValueError:
         return False
-    return not hostnet.port_open(port, parts.hostname, min(timeout, hostnet.PROBE_TIMEOUT_S))
+    return hostnet.port_closed(port, parts.hostname, min(timeout, hostnet.PROBE_TIMEOUT_S))
 
 
 def routing_facts() -> dict:
