@@ -165,7 +165,10 @@ def t1_the_briefing_is_one_short_role_aware_source():
         "locate is taught first"
     for phrase in ("# direct: <reason>", "IGORLM ERROR", "Read only the cited ranges",
                    "never a recursive grep", "locate first", "Repeat the same",
-                   "a bare `# direct` is refused"):
+                   "a bare `# direct` is refused",
+                   # the gate reads Claude Code's PowerShell tool too: a subagent on Windows
+                   # runs its commands there, and the escape is the same comment
+                   "In Bash or PowerShell (gated alike), append `# direct: <reason>`"):
         assert phrase in text, f"briefing must say {phrase!r}"
     assert re.search(r"edit,? or (quote|cite) verbatim.{0,80}Read (it )?directly", text, re.S), \
         "briefing must say code you will edit or quote verbatim is Read directly"
@@ -189,7 +192,12 @@ def t2b_the_doctrine_teaches_locate_and_stays_machine_generic():
         doctrine = f.read()
     assert "mcp__igorlm__locate(" in doctrine
     for phrase in ("120 lines", "repeat the identical", "20 minutes",
-                   "a bare `# direct` is refused"):
+                   "a bare `# direct` is refused",
+                   # the same hooks on the PowerShell tool (Windows runs commands there), in
+                   # the forms Claude writes, and what a redirected run's script must be
+                   "The PowerShell tool is gated", "`Get-Content`/`gc`/`type`",
+                   "`Get-ChildItem -Recurse | Select-String`", "`script` is bash",
+                   "If a Bash or PowerShell redirect is wrong for the job"):
         assert phrase in doctrine, f"the doctrine's hooks paragraph must say {phrase!r}"
     assert not re.search(r"/home/|/Users/|/root/", doctrine), "an absolute home path"
     host = re.compile(r"(?i)\b(?:home" + r"server\w*|[a-z0-9-]+\.(?:local|lan|internal))\b"
