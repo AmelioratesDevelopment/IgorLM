@@ -455,8 +455,13 @@ def installer_name(tree):
 
 # ---- help and argument refusal (bug_cli_help_keeper_tick_lows BUG A) --------------------------
 def full_help():
-    """The whole help: this module's docstring."""
-    return __doc__
+    """The whole help: this module's docstring (read from the file itself where Python was
+    told to drop docstrings, -OO)."""
+    if __doc__ is not None:
+        return __doc__
+    import ast
+    with open(__file__, encoding="utf-8") as f:
+        return ast.get_docstring(ast.parse(f.read()), clean=False) or ""
 
 
 def verb_help(verb):
