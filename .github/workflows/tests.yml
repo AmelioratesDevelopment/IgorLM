@@ -63,10 +63,24 @@ jobs:
       - name: Run every suite
         run: python tests/run_all.py
 
-      # The ratchet: a suite on the pending list that passes here must come off the list.
-      # Not blocking until the list has been checked against this hosted machine once (it
-      # was recorded on a developer's Windows 11 machine, whose tools differ from a runner's).
-      - name: Pending suites that pass now (Windows)
-        if: runner.os == 'Windows'
-        continue-on-error: true
+  # The ratchet: a suite on the pending list that passes on Windows must come off the list.
+  # A job of its own, because checking 130 suites that mostly fail or hang takes far longer
+  # than the gate above, and not blocking until the list has been checked against a hosted
+  # machine once (it was recorded on a developer's Windows 11 machine).
+  pending:
+    name: windows pending list (not blocking)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Build the venv
+        run: python -m venv .venv; .venv\Scripts\python.exe -m pip install --disable-pip-version-check -r requirements.txt
+
+      - name: Pending suites that pass now
         run: python tests/run_all.py --pending

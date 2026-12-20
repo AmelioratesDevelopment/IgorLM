@@ -32,6 +32,7 @@ no suite is a configuration error (exit 2). On Linux the list is never read. Sui
 Python's UTF-8 mode on Windows, as every IgorLM launcher there runs Python.
 """
 import argparse
+import concurrent.futures
 import os
 import platform
 import subprocess
@@ -74,7 +75,8 @@ EXIT_PASSED, EXIT_FAILED, EXIT_INCOMPLETE = 0, 1, 2
 HOW_TO_GET_A_VENV = (f"set {VENV_ENV}=<venv dir>, or build one: "
                      "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt")
 PENDING_FILE = "windows_pending.txt"     # beside this file: suites not yet passing on Windows
-PENDING_TIMEOUT = 300                    # --pending: a listed suite that hangs still fails
+PENDING_TIMEOUT = 120                    # --pending: a listed suite that hangs still fails
+PENDING_JOBS = 4                         # --pending: suites checked at a time
 ACTIONS_ENV = "GITHUB_ACTIONS"           # "true" on a GitHub Actions machine
 ANNOTATION_LINES = 6                     # failing cases named per suite in an annotation
 
@@ -280,34 +282,46 @@ def run_suites(suites: list[Path], venv: Venv | None, env: dict[str, str],
     return Tally(ran, failed, not_run, left_out)
 
 
+def _passes(python: str, suite: Path, env: dict[str, str]) -> bool:
+    """Whether one pending suite exits 0 within PENDING_TIMEOUT. One that outlasts it is
+    stopped with everything it started (pending suites are Windows-only, so taskkill)."""
+    p = subprocess.Popen([python, str(suite)], env=env, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    try:
+        return p.wait(timeout=PENDING_TIMEOUT) == 0
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+        p.kill()
+        p.wait()
+        return False
+
+
 def run_pending(suites: list[Path], venv: Venv | None, env: dict[str, str]) -> int:
-    """--pending: run the listed suites; exit 1 naming those that pass (take them off the
-    list), else 0. A venv suite with no venv, and one that outlasts PENDING_TIMEOUT, counts
-    as not passing."""
-    passing = []
-    for suite in suites:
+    """--pending: run the listed suites, PENDING_JOBS at a time; exit 1 naming those that
+    pass (take them off the list), else 0. A venv suite with no venv, and one that outlasts
+    PENDING_TIMEOUT, counts as not passing."""
+    def check(suite: Path) -> tuple[str, bool | None]:
         name = suite.stem
-        python = sys.executable
-        if name in VENV_SUITES:
-            if venv is None:
-                print(f"── {name} still pending (no venv found)")
-                continue
-            python = str(venv.python)
-        try:
-            code = subprocess.run([python, str(suite)], env=env, capture_output=True,
-                                  timeout=PENDING_TIMEOUT).returncode
-        except subprocess.TimeoutExpired:
-            code = None
-        if code == 0:
-            passing.append(name)
-        print(f"── {name} {'PASSES NOW' if code == 0 else 'still pending'}")
+        if name in VENV_SUITES and venv is None:
+            return name, None
+        python = str(venv.python) if name in VENV_SUITES else sys.executable
+        return name, _passes(python, suite, env)
+
+    passing = []
+    with concurrent.futures.ThreadPoolExecutor(PENDING_JOBS) as pool:
+        for name, ok in pool.map(check, suites):
+            if ok:
+                passing.append(name)
+            state = "PASSES NOW" if ok else "still pending" + (" (no venv found)" if ok is None
+                                                               else "")
+            print(f"── {name} {state}")
     print(f"pending suites: {len(suites)} listed, {len(passing)} pass now")
     if passing:
         print(f"REMOVE FROM tests/{PENDING_FILE}: {', '.join(passing)}")
         return EXIT_FAILED
     print("NO PENDING SUITE PASSES YET")
     return EXIT_PASSED
-
 
 def verdict(tally: Tally, allow_skip: bool) -> int:
     """Print the counts and the final line, and return the exit code (module docstring)."""
