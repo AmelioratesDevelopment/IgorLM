@@ -310,13 +310,15 @@ def run_sealed_installer(script: str, scratch: str, home: str, *flags: str,
 
 
 def settings_hooks(home: str) -> list[str]:
-    """Every hook command in <home>/.claude/settings.json."""
+    """What every hook in <home>/.claude/settings.json starts, one text each: its command and,
+    where a hook is registered as a program and its arguments (Windows), those after it."""
     try:
         with open(os.path.join(home, ".claude", "settings.json"), encoding="utf-8") as f:
             doc = json.load(f)
     except FileNotFoundError:
         return []
-    return [h.get("command", "") for groups in doc.get("hooks", {}).values()
+    return [" ".join([h.get("command", ""), *h.get("args", [])])
+            for groups in doc.get("hooks", {}).values()
             for g in groups for h in g.get("hooks", [])]
 
 
