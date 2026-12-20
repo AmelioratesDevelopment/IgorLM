@@ -2,21 +2,32 @@
 """feature_lmstudio_setup_assistant Phases 2-3: `igorlmctl setup` and `--fix ID`.
 
 Covers T-S13 (`python -m igorlm.setup_check` with HOME at an empty temp tree and no LM
-Studio: exit 1, S2 fails with the Linux guidance text, and the only file created under that
-HOME is the state directory's summary), the `--summary`, `--json` and `--no-write` shapes, and
-that bin/igorlmctl dispatches `setup`. Phase 3 (Task 3.5, D-S9): T-S14 (`--fix S6` with stdin
-a pipe refuses with "needs a terminal", exit 1, and journals no "ran"), T-S15 (`--fix S6` under
-a real pty, answered `n`: it shows what would run and how to undo it, nothing runs and the
-journal says `declined`), and that there is no `--yes`.
+Studio: exit 1, S2 fails with this system's own install step, and the only file created under
+that HOME is the state directory's summary), the `--summary`, `--json` and `--no-write` shapes,
+and that bin/igorlmctl dispatches `setup`. Phase 3 (Task 3.5, D-S9): T-S14 (`--fix S6` with
+stdin a pipe, or nothing at all, refuses with "needs a terminal", exit 1, and journals no
+"ran"), T-S15 (`--fix S6` in a real terminal, answered `n`: it shows what would run and how to
+undo it, nothing runs and the journal says `declined`), and that there is no `--yes`.
 
 T-S15's host is a managed one with LM Studio "installed": a temp LM Studio home whose
 install-location file names a dummy program that nothing runs, and one engine on a closed
 loopback port, so S6 fails and its start action is offered. The answer is always `n`: no test
 here confirms an action, so nothing can start.
 
-HERMETIC: every run is a subprocess with its own environment: HOME is a fresh temp tree,
-IGORLM_LMS and IGORLM_NVIDIA_SMI name missing files, IGORLM_LMSTUDIO, IGORLM_BALANCER
-and IGORLM_VISION_PORT name closed loopback ports, PATH holds the system tools only, and
+Both systems. The terminal is the system's own (tests/terminal_fixture.py: a pseudo-terminal
+on Linux, a pseudo-console on Windows), and every case runs on both. Two things differ by
+what the product's fix table (igorlm/setup_fixes.py) holds for the system, and the cases ask
+the table, never the system:
+  * S2's install step is each system's own row (NATIVE_STEP names the line to look for);
+  * a row that is still a draft is never shown. Windows' S1a and S6 rows are drafts today, so
+    there `--fix S6` offers no action: the same real terminal, no prompt, a journaled refusal
+    and nothing launched (T-S15's draft half). The prompt itself is the same code on both,
+    and T-S15b runs it in the real terminal on its own: it reads `n` and `y` as typed.
+
+HERMETIC: every run is a subprocess with its own environment, built from nothing: the home
+(HOME, and USERPROFILE where the system reads that) is a fresh temp tree, IGORLM_LMS and
+IGORLM_NVIDIA_SMI name missing files, IGORLM_LMSTUDIO, IGORLM_BALANCER and
+IGORLM_VISION_PORT name closed loopback ports, PATH holds the system tools only, and
 there is no backends.toml, so the only URL the checklist asks is the closed IGORLM_LMSTUDIO
 one. No `lms` exists to be run, and the real LM Studio, ports and state directory are never
 touched.
@@ -27,18 +38,20 @@ Run: .venv/bin/python tests/test_setup_cli.py (from the repo root; it imports th
 """
 import json
 import os
-import pty
-import select
 import shutil
 import subprocess
 import sys
 import tempfile
-import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
 import ctl_fixture  # noqa: E402
+import terminal_fixture  # noqa: E402
+from igorlm import lmstudio  # noqa: E402
+from igorlm import service_control  # noqa: E402
+from igorlm import setup_fixes as fx  # noqa: E402
+from igorlm.hostos import WINDOWS  # noqa: E402
 from igorlm.hostos import tools as hosttools  # noqa: E402
 from igorlm.release import tree as release_tree  # noqa: E402
 
@@ -46,11 +59,33 @@ WANT_IDS = ["S0", "S1a", "S1b"] + [f"S{n}" for n in range(2, 19)]   # S17, S18: 
 SUMMARY = os.path.join(".local", "state", "igorlm", "setup-summary.json")
 JOURNAL = os.path.join(".local", "state", "igorlm", "setup-actions.jsonl")
 PROMPT = "Run it? [y/N]"
+NATIVE = "Windows" if WINDOWS else "Linux"     # the fix table the CLI reads on this system
+# The line of S2's fix that says how LM Studio is installed here: each system's own row.
+NATIVE_STEP = {"Linux": "curl -fsSL https://lmstudio.ai/install.sh | bash",
+               "Windows": "Download LM Studio's installer from " + fx.WINDOWS_DOWNLOAD}[NATIVE]
+
+
+def _system_path(home):
+    """A PATH with the system's own tools and nothing of the user's (no `lms`, no IgorLM).
+    Windows starts igorlmctl's launcher with the `python` on PATH, so the interpreter's own
+    folder is on it there."""
+    if WINDOWS:
+        return os.pathsep.join([ctl_fixture.system_python_dir(os.path.dirname(home)),
+                                os.path.join(os.environ["SYSTEMROOT"], "System32")])
+    return "/usr/bin:/bin"
 
 
 def _env(home):
+    """The environment of one CLI run, built from nothing: the throwaway home under each
+    name this system reads it by, and the variables a Windows program cannot start
+    without (ctl_fixture.SYSTEM_VARS; Linux has none)."""
     nowhere = os.path.join(home, "..", "nowhere")
-    return {"HOME": home, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8",
+    system = {k: os.environ[k] for k in ctl_fixture.SYSTEM_VARS if k in os.environ}
+    if "USERPROFILE" in os.environ:        # what `~` reads on Windows
+        system.update(USERPROFILE=home, APPDATA=os.path.join(home, "AppData", "Roaming"),
+                      LOCALAPPDATA=os.path.join(home, "AppData", "Local"))
+    return {**system,
+            "HOME": home, "PATH": _system_path(home), "LANG": "C.UTF-8",
             "PYTHONIOENCODING": "utf-8",
             "IGORLM_LMS": os.path.join(nowhere, "lms"),
             "IGORLM_NVIDIA_SMI": os.path.join(nowhere, "nvidia-smi"),
@@ -62,8 +97,8 @@ def _env(home):
 
 def run(home, *args, stdin_text=None):
     return subprocess.run([sys.executable, "-m", "igorlm.setup_check", *args], cwd=ROOT,
-                          env=_env(home), capture_output=True, text=True, timeout=120,
-                          input=stdin_text)
+                          env=_env(home), capture_output=True, text=True, encoding="utf-8",
+                          timeout=120, input=stdin_text)
 
 
 def journal(home):
@@ -80,7 +115,7 @@ def managed_host(home):
     environment for the CLI."""
     cfg = os.path.join(home, ".config", "igorlm")
     os.makedirs(cfg)
-    with open(os.path.join(cfg, "backends.toml"), "w") as f:
+    with open(os.path.join(cfg, "backends.toml"), "w", encoding="utf-8") as f:
         f.write(st.toml_engine("local", st.closed_url(), "qwen3.6-35b-a3b", budget=65536))
     lms_home = os.path.join(home, "lms-home")
     os.makedirs(os.path.join(lms_home, ".internal"))
@@ -93,37 +128,12 @@ def managed_host(home):
     return dict(_env(home), IGORLM_LMSTUDIO_HOME=lms_home)
 
 
-def run_in_pty(environ, args, answer, timeout=90):
-    """Run the CLI with a real terminal on stdin and stdout; when PROMPT appears, type
-    `answer`. Returns (exit code, everything printed)."""
-    master, slave = pty.openpty()
-    proc = subprocess.Popen([sys.executable, "-m", "igorlm.setup_check", *args], cwd=ROOT,
-                            env=environ, stdin=slave, stdout=slave, stderr=slave,
-                            start_new_session=True)
-    os.close(slave)
-    out, answered, deadline = b"", False, time.monotonic() + timeout
-    try:
-        while time.monotonic() < deadline:
-            ready, _w, _x = select.select([master], [], [], 0.2)
-            if ready:
-                try:
-                    chunk = os.read(master, 4096)
-                except OSError:                       # the child closed the terminal
-                    break
-                if not chunk:
-                    break
-                out += chunk
-            if not answered and PROMPT.encode() in out:
-                os.write(master, answer.encode() + b"\n")
-                answered = True
-            if proc.poll() is not None and not ready:
-                break
-        rc = proc.wait(timeout=10)
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-        os.close(master)
-    return rc, out.decode("utf-8", "replace")
+def run_in_terminal(environ, args, answer, timeout=90):
+    """Run the CLI with a real terminal on stdin and stdout (tests/terminal_fixture.py);
+    when PROMPT appears, type `answer`. Returns (exit code, everything printed)."""
+    return terminal_fixture.run([sys.executable, "-m", "igorlm.setup_check", *args],
+                                env=environ, cwd=ROOT, prompt=PROMPT, answer=answer,
+                                timeout=timeout)
 
 
 def files_under(home):
@@ -145,7 +155,7 @@ class Home:
 
 
 # ---- T-S13 ----------------------------------------------------------------------------------
-def t_s13_an_empty_home_exits_1_with_the_linux_guidance_and_one_file():
+def t_s13_an_empty_home_exits_1_with_this_systems_guidance_and_one_file():
     with Home() as home:
         r = run(home)
         assert r.returncode == 1, (r.returncode, r.stdout[-600:], r.stderr[-600:])
@@ -156,14 +166,19 @@ def t_s13_an_empty_home_exits_1_with_the_linux_guidance_and_one_file():
         s3 = next(i for i, ln in enumerate(lines) if " S3 " in ln)
         block = "\n".join(lines[s2:s3])
         assert "LM Studio is installed" in block and "was not found" in block, block
-        assert "curl -fsSL https://lmstudio.ai/install.sh | bash" in block, block
+        assert NATIVE_STEP in block, block
         assert "https://lmstudio.ai/download" in block and "(you do this)" in block, block
         assert any(ln.strip().startswith("✗ S1a") for ln in lines), out
-        assert "./install.sh" in out, "S1a's fix: the installer writes the engine config"
+        # S1a's fix (the installer writes the engine config): this system's row, by its
+        # opening words, shown unless that row is still a draft.
+        opening = " ".join(fx.FIXES[NATIVE]["S1a"].text.split()[:4])
+        assert (opening in out) == (fx.fix_for(NATIVE, "S1a") is not None), (opening, out)
+        if NATIVE == "Linux":
+            assert "./install.sh" in out, "S1a's fix: the installer writes the engine config"
         for check_id in WANT_IDS:
             assert any(f" {check_id} " in ln for ln in lines), check_id
         assert files_under(home) == [SUMMARY], files_under(home)
-        with open(os.path.join(home, SUMMARY)) as f:
+        with open(os.path.join(home, SUMMARY), encoding="utf-8") as f:
             doc = json.load(f)
         assert doc["ready"] is False and {"S1a", "S2"} <= set(doc["failing"]), doc
 
@@ -190,7 +205,7 @@ def t_s13_summary_lists_only_what_wants_attention():
         assert lines[0].startswith("LM Studio setup:"), lines[:2]
         assert any(ln.strip().startswith("✗ S2 ") and "was not found" in ln for ln in lines)
         assert not any(" S0 " in ln or " S8 " in ln or " S10 " in ln for ln in lines), lines
-        assert "curl -fsSL" not in r.stdout, "the summary carries no fix text"
+        assert NATIVE_STEP not in r.stdout, "the summary carries no fix text"
         assert "igorlmctl setup" in lines[-1], lines[-1]
         assert files_under(home) == []
 
@@ -213,33 +228,74 @@ def d_s9_there_is_no_yes_and_fix_is_one_shape():
 def t_s14_fix_without_a_terminal_refuses_and_runs_nothing():
     with Home() as home:
         environ = managed_host(home)
-        r = subprocess.run([sys.executable, "-m", "igorlm.setup_check", "--fix", "S6"],
-                           cwd=ROOT, env=environ, capture_output=True, text=True,
-                           timeout=120, input="y\n")
-        assert r.returncode == 1, (r.returncode, r.stdout[-600:], r.stderr[-600:])
-        assert "needs a terminal" in r.stdout and PROMPT not in r.stdout, r.stdout
+        # A pipe that answers "y", and no input at all (/dev/null, NUL): neither is a person.
+        # NUL is a character device, which Windows' isatty() takes for a terminal.
+        for stdin in ({"input": "y\n"}, {"stdin": subprocess.DEVNULL}):
+            r = subprocess.run([sys.executable, "-m", "igorlm.setup_check", "--fix", "S6"],
+                               cwd=ROOT, env=environ, capture_output=True, text=True,
+                               encoding="utf-8", timeout=120, **stdin)
+            assert r.returncode == 1, (stdin, r.returncode, r.stdout[-600:], r.stderr[-600:])
+            assert "needs a terminal" in r.stdout and PROMPT not in r.stdout, (stdin, r.stdout)
         lines = journal(home)
-        assert [ln["outcome"] for ln in lines] == ["refused:no-terminal"], lines
+        assert [ln["outcome"] for ln in lines] == ["refused:no-terminal"] * 2, lines
         assert lines[0]["confirmed_by"] == "cli" and lines[0]["action"] == "S6", lines
         assert not os.path.exists(os.path.join(home, SUMMARY)), "nothing was evaluated"
         assert not os.path.exists(os.path.join(home, ".local", "state", "igorlm",
                                                "lmstudio-launch.json")), "nothing launched"
 
 
-def t_s15_fix_under_a_pty_answered_n_runs_nothing_and_journals_declined():
+def t_s15_fix_in_a_terminal_answered_n_runs_nothing_and_journals_declined():
     with Home() as home:
         environ = managed_host(home)
-        rc, out = run_in_pty(environ, ["--fix", "S6"], "n")
-        assert PROMPT in out, out[-1500:]
-        assert "IgorLM will run:" in out and "To undo:" in out, out[-1500:]
-        assert "systemd-run --user" in out, "A1 says what the launcher would run"
-        assert rc == 1 and "Nothing was run" in out, (rc, out[-800:])
+        rc, out = run_in_terminal(environ, ["--fix", "S6"], "n")
+        assert "needs a terminal" not in out, f"it is in a terminal: {out[-800:]}"
         lines = journal(home)
-        assert [ln["outcome"] for ln in lines] == ["declined"], lines
-        assert lines[0]["action"] == "A1" and lines[0]["confirmed_by"] == "cli", lines
-        assert lines[0]["before"]["status"] == "fail", lines
+        if fx.fix_for(NATIVE, "S6") is not None:
+            assert PROMPT in out, out[-1500:]
+            assert "IgorLM will run:" in out and "To undo:" in out, out[-1500:]
+            assert service_control.transient_text(lmstudio.UNIT) in out, \
+                "A1 says what the launcher would run, in the service manager's words"
+            assert rc == 1 and "Nothing was run" in out, (rc, out[-800:])
+            assert [ln["outcome"] for ln in lines] == ["declined"], lines
+            assert lines[0]["action"] == "A1" and lines[0]["confirmed_by"] == "cli", lines
+            assert lines[0]["before"]["status"] == "fail", lines
+        else:
+            # This system's S6 row is a draft (setup_fixes): no start action is offered, so
+            # nothing is asked, by the check's id or by the action's, and each try is
+            # journaled as the refusal it was.
+            assert rc == 1 and PROMPT not in out and "Not run" in out, (rc, out[-800:])
+            rc, out = run_in_terminal(environ, ["--fix", "A1"], "n")
+            assert rc == 1 and PROMPT not in out, (rc, out[-800:])
+            assert "Not run (not-offered)" in out, out[-800:]
+            lines = journal(home)
+            assert [ln["outcome"] for ln in lines] == ["refused:unknown-action",
+                                                       "refused:not-offered"], lines
+            assert all(ln["confirmed_by"] == "cli" for ln in lines), lines
         assert not os.path.exists(os.path.join(home, ".local", "state", "igorlm",
                                                "lmstudio-launch.json")), "nothing launched"
+
+
+# The prompt alone, in the real terminal: setup_actions' own y/N, which runs nothing.
+ASK = ("import sys\n"
+       "from igorlm import setup_actions\n"
+       "from igorlm.hostos import terminal\n"
+       "print('a person is here:', terminal.interactive(sys.stdin))\n"
+       "print('ANSWER: yes' if setup_actions._confirmed() else 'ANSWER: no')\n")
+
+
+def t_s15b_the_prompt_reads_its_answer_from_the_terminal():
+    """The y/N itself, on both systems: in a real terminal the CLI's gate
+    (hostos.terminal.interactive) says a person is there, the prompt is shown, and only `y`
+    or `yes` confirms. Nothing but the prompt runs here, so a `y` starts nothing."""
+    with Home() as home:
+        environ = _env(home)
+        for typed, want in (("n", "ANSWER: no"), ("y", "ANSWER: yes"), ("", "ANSWER: no"),
+                            ("yes", "ANSWER: yes"), ("maybe", "ANSWER: no")):
+            rc, out = terminal_fixture.run([sys.executable, "-c", ASK], env=environ, cwd=ROOT,
+                                           prompt=PROMPT, answer=typed)
+            assert rc == 0 and "a person is here: True" in out, (typed, rc, out[-600:])
+            assert PROMPT in out and want in out, (typed, out[-600:])
+        assert files_under(home) == [], files_under(home)
 
 
 def t_s15_fix_for_a_check_with_no_action_refuses_without_asking():
@@ -247,9 +303,9 @@ def t_s15_fix_for_a_check_with_no_action_refuses_without_asking():
         environ = managed_host(home)
         # Evaluator M4: never type "y" into the real CLI, so a regression that prompts here
         # cannot confirm the real launcher.
-        rc, out = run_in_pty(environ, ["--fix", "S2"], "n")
+        rc, out = run_in_terminal(environ, ["--fix", "S2"], "n")
         assert rc == 1 and PROMPT not in out, (rc, out[-800:])
-        rc, out = run_in_pty(environ, ["--fix", "A4"], "n")
+        rc, out = run_in_terminal(environ, ["--fix", "A4"], "n")
         assert rc == 1 and PROMPT not in out, (rc, out[-800:])
         outcomes = [ln["outcome"] for ln in journal(home)]
         assert outcomes == ["refused:unknown-action", "refused:unknown-action"], outcomes
@@ -263,7 +319,8 @@ def task22_igorlmctl_dispatches_setup():
     assert "  igorlmctl setup " in ctl_fixture.help_text(), "listed in --help"
     with Home() as home:
         r = subprocess.run(ctl_fixture.argv(ROOT, "setup", "--json", "--no-write"),
-                           env=_env(home), capture_output=True, text=True, timeout=120)
+                           env=_env(home), capture_output=True, text=True, encoding="utf-8",
+                           timeout=120)
         if hosttools.is_program(release_tree.venv_python(ROOT)):
             assert r.returncode == 1, (r.returncode, r.stderr[-400:])
             assert [c["id"] for c in json.loads(r.stdout)["checks"]] == WANT_IDS
@@ -273,12 +330,13 @@ def task22_igorlmctl_dispatches_setup():
         assert files_under(home) == []
 
 
-TESTS = [t_s13_an_empty_home_exits_1_with_the_linux_guidance_and_one_file,
+TESTS = [t_s13_an_empty_home_exits_1_with_this_systems_guidance_and_one_file,
          t_s13_json_is_the_same_checklist_and_no_write_writes_nothing,
          t_s13_summary_lists_only_what_wants_attention, d_s9_there_is_no_yes_and_fix_is_one_shape,
          task22_igorlmctl_dispatches_setup,
          t_s14_fix_without_a_terminal_refuses_and_runs_nothing,
-         t_s15_fix_under_a_pty_answered_n_runs_nothing_and_journals_declined,
+         t_s15_fix_in_a_terminal_answered_n_runs_nothing_and_journals_declined,
+         t_s15b_the_prompt_reads_its_answer_from_the_terminal,
          t_s15_fix_for_a_check_with_no_action_refuses_without_asking]
 
 if __name__ == "__main__":
