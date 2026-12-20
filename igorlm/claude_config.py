@@ -91,7 +91,8 @@ _TABLE_SEPARATOR = "|"
 # The marker text is load-bearing: every installed host already carries it. Never change it.
 # lib/doctrine.sh spells both out again for the bash callers that grep for them;
 # tests/test_claude_config.py pins the two spellings equal.
-BEGIN_MARK = "<!-- IGORLM:BEGIN (managed by install.sh — do not hand-edit between these markers) -->"
+BEGIN_MARK = ("<!-- IGORLM:BEGIN (managed by install.sh — do not hand-edit between these "
+              "markers) -->")
 END_MARK = "<!-- IGORLM:END -->"
 _BEGIN, _END = BEGIN_MARK.encode("utf-8"), END_MARK.encode("utf-8")
 # A heading line (any level, any letter case) naming the doctrine. A hand-pasted copy may
@@ -307,9 +308,9 @@ def hook_table(root):
     """The hooks IgorLM wires into Claude Code for the checkout at `root`, as Hook rows whose
     `command` is what this system registers (igorlm.hostos.scripts.command)."""
     def path(name):
-        return os.path.join(root, *GATES_SUBDIR, name)
+        return os.path.join(root, *GATES_SUBDIR, name) if name else None
     return [Hook(spec.event, spec.matcher,
-                 scripts.command(path(spec.program), path(spec.launcher) if spec.launcher else None),
+                 scripts.command(path(spec.program), path(spec.launcher)),
                  spec.name, spec.label, spec.timeout) for spec in HOOKS]
 
 

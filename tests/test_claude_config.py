@@ -71,7 +71,7 @@ FOREIGN_PRE = {"matcher": "Edit", "hooks": [{"type": "command", "command": "/x/l
                                              "timeout": 30}]}
 # A hook command as Windows users write them: a quoted program path with backslashes and a
 # space, and quoted arguments. It must come back from every edit exactly as it went in.
-WINDOWS_COMMAND = '"C:\\Program Files\\Tool Kit\\lint.exe" --config "D:\\my settings\\lint.json" \'x y\''
+WINDOWS_COMMAND = '"C:\\Program Files\\lint.exe" -c "D:\\my set\\l.json" \'x\''
 
 
 # ---- helpers ---------------------------------------------------------------------------------
@@ -332,7 +332,7 @@ FOREIGN_TEXT = """{
         "hooks": [
           {
             "type": "command",
-            "command": "\\"C:\\\\Program Files\\\\Tool Kit\\\\lint.exe\\" --config \\"D:\\\\my settings\\\\lint.json\\" 'x y'",
+            "command": "\\"C:\\\\Program Files\\\\lint.exe\\" -c \\"D:\\\\my set\\\\l.json\\" 'x'",
             "timeout": 2.50
           }
         ]
