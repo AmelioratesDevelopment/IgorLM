@@ -1,5 +1,6 @@
-"""The two troubles an atomic write meets, made for real, the same on Linux and on Windows:
-a directory that refuses new files, and another process that has the target open.
+"""Troubles a file operation meets, made for real, the same on Linux and on Windows: a
+directory that refuses new files, another process that has the target open, and a directory
+that cannot be read.
 
     with refusing(directory) as refused:     the directory lets nobody create a file in it
         ...                                  until the block ends (`refused` False: this
@@ -7,6 +8,9 @@ a directory that refuses new files, and another process that has the target open
     with reader(path, hold_s=0.3):           a child process holds `path` open for reading,
         ...                                  for `hold_s` seconds from now, as a slow reader
                                              of a state file does
+    with unlistable(directory) as closed:    the directory lets nobody list what is in it
+        ...                                  until the block ends (`closed` False: this user
+                                             cannot be kept out, see below)
 
 A directory that refuses files:
   Linux    mode 0500. Root writes anyway: `refused` is then False and the test says it could
@@ -15,6 +19,13 @@ A directory that refuses files:
            "add file" and "add subdirectory"), which is what a folder under another account,
            or one a policy locked, looks like. The read-only FLAG would not do: Windows
            ignores it on a directory. The entry is removed when the block ends.
+
+A directory that cannot be read:
+  Linux    mode 000. Root reads it anyway: `closed` is then False.
+  Windows  a deny entry for this user for "list folder" (`icacls /deny` of RD), which is what
+           another account's private folder looks like. chmod would not do: Windows keeps no
+           permission bits, so a mode 000 directory is listed as before. The entry is removed
+           when the block ends.
 
 A reader: Python opens a file without delete sharing on Windows, so while the child holds
 `path` a plain os.replace() onto it fails there with PermissionError (and never on Linux).
@@ -37,6 +48,7 @@ _HOLD = ("import sys, time\n"
          "print('held', flush=True)\n"
          "time.sleep(float(sys.argv[2]))\n")
 _ADD = "(WD,AD)"                       # icacls: on a directory, "add file" and "add subdirectory"
+_LIST = "(RD)"                         # icacls: on a directory, "list folder"
 
 
 def _icacls(directory, *args):
@@ -68,6 +80,33 @@ def refusing(directory):
         os.chmod(directory, 0o500)
     try:
         yield not _can_create(directory)
+    finally:
+        if WINDOWS:
+            _icacls(directory, "/remove:d", who)
+        else:
+            os.chmod(directory, mode)
+
+
+def _can_list(directory):
+    try:
+        os.listdir(directory)
+    except OSError:
+        return False
+    return True
+
+
+@contextlib.contextmanager
+def unlistable(directory):
+    """Make `directory` refuse to list its entries for the block. Yields whether it now
+    does."""
+    if WINDOWS:
+        who = "*" + hostprocs.me()
+        _icacls(directory, "/deny", who + ":" + _LIST)
+    else:
+        mode = stat.S_IMODE(os.stat(directory).st_mode)
+        os.chmod(directory, 0)
+    try:
+        yield not _can_list(directory)
     finally:
         if WINDOWS:
             _icacls(directory, "/remove:d", who)
