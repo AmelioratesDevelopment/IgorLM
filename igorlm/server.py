@@ -6274,7 +6274,7 @@ def _search_engines():
     ripgrep on PATH is preferred, as always; grep is the fallback (hosttools.find: on PATH,
     and on Windows the grep Git for Windows installs, which it leaves off PATH). grep is
     only looked for when there is no rg."""
-    rg = shutil.which("rg")
+    rg = hosttools.on_path("rg")        # PATH only, and a program the system can start
     return rg, (None if rg else hosttools.find("grep"))
 
 
@@ -6575,7 +6575,7 @@ DOXYGEN = "doxygen"
 def _clew_available() -> bool:
     """Is clew detected? The ONE check: clew_digest, clew_explore, search's enrichment
     and doctor all ask here."""
-    return bool(CLEW_MCP) and os.access(CLEW_MCP, os.X_OK)
+    return bool(CLEW_MCP) and hosttools.is_program(CLEW_MCP)
 
 
 def _clew_missing_reason() -> str:

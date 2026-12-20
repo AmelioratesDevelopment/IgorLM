@@ -72,7 +72,6 @@ from igorlm import server  # noqa: E402
 from igorlm import answer_signals as sig  # noqa: E402
 from igorlm import gate_journal as gj  # noqa: E402
 from igorlm.hostos import paths as hostpaths  # noqa: E402
-from igorlm.hostos import tools as hosttools  # noqa: E402
 
 shown = hostpaths.shown     # a path as locate prints it (the path itself on Linux)
 from igorlm import locate as loc  # noqa: E402
@@ -264,21 +263,20 @@ def it_a2_locate_then_the_read_gate_allows_the_cited_range_only():
     import gate_stubs                           # TM-A1
     sock, daemon = gate_stubs.start_stub_daemon()
     httpd, balancer = gate_stubs.start_stub_balancer()
-    shim = os.path.join(ROOT, "igorlm", "gates", "read_gate.sh")
+    hook = gate_stubs.hook_argv("read")         # the Read hook as settings.json registers it
     try:
         with isolated() as home:
             big = write(os.path.join(home, "repo", "big.c"), 1000)
             with scripted(f"{big}:100-240 the block"):
                 server.locate(paths=[big], question="where is the block?")
-            env = dict(os.environ, HOME=home, IGORLM_DAEMON_PORT=str(daemon),
-                       IGORLM_BALANCER_PORT=str(balancer))
+            env = gate_stubs.home_env(home, IGORLM_DAEMON_PORT=str(daemon),
+                                      IGORLM_BALANCER_PORT=str(balancer))
 
             def gate(offset, limit):
                 data = json.dumps({"session_id": "it", "tool_input": {
                     "file_path": big, "offset": offset, "limit": limit}})
-                return subprocess.run([hosttools.bash(), shim], input=data,
-                                      capture_output=True, text=True, env=env,
-                                      timeout=20).stdout
+                return subprocess.run(hook, input=data, capture_output=True, text=True,
+                                      env=env, timeout=20).stdout
             assert gate(98, 145) == "", "the cited range passes"
             assert '"deny"' in gate(400, 150), "an uncited range is denied"
     finally:

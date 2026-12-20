@@ -89,7 +89,7 @@ from igorlm.hostos import procs as hostprocs  # noqa: E402
 from igorlm.hostos import tools as hosttools  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from clew_install import installed_clew  # noqa: E402
+from clew_install import installed_clew_here  # noqa: E402
 import standin  # noqa: E402  (stand-in programs both systems can start)
 import unenclosed  # noqa: E402  (a temp directory that lies in no repository)
 
@@ -247,10 +247,13 @@ def t01e_one_function_decides_for_an_assigned_clew_mcp():
 
 
 def t01f_the_hand_written_checks_are_gone():
-    """FR-1: the three `os.access(CLEW_MCP, …)` sites became one."""
-    with open(server.__file__) as f:
+    """FR-1: the three `os.access(CLEW_MCP, …)` sites became one, and that one asks the
+    host layer (hosttools.is_program: os.access says "executable" of every file on
+    Windows)."""
+    with open(server.__file__, encoding="utf-8") as f:
         src = f.read()
-    assert src.count("os.access(CLEW_MCP") == 1, src.count("os.access(CLEW_MCP")
+    assert src.count("hosttools.is_program(CLEW_MCP)") == 1 and "os.access(CLEW_MCP" not in src, \
+        (src.count("hosttools.is_program(CLEW_MCP)"), src.count("os.access(CLEW_MCP"))
     assert src.count("clew-mcp not found at") == 1, src.count("clew-mcp not found at")
 
 
@@ -1991,9 +1994,9 @@ def buc_doctor_warns_about_an_older_clew_and_names_the_version():
     warning line with the upgrade command, the tested one none; no clew is today's one
     line, byte for byte."""
     with _sandbox() as d:
-        with _clew_mcp(installed_clew(d, "1.3.0")):
+        with _clew_mcp(installed_clew_here(d, "1.3.0")):
             old = server._doctor_clew_lines()
-        with _clew_mcp(installed_clew(d, "2.1.0")):
+        with _clew_mcp(installed_clew_here(d, "2.1.0")):
             new = server._doctor_clew_lines()
         with _clew_mcp(os.path.join(d, "no-clew-mcp")):
             absent = server._doctor_clew_lines()
@@ -2012,9 +2015,9 @@ def buc_clew_build_replies_carry_the_older_clew_warning():
     def body(reply):
         return reply.rsplit("\n[ms:", 1)[0]          # the call's own footer differs per call
     with _sandbox() as d, _ledger_in(d):
-        with _clew_mcp(installed_clew(d, "1.3.0")):
+        with _clew_mcp(installed_clew_here(d, "1.3.0")):
             old = body(_tool(target="some/relative"))
-        with _clew_mcp(installed_clew(d, "2.1.0")):
+        with _clew_mcp(installed_clew_here(d, "2.1.0")):
             new = body(_tool(target="some/relative"))
         with _clew_mcp(os.path.join(d, "no-clew-mcp")):
             absent = body(_tool(target="some/relative"))

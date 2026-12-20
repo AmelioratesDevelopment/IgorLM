@@ -3,16 +3,21 @@
 
 Not a stand-in: the production reader (clew_state.clew_version) reads these files exactly as
 it reads a pipx install. The script's shebang names `<venv>/bin/python`, which is never
-created, so nothing here is ever run. Stdlib only; imported by stdlib and venv suites alike.
+created, so nothing here is ever run. Stdlib and igorlm.hostos only; imported by stdlib and
+venv suites alike.
 
 installed_clew() is the Linux shape (a `#!` script in <venv>/bin). installed_clew_launcher()
 is the Windows shape: <venv>\\Scripts\\clew-mcp.exe, a console-script launcher laid out as
 pip writes one, with the dist-info under Lib\\site-packages. Both are plain files, read the
-same on either system.
+same on either system. installed_clew_here() is the shape of the system the suite runs on:
+the one whose clew-mcp that system takes for a program (hosttools.is_program), for a test
+in which the daemon must also DETECT the clew it reads the version of.
 """
 import io
 import os
 import zipfile
+
+from igorlm.hostos import WINDOWS      # the repo root is on sys.path of every suite
 
 SITE = "lib/python3.12/site-packages"
 
@@ -33,6 +38,13 @@ def installed_clew(parent, version, layout=SITE):
         with open(os.path.join(info, "METADATA"), "w") as f:
             f.write(f"Metadata-Version: 2.1\nName: clew-trace\nVersion: {version}\n\nbody\n")
     return exe
+
+
+def installed_clew_here(parent, version):
+    """A clew-trace install of `version` under `parent` in the shape this system has one
+    (installed_clew on Linux, installed_clew_launcher on Windows). Returns the clew-mcp
+    path: a file this system takes for a program, though it is never started."""
+    return (installed_clew_launcher if WINDOWS else installed_clew)(parent, version)
 
 
 def installed_clew_launcher(parent, version):
