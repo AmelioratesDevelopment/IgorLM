@@ -1,50 +1,56 @@
 # shellcheck shell=bash
 #
-# lib/doctrine.sh — the ONE definition of the IgorLM doctrine block in ~/.claude/CLAUDE.md.
+# lib/doctrine.sh — how bash reaches the ONE definition of the IgorLM doctrine block in
+# ~/.claude/CLAUDE.md: igorlm/claude_config.py.
 #
 # SOURCED, never executed: install.sh step 11 manages the block, and `igorlmctl update`
 # reports on it, letting the installer refresh it only when it is a stale, well-formed
 # managed block (otherwise update passes --no-doctrine). Both need the same markers and
 # the same idea of what counts as "the doctrine is already there"; two copies of that drift,
-# and a drifted copy is how a host ends up with the doctrine twice.
+# and a drifted copy is how a host ends up with the doctrine twice. So the classification
+# lives in igorlm/claude_config.py, which igorlm/integration.py imports directly; every
+# function here runs that file's CLI and adds nothing. Needs the system Python (3.11 or newer).
 #
 # The doctrine is recognized two ways:
 #   managed   — between BEGIN_MARK and END_MARK, written by install.sh, safe to rewrite.
-#   unmarked  — a hand-pasted copy, found by its heading (DOCTRINE_SIGNATURE) OUTSIDE the
-#               markers. It has no reliable end boundary, so it is never rewritten — the
-#               operator is told how to remove it instead.
+#   unmarked  — a hand-pasted copy, found by its heading OUTSIDE the markers. It has no
+#               reliable end boundary, so it is never rewritten — the operator is told how
+#               to remove it instead.
 #
 # Defines no behaviour on load; every name is a constant or a function.
 
 # The marker text is load-bearing: every installed host already carries it. Never change it.
+# Spelled out here for the callers that grep for the marker lines themselves (`igorlmctl
+# update`); igorlm/claude_config.py holds the same two, and tests/test_claude_config.py pins
+# them equal.
 BEGIN_MARK="<!-- IGORLM:BEGIN (managed by install.sh — do not hand-edit between these markers) -->"
 END_MARK="<!-- IGORLM:END -->"
-# A heading line (any level, any case) naming the doctrine. A hand-pasted copy may spell the
-# name in another case than the source does, hence case-insensitive. Headings only, so the
-# phrase in running prose is not a match.
-DOCTRINE_SIGNATURE='^#{1,6}[[:space:]]+prefer igorlm for token-heavy work'
+
+# _claude_config ARGS... — igorlm/claude_config.py of the checkout this file lies in, on the
+# system Python: python3, or python where that is its name (Windows, where Git for Windows'
+# bash hands each path argument over in Windows form). The same lines stand in
+# lib/hooks.sh, which is sourced without this file; tests/test_claude_config.py pins the two
+# copies equal.
+_CLAUDE_CONFIG_LIB=${BASH_SOURCE[0]}
+case $_CLAUDE_CONFIG_LIB in /* | [A-Za-z]:[/\\]*) ;; *) _CLAUDE_CONFIG_LIB=$PWD/$_CLAUDE_CONFIG_LIB ;; esac
+_claude_config() {
+    local py=python3
+    command -v python3 >/dev/null 2>&1 || py=python
+    command -v "$py" >/dev/null 2>&1 || { echo "IgorLM: python3 is not on PATH, and lib/hooks.sh and lib/doctrine.sh run igorlm/claude_config.py on it" >&2; return 127; }
+    "$py" "${_CLAUDE_CONFIG_LIB%[/\\]*}/../igorlm/claude_config.py" "$@"
+}
 
 # doctrine_block SRC — the managed block exactly as install.sh writes it.
-doctrine_block() {
-    printf '%s\n' "$BEGIN_MARK"
-    cat "$1"
-    printf '%s\n' "$END_MARK"
-}
+doctrine_block() { _claude_config doctrine-block "$1"; }
 
 # doctrine_marked DOC — the managed block(s) in DOC, markers included.
-doctrine_marked() {
-    awk -v b="$BEGIN_MARK" -v e="$END_MARK" '$0==b{f=1} f{print} $0==e{f=0}' "$1"
-}
+doctrine_marked() { _claude_config doctrine-marked "$1"; }
 
 # doctrine_unmarked DOC — DOC with the managed block(s) removed.
-doctrine_unmarked() {
-    awk -v b="$BEGIN_MARK" -v e="$END_MARK" '$0==b{skip=1} !skip{print} $0==e{skip=0}' "$1"
-}
+doctrine_unmarked() { _claude_config doctrine-unmarked "$1"; }
 
 # doctrine_block_current DOC SRC — true when DOC's managed block is exactly SRC's.
-doctrine_block_current() {
-    [ "$(doctrine_marked "$1")" = "$(doctrine_block "$2")" ]
-}
+doctrine_block_current() { _claude_config doctrine-block-current "$1" "$2"; }
 
 # doctrine_state DOC SRC — prints exactly one of:
 #   absent           DOC does not exist
@@ -53,31 +59,8 @@ doctrine_block_current() {
 #   managed-current  the managed block, identical to SRC
 #   managed-stale    the managed block, older than SRC
 #   duplicate        the managed block AND an unmarked copy outside it
-doctrine_state() {
-    local doc="$1" src="$2" loose
-    [ -f "$doc" ] || { echo absent; return 0; }
-    # grep -c, not -q: -q stops reading at the first match, which can SIGPIPE awk and, under
-    # the callers' pipefail, turn a match into a failure on a large file.
-    loose=$(doctrine_unmarked "$doc" | grep -Eic -- "$DOCTRINE_SIGNATURE")
-    if ! grep -qF -- "$BEGIN_MARK" "$doc"; then
-        if [ "${loose:-0}" -gt 0 ]; then echo unmanaged; else echo none; fi
-    elif [ "${loose:-0}" -gt 0 ]; then
-        echo duplicate
-    elif doctrine_block_current "$doc" "$src"; then
-        echo managed-current
-    else
-        echo managed-stale
-    fi
-}
+doctrine_state() { _claude_config doctrine-state "$1" "$2"; }
 
 # doctrine_advice STATE DOC — the one-line remediation for a state that needs the operator;
 # prints nothing (and fails) for a state that does not.
-doctrine_advice() {
-    local heading='"Prefer IgorLM for token-heavy work"'
-    case "$1" in
-        unmanaged) echo "doctrine unmanaged: $2 has an unmarked $heading section, and install will not add a second copy beside it — back up $2, delete that old section by hand, then re-run: igorlmctl install" ;;
-        duplicate) echo "doctrine duplicate: $2 has the managed block AND an unmarked $heading copy outside the IGORLM markers — back up $2, delete the unmarked copy by hand (keep the marked block), then run: igorlmctl install" ;;
-        managed-stale) echo "doctrine stale: the managed block in $2 is older than this checkout's docs/claude-instructions.md — refresh it with: igorlmctl install" ;;
-        *) return 1 ;;
-    esac
-}
+doctrine_advice() { _claude_config doctrine-advice "$1" "$2"; }
