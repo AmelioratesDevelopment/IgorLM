@@ -48,10 +48,13 @@ the same promises on both systems by each system's own means:
 
 Who may WRITE the lease is the directory's matter. Linux: `igorlm/` (0755) under the user's
 runtime directory, which the system makes 0700; the file is 0644. Windows has no mode bits
-(FILE_MODE and DIR_MODE do nothing there): the default directory is IgorLM's state directory
-under the user profile, whose access list admits the user, SYSTEM and administrators, and
-what is created there inherits it. A configured `file` elsewhere is as private as the
-directory it names, on both systems. Linux's runtime directory is in memory, so a reboot
+(FILE_MODE and DIR_MODE do nothing there), and IgorLM sets no access rule of its own: the
+system gives what IgorLM creates the access list of the directory above (marked as inherited
+or copied from it, as that system does) and its creator as owner, which is the user, or the
+Administrators group when IgorLM runs elevated (owner_problem() accepts both). The default
+directory is IgorLM's state directory under the user profile, whose list admits the user,
+SYSTEM and administrators. A configured `file` elsewhere is as private as the directory it
+names, on both systems. Linux's runtime directory is in memory, so a reboot
 removes the lease; on Windows the file is on disk and a reboot leaves it: what remains is an
 expired lease (stale to a watchdog, "not written since ..." on IgorLM's own surfaces) until
 the daemon's next start writes a new one, and never a lease in charge past its own expiry.
@@ -194,8 +197,8 @@ def lease_path(cfg: lmstudio_owner.LeaseConfig, env: Mapping[str, str], uid: Any
     if cfg.file:
         return cfg.file
     runtime = env.get("XDG_RUNTIME_DIR") or ""
-    if not os.path.isabs(runtime):
-        runtime = hostpaths.runtime_dir(uid, env)
+    if not hostpaths.absolute(runtime):      # the one rule, whatever the Python: on Windows a
+        runtime = hostpaths.runtime_dir(uid, env)    # path with no drive is not absolute
     return os.path.join(runtime, DIR_NAME, FILE_NAME)
 
 
@@ -380,6 +383,27 @@ def _ack_problem(doc: object, now: float) -> str:
     return ""
 
 
+def owner_problem(owner: Any, uid: Any) -> str:
+    """Why a file that `owner` owns may not be read as a lease or an ack by the user `uid`,
+    or "" when it may (FR-K27). Both are identities as the host layer gives them (a uid on
+    Linux, a SID on Windows; `owner` None: it could not be read). The file must belong to
+    `uid` or to the system's administrator: root on Linux; on Windows the Administrators
+    group, SYSTEM or TrustedInstaller.
+
+    On Windows a person's own files have one of two owners, and both pass for that person:
+    their own identity, or, when the program that made the file ran elevated (an
+    administrator's prompt, or an administrator with UAC off), the Administrators group. So
+    an IgorLM that runs elevated reads the lease it wrote, an IgorLM that does not reads a
+    file the same person wrote elevated, and either reads what a service wrote. As on Linux
+    with root, a file an administrator made passes for every user. Pure."""
+    if owner is None:
+        return "its owner could not be read"
+    if owner == uid or hostpaths.administrator(owner):
+        return ""
+    return (f"owned by {hostpaths.owner_text(owner)}, not by {hostpaths.owner_text(uid)} or "
+            "the system's administrator")
+
+
 def _read_capped(path: str, uid: Any) -> bytes:
     """The bytes of a regular file at `path`, not through a link, owned by the system's
     administrator (root) or by the user `uid` (an identity as hostprocs.me() gives it), of at
@@ -393,12 +417,9 @@ def _read_capped(path: str, uid: Any) -> bytes:
     with os.fdopen(hostpaths.open_nofollow(path), "rb") as f:
         if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
             raise LeaseError("not a regular file")
-        owner = hostpaths.opened_owner(f.fileno())
-        if owner is None:
-            raise LeaseError("its owner could not be read")
-        if owner != uid and not hostpaths.administrator(owner):
-            raise LeaseError(f"owned by {hostpaths.owner_text(owner)}, not by "
-                             f"{hostpaths.owner_text(uid)} or the system's administrator")
+        refused = owner_problem(hostpaths.opened_owner(f.fileno()), uid)
+        if refused:
+            raise LeaseError(refused)
         raw = f.read(DOC_MAX + 1)
     if len(raw) > DOC_MAX:
         raise LeaseError(f"larger than {DOC_MAX} bytes")
