@@ -26,8 +26,9 @@ The Update and Roll back RUNS (a transient unit that stops and starts the servic
 manual half on the laptop: starting one here would stop the host's live IgorLM.
 
 MOCKING (RULE 5): none. A real scratch release install, a real loopback static channel
-(StaticServer) with real signatures; the Dashboard is built with the real systemd control port
-and only routes that never call systemctl, or call it read-only (managed()), are exercised.
+(StaticServer) with real signatures; the Dashboard is built with the real service-control port
+and only routes that never call the service manager, or call it read-only (managed()), are
+exercised, with the units named IgorLM-test-... so that even the read is of nobody's units.
 
 Run: <venv>/bin/python tests/test_release_dashboard.py
 """
@@ -51,6 +52,12 @@ from igorlm import dashboard_api, perf_job, update_source  # noqa: E402
 from igorlm.hostos import files as hostfiles  # noqa: E402
 from igorlm.release import (channel, health, layout, service_ops, state, tree,  # noqa: E402
                               updater, verify)
+
+# The Dashboard below is built with the real service-control port. Every route exercised
+# refuses before it would act, and the one read it makes (is this process the daemon unit's?)
+# is of units that are nobody's: never the IgorLM that may be installed on this machine.
+os.environ["IGORLM_DAEMON_UNIT"] = f"IgorLM-test-p{os.getpid()}-daemon.service"
+os.environ["IGORLM_BALANCER_UNIT"] = f"IgorLM-test-p{os.getpid()}-balancer.service"
 
 KEY = MinisignKey()
 RING = verify.keyring([KEY.public_text()])
@@ -92,7 +99,7 @@ class Install:
 @contextlib.contextmanager
 def install():
     with tempfile.TemporaryDirectory() as tmp:
-        i = Install(tmp)
+        i = Install(os.path.realpath(tmp))        # the spelling the release source resolves to
         try:
             yield i
         finally:

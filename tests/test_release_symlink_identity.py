@@ -56,7 +56,7 @@ import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_fixture as fx  # noqa: E402
-from release_install_fixture import ROOT, release_app, release_tree  # noqa: E402
+from release_install_fixture import ROOT, home_vars, release_app, release_tree  # noqa: E402
 
 sys.path.insert(0, ROOT)
 from igorlm import dashboard_api  # noqa: E402
@@ -104,7 +104,7 @@ def run_probe(tmp: str, cwd: str, *, path_first: str | None = None,
     spelled as given (a script started through `<app>/current`, as the units start the daemon).
     """
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "IGORLM_"))}
-    env.update(HOME=os.path.join(tmp, "home"), PYTHONDONTWRITEBYTECODE="1",
+    env.update(home_vars(os.path.join(tmp, "home")), PYTHONDONTWRITEBYTECODE="1",
                PYTHONPATH=os.pathsep.join(p for p in (path_first, probe_dir(tmp)) if p))
     args = [sys.executable, "-m", "identity_probe", BASE]
     if shows is not None:

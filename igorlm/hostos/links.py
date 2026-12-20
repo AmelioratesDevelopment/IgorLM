@@ -148,9 +148,12 @@ if WINDOWS:
         docstring). `relative` changes nothing here: a junction's target is absolute.
         Raises OSError (NotADirectoryError when `target` is no directory; a real directory
         where the link goes is left alone)."""
-        target = os.path.abspath(target)
         if not os.path.isdir(target):
-            raise NotADirectoryError(f"{target} is not a directory")
+            raise NotADirectoryError(f"{os.path.abspath(target)} is not a directory")
+        # The directory's own full name, not the caller's spelling of it: a junction keeps
+        # the text it is given, and a short name in it (PROGRA~1; a hosted runner's temp
+        # folder is spelled that way) stops naming the directory when short names go.
+        target = os.path.realpath(target)
         if _is_junction(link):
             remove(link + NEW_SUFFIX)          # what an earlier, interrupted call may have left
             deadline = time.monotonic() + RETARGET_WAIT_S
