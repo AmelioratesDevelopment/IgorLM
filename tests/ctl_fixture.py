@@ -65,7 +65,7 @@ LAUNCHERS = (os.path.join("bin", "igorlmctl"), os.path.join("bin", "igorlmctl.cm
 # igorlm/ctl.py and every module it imports itself (the verbs that start another program,
 # such as `models` or `performance`, need that program's modules besides: deploy(tree, ...)).
 MODULES = ("__init__.py", "ctl.py", "ctl_link.py", "checkout.py", "desktop_rule.py",
-           "update_result.py", "service_control.py", "version.py", "credit.py",
+           "legacy_tray.py", "update_result.py", "service_control.py", "version.py", "credit.py",
            "hostos", os.path.join("release", "__init__.py"),
            os.path.join("release", "layout.py"), os.path.join("release", "state.py"),
            os.path.join("release", "tree.py"), os.path.join("release", "atomic.py"),
