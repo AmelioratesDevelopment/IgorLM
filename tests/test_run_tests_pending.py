@@ -163,7 +163,25 @@ def t10_an_annotation_without_failing_cases_shows_the_end_of_the_output():
     assert run_all.annotation("test_silent", "", 3).endswith("::exit 3, no output")
 
 
-TESTS = [t09_a_failed_suite_is_annotated_on_github_actions_only,
+def t11_a_case_whose_message_runs_over_several_lines_shows_its_last_line_too():
+    """An assertion that prints a whole usage text puts the fact on its last line: the
+    annotation names the case and that line, and a later passing case ends the message."""
+    out = ("PASS a\n"
+           "FAIL b: AssertionError: usage: tool [-h]\n"
+           "            [--more]\n"
+           "tool: error: the fact\n"
+           "PASS c\n"
+           "this line belongs to no failing case\n"
+           "FAIL d: boom\n"
+           "2/4 passed\n")
+    assert run_all.failing_cases([ln.strip() for ln in out.splitlines()]) == [
+        "FAIL b: AssertionError: usage: tool [-h] [...] tool: error: the fact", "FAIL d: boom"]
+    note = run_all.annotation("test_x", out, 1)
+    assert note.endswith("tool: error: the fact%0AFAIL d: boom"), note
+
+
+TESTS = [t11_a_case_whose_message_runs_over_several_lines_shows_its_last_line_too,
+         t09_a_failed_suite_is_annotated_on_github_actions_only,
          t10_an_annotation_without_failing_cases_shows_the_end_of_the_output,
          t01_the_list_is_read_on_windows_only, t02_no_list_means_nothing_is_pending,
          t03_a_listed_name_that_is_no_suite_is_a_configuration_error,

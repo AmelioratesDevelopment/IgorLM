@@ -25,6 +25,9 @@ concurrency:
 # legacy code page); a no-op on Linux.
 env:
   PYTHONUTF8: "1"
+  # A hosted machine's cores are about half as fast as a workstation's: the one suite with a
+  # CPU-time budget (tests/test_bench_compare.py) reads this factor.
+  IGORLM_TEST_CPU_SCALE: "2"
 
 jobs:
   suite:

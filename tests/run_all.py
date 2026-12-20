@@ -202,14 +202,30 @@ def pending_suites(tests_dir: Path, system: str, suites: list[str]) -> frozenset
     return frozenset(names)
 
 
+def failing_cases(lines: list[str]) -> list[str]:
+    """One entry per failing case in a suite's output: its FAIL or ERROR line, and when the
+    case's message runs over several lines (an assertion that shows a whole usage text) also
+    the message's last line, which is usually the fact."""
+    blocks: list[list[str]] = []
+    current: list[str] | None = None
+    for ln in lines:
+        if ln.startswith(("FAIL", "ERROR")):
+            current = [ln]
+            blocks.append(current)
+        elif ln.startswith("PASS") or ln.endswith(" passed"):
+            current = None
+        elif current is not None and ln:
+            current.append(ln)
+    return [b[0] if len(b) == 1 else f"{b[0]} [...] {b[-1]}" for b in blocks]
+
+
 def annotation(suite: str, output: str, code: int) -> str:
     """The GitHub Actions error annotation for a failed suite: its first failing cases (the
     lines starting FAIL or ERROR), else the end of its output. A run's log needs a signed-in
     reader; its annotations do not, so this is how a failure is read from outside."""
     lines = [ln.strip() for ln in output.splitlines()]
-    cases = [ln for ln in lines if ln.startswith(("FAIL", "ERROR"))] or [ln for ln in lines if ln]
-    shown = cases[:ANNOTATION_LINES] if cases[:1] and cases[0].startswith(("FAIL", "ERROR")) \
-        else cases[-ANNOTATION_LINES:]
+    cases = failing_cases(lines)
+    shown = cases[:ANNOTATION_LINES] if cases else [ln for ln in lines if ln][-ANNOTATION_LINES:]
     text = "\n".join(ln if len(ln) <= 320 else f"{ln[:150]} ... {ln[-160:]}" for ln in shown) \
         or f"exit {code}, no output"
     escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")

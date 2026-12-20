@@ -1,5 +1,7 @@
 # Machine-local Claude Code settings — never shipped, never committed
 .claude/settings.local.json
+# Claude Code's own worktrees for parallel work in this checkout
+.claude/worktrees/
 
 # Editor noise
 .vscode/
