@@ -139,12 +139,14 @@ def t25_the_git_command_is_unchanged():
 def t25_the_release_command_runs_the_resolved_version():
     with tempfile.TemporaryDirectory() as tmp:
         app = os.path.join(tmp, "app")
-        vdir = os.path.join(app, "versions", "0.9.3")
-        os.makedirs(os.path.join(vdir, ".venv", "bin"))
-        os.symlink(os.path.join("versions", "0.9.3"), os.path.join(app, "current"))
+        from igorlm.release import layout, tree
+        lay = layout.Layout(app)
+        vdir = lay.version_dir("0.9.3")
+        os.makedirs(os.path.dirname(tree.venv_python(vdir)))
+        layout._make_link(lay, "0.9.3", lay.current)     # the layout's own link, incomplete tree
         upd = uj.release_command(app, "update")
-        assert upd[0] == os.path.join(vdir, ".venv", "bin", "python"), upd
-        assert "/current" not in " ".join(upd), upd
+        assert upd[0] == tree.venv_python(vdir), upd     # versions/<v>'s own interpreter
+        assert layout.CURRENT not in " ".join(upd), upd  # nothing goes through `current`
         assert upd[-1] == "update" and re.search(r"0\.9\.3", upd[3]), upd
         back = uj.release_command(app, "rollback", restore_state=True)
         assert back[-2:] == ["rollback", "--restore-state"], back

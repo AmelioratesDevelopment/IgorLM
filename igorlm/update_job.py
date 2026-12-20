@@ -358,7 +358,10 @@ def write_record(state_dir: str | None, record: Mapping) -> None:
 
 
 def read_log(state_dir: str | None = None) -> str:
-    """The log's last LOG_READ_BYTES (from a line start), or "" when there is none."""
+    """The log's last LOG_READ_BYTES (from a line start), or "" when there is none. Every line
+    ends with "\n" in the text returned, however the file ends them: a program whose output
+    goes to a file ends its lines "\r\n" on Windows, and the outcome is read from whole lines
+    (update_result's patterns end at the line's end)."""
     try:
         with open(log_path(state_dir), "rb") as f:
             size = f.seek(0, os.SEEK_END)
@@ -368,7 +371,7 @@ def read_log(state_dir: str | None = None) -> str:
         return ""
     if len(data) == LOG_READ_BYTES and size > LOG_READ_BYTES:
         data = data[data.find(b"\n") + 1:] if b"\n" in data else b""
-    return data.decode("utf-8", errors="replace")
+    return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
 
 
 def _start_log(state_dir: str | None, unit: str, argv: list[str], now: float) -> None:

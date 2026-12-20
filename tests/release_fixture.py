@@ -56,6 +56,23 @@ class MinisignKey:
                 + base64.b64encode(global_sig) + b"\n")
 
 
+def symlink(target: str, link: str) -> None:
+    """Make the symbolic link `link` to `target`, for a case about what the code under test does
+    WITH a symbolic link (refuses it, never follows it). Windows lets an account make one only
+    with a privilege (developer mode, or an elevated process: error 1314 otherwise); there the
+    case is skipped, saying so, and the rule is still run on Linux and by every Windows account
+    that has the privilege (the hosted runners do). A link the product itself makes is never
+    made with this: that is igorlm/hostos/links.py."""
+    try:
+        os.symlink(target, link)
+    except OSError as e:
+        if os.name == "nt" and getattr(e, "winerror", None) == 1314:
+            from bench_fixture import Skip
+            raise Skip("this Windows account may not create symbolic links (no developer mode); "
+                       "the case runs on Linux and on Windows accounts that may") from e
+        raise
+
+
 def git(repo: str, *args: str) -> str:
     """Run git in `repo` with a throwaway identity and no user config; stdout stripped."""
     return subprocess.run(["git", *args], cwd=repo, env=GIT_ENV, check=True,

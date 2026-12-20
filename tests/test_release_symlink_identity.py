@@ -4,7 +4,10 @@
 On a release install the units, the launcher entry and the daemon name `<app>/current`, while a
 process started with `cd <app>/current && python3 -m ...` (what `igorlmctl open` does) sees its
 own files under the physical `<app>/versions/<v>`: Python puts `os.getcwd()` on sys.path, and
-the kernel resolves it. These tests build real `app/{versions/<v>, current -> versions/<v>}`
+the Linux kernel resolves it. (Windows keeps a working directory as it was spelled, so there
+the same process sees `<app>/current`; the physical spelling is what a process started in
+`versions/<v>` sees, on both systems, and RT-01 starts one each way.)
+These tests build real `app/{versions/<v>, current -> versions/<v>}`
 layouts (release_install_fixture.release_app: a real copy of the shipped runtime files) and ask
 real interpreter subprocesses, started exactly that way, who they are.
 
@@ -37,8 +40,8 @@ it on 2026-11-24 (the plan's Mocking Decisions: the laptop M-A1 run on 0.9.2 is 
 proof).
 
 No double of anything: the probe below is a driver run with `python3 -m`, every layout is real
-directories and symlinks, and the "systemctl show" text is the unit file the tree ships, rendered
-and laid out as systemd prints it. Nothing runs systemctl, opens a port or touches $HOME.
+directories and links (igorlm/hostos/links.py: a symlink, a junction on Windows), and the
+"systemctl show" text is the unit file the tree ships, rendered and laid out as systemd prints it. Nothing runs systemctl, opens a port or touches $HOME.
 
 Run: python3 tests/test_release_symlink_identity.py
 """
@@ -60,6 +63,8 @@ from igorlm import dashboard_api  # noqa: E402
 from igorlm import launch  # noqa: E402
 from igorlm import service_control as sc  # noqa: E402
 from igorlm import update_source  # noqa: E402
+from igorlm.hostos import WINDOWS  # noqa: E402
+from igorlm.hostos import links as hostlinks  # noqa: E402
 from igorlm.release import layout  # noqa: E402
 
 BASE = "http://127.0.0.1:9"                      # only formatted into a URL, never contacted
@@ -150,11 +155,18 @@ def rt01_rt04_rt05_the_launcher_and_the_daemon_name_current_however_started():
         current = release_app(os.path.join(tmp, "app"), "0.9.0")
         canonical = os.path.join(os.path.realpath(os.path.join(tmp, "app")), "current")
         physical = os.path.realpath(current)
-        # cwd <app>/current with python3 -m: Python imports the tree by its physical path
+        # cwd <app>/current with python3 -m: on Linux Python imports the tree by its physical
+        # path (the kernel resolved the working directory), on Windows by the spelling given.
+        # A process started in versions/<v> imports it by the physical path on both.
         by_cwd = run_probe(tmp, current)
-        assert by_cwd["launch_file"].startswith(physical + os.sep), by_cwd   # the precondition
-        assert by_cwd["repo_root"] == canonical, by_cwd                          # RT-01
-        assert by_cwd["catalog_repo"] == canonical, by_cwd                       # RT-04 (b)
+        by_physical = run_probe(tmp, physical)
+        assert by_physical["launch_file"].startswith(physical + os.sep), by_physical
+        if not WINDOWS:
+            assert by_cwd["launch_file"].startswith(physical + os.sep), by_cwd   # the precondition
+        for seen in (by_cwd, by_physical):
+            assert seen["repo_root"] == canonical, seen                          # RT-01
+            assert seen["catalog_repo"] == canonical, seen                       # RT-04 (b)
+        assert by_physical["page_url"] == by_cwd["page_url"], (by_physical, by_cwd)
         # the script path through <app>/current (how the unit starts the daemon)
         by_path = run_probe(tmp, tmp, path_first=current)
         assert by_path["catalog_repo"] == canonical, by_path                     # RT-04 (a)
@@ -207,7 +219,10 @@ def rt06_ec2_a_launcher_of_a_version_that_is_not_current_calls_the_units_foreign
         assert out["repo_root"] == os.path.realpath(old), out
         assert kinds(out["actions"]) == [("foreign-unit", BALANCER), ("foreign-unit", DAEMON)], \
             out["actions"]
-        fix = os.path.join(os.path.realpath(app), "current", "install.sh") + " --refresh --force"
+        # the release's own installer through <app>/current (launch.install_fix words it for
+        # this system; tests/test_launch.py fr15 owns the wording)
+        fix = launch.install_fix(os.path.join(os.path.realpath(app), "current"))
+        assert "current" in fix and fix.endswith(" --refresh --force"), fix
         assert all(a[3].endswith("run: " + fix) for a in out["actions"]), out["actions"]
         assert out["actions"][1][2] is True                # fatal: the daemon is silent
         assert all("not this install (" in a[3] for a in out["actions"]), out["actions"]   # L7
@@ -218,7 +233,7 @@ def rt07_ec3_the_app_reached_through_a_symlinked_parent_is_one_tree():
         real_parent = os.path.join(tmp, "real")
         current = release_app(os.path.join(real_parent, "app"), "0.9.0")
         via = os.path.join(tmp, "via")
-        os.symlink(real_parent, via)
+        hostlinks.directory(real_parent, via)
         unresolved = os.path.join(via, "app", "current")   # how the units were written
         out = run_probe(tmp, current, shows=shows_for(current, unresolved))
         assert out["repo_root"] == os.path.join(os.path.realpath(real_parent), "app", "current")

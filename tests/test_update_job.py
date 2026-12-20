@@ -26,7 +26,9 @@ Pinned:
   * the record and the log live in the state directory, so a daemon started after the update
     restarted IgorLM reads the same run; a final outcome is kept in the record, so a settled
     run is never asked about again; an unknown or malformed unit name in the record is never
-    passed to systemctl.
+    passed to systemctl,
+  * a log whose lines end "\\r\\n" (what a program writing to a file produces on Windows, so
+    what update.log holds there) is judged exactly as one whose lines end "\\n".
 
 bug_update_fetch_failure: do_update's "fetch FAILED:" line is pinned to FETCH_FAIL_MARK (RT-7),
 and the real `igorlmctl update` output of a run whose fetch failed, run on a throwaway checkout
@@ -61,6 +63,12 @@ except ImportError as _exc:                # the red phase: every test fails on 
 
 SAFE = tempfile.mkdtemp(prefix="igorlm-update-job-test-")
 REPO = "/home/u/IgorLM"
+USER_HOME = "/home/u"
+
+
+def path_of(*entries):
+    """A PATH value holding `entries`, as this system writes one."""
+    return os.pathsep.join(entries)
 UNIT = "igorlm-update-20261119-101500"
 
 # do_update's own lines (bin/igorlmctl), with the `git status --short` lines recorded from a
@@ -118,6 +126,13 @@ def status(state="active", loaded=True, result="success", exit_status=0, error=N
 
 NOT_FOUND = status(state="inactive", loaded=False, result="success", exit_status=0)
 UNREADABLE = sc.TransientStatus(unit=UNIT + ".service", error="Failed to connect to bus")
+
+
+def write_log(d, text, newline="\n"):
+    """Stage update.log holding `text` as UTF-8 (the updaters' encoding), its lines ended by
+    `newline`."""
+    with open(uj.log_path(d), "w", encoding="utf-8", newline=newline) as f:
+        f.write(text)
 
 
 def record(started=None):
@@ -240,10 +255,12 @@ def the_unit_name_and_the_command():
     assert uj.command(REPO, True) == [ctl_fixture.launcher(REPO), "update", "--stash"]
     assert os.path.basename(ctl_fixture.launcher(REPO)) in ("igorlmctl", "igorlmctl.cmd")
     assert f"RuntimeMaxSec={uj.LIMIT_S}" in uj.properties(), uj.properties()
-    env = uj.environment(path="/usr/bin:/bin", home="/home/u")
-    assert env == {"PATH": "/home/u/.local/bin:/usr/bin:/bin", **uj.no_prompt()}, env
-    assert uj.environment(path="/home/u/.local/bin:/usr/bin", home="/home/u")["PATH"] == \
-        "/home/u/.local/bin:/usr/bin", "already on PATH: not added twice"
+    # PATH in this system's own form (os.pathsep between entries, os.sep inside one)
+    local_bin = os.path.join(USER_HOME, ".local", "bin")
+    env = uj.environment(path=path_of("/usr/bin", "/bin"), home=USER_HOME)
+    assert env == {"PATH": path_of(local_bin, "/usr/bin", "/bin"), **uj.no_prompt()}, env
+    assert uj.environment(path=path_of(local_bin, "/usr/bin"), home=USER_HOME)["PATH"] == \
+        path_of(local_bin, "/usr/bin"), "already on PATH: not added twice"
 
 
 # ---- the SSH agent and the fetch note (pure) -------------------------------------------------
@@ -256,9 +273,9 @@ def the_ssh_agent_comes_from_the_user_manager_else_the_daemon():
         {"SSH_AUTH_SOCK": "/a", "SSH_AGENT_PID": "9"}
     assert uj.ssh_environment({"SSH_AGENT_PID": "9"}, {}) == {}, "a pid with no socket is none"
     assert uj.ssh_environment({"SSH_AUTH_SOCK": ""}, {}) == {}
-    env = uj.environment(path="/usr/bin", home="/home/u", ssh={"SSH_AUTH_SOCK": "/a"})
-    assert env == {"PATH": "/home/u/.local/bin:/usr/bin", "SSH_AUTH_SOCK": "/a",
-                   **uj.no_prompt()}, env
+    env = uj.environment(path="/usr/bin", home=USER_HOME, ssh={"SSH_AUTH_SOCK": "/a"})
+    assert env == {"PATH": path_of(os.path.join(USER_HOME, ".local", "bin"), "/usr/bin"),
+                   "SSH_AUTH_SOCK": "/a", **uj.no_prompt()}, env
 
 
 def nothing_the_fetch_runs_can_prompt():
@@ -306,8 +323,7 @@ def the_record_and_the_log_are_in_the_state_dir_and_a_final_outcome_is_kept():
     uj.write_record(d, rec)
     assert uj.read_record(d) == rec
     assert uj.ask_about(rec) == UNIT + ".service", "an unsettled run is asked about"
-    with open(uj.log_path(d), "w") as f:
-        f.write(DONE_OUTPUT)
+    write_log(d, DONE_OUTPUT)
     assert uj.read_log(d) == DONE_OUTPUT
     assert uj.current(rec, NOT_FOUND, uj.read_log(d), time.time()) == uj.DONE
     final = uj.settled(rec, uj.DONE)
@@ -337,11 +353,46 @@ def a_bad_record_is_never_passed_to_systemctl():
 
 def the_log_read_is_bounded():
     d = tempfile.mkdtemp(prefix="state-", dir=SAFE)
-    with open(uj.log_path(d), "w") as f:
-        f.write("x" * (uj.LOG_READ_BYTES * 3) + "\n" + DONE_OUTPUT)
+    write_log(d, "x" * (uj.LOG_READ_BYTES * 3) + "\n" + DONE_OUTPUT)
     text = uj.read_log(d)
     assert len(text.encode()) <= uj.LOG_READ_BYTES and text.endswith(DONE_OUTPUT), len(text)
     assert uj.read_log(tempfile.mkdtemp(prefix="state-", dir=SAFE)) == ""
+
+
+RELEASE_DONE_OUTPUT = f"""\
+igorlm: the dashboard's Update started {UNIT}: python -m igorlm.release update
+{ur.step("downloading igorlm-0.9.4.zip (2052423 bytes)")}
+{ur.updated("0.9.4", "0.9.3")}
+"""
+
+
+def a_log_with_windows_line_ends_is_judged_like_any_other():
+    """A program whose output goes to a file ends its lines "\\r\\n" on Windows (measured:
+    `python -c "print('x')" > f` stores b"x\\r\\n"), so that is what update.log holds there.
+    The outcome is read from whole lines, so the reader hands them on ended "\\n". Staged with
+    explicit line ends, so both systems run both forms."""
+    now = time.time()
+    release_failed = RELEASE_DONE_OUTPUT.replace(ur.updated("0.9.4", "0.9.3"),
+                                                 ur.failed("the venv was not built"))
+    cases = ((DONE_OUTPUT, uj.DONE), (CURRENT_OUTPUT, uj.DONE), (REFUSED_OUTPUT, uj.REFUSED),
+             (RELEASE_DONE_OUTPUT, uj.DONE), (release_failed, uj.FAILED),
+             (MIDWAY_OUTPUT, uj.FAILED))
+    for text, want in cases:
+        seen = []
+        for newline in ("\n", "\r\n"):
+            d = tempfile.mkdtemp(prefix="state-", dir=SAFE)
+            write_log(d, text, newline)
+            with open(uj.log_path(d), "rb") as f:
+                assert (b"\r\n" in f.read()) is (newline == "\r\n")
+            seen.append(uj.read_log(d))
+            assert uj.current(record(), NOT_FOUND, seen[-1], now) == want, (newline, text)
+        assert seen[0] == seen[1] == text, seen
+    d = tempfile.mkdtemp(prefix="state-", dir=SAFE)
+    write_log(d, REFUSED_OUTPUT, "\r\n")
+    got = uj.answer(uj.REFUSED, uj.read_log(d), UNIT, [])
+    assert got["changed_files"] == ["igorlm/settings_page.py", "tests/dashboard_test.sh",
+                                    "laptop-notes.txt"], got
+    assert "\r" not in got["log_tail"], got["log_tail"]
 
 
 # ---- bug_update_fetch_failure: a failed fetch is a failed run (RT-7, RT-11) --------------------
@@ -375,9 +426,8 @@ def rt11_a_transient_run_whose_fetch_failed_is_failed_with_the_reason():
         os.makedirs(d)
         rec = record()
         uj.write_record(d, rec)
-        with open(uj.log_path(d), "w") as f:
-            f.write(f"igorlm: the dashboard's Update started {UNIT}: {REPO}/bin/igorlmctl "
-                    f"update\n" + out)
+        write_log(d, f"igorlm: the dashboard's Update started {UNIT}: {REPO}/bin/igorlmctl "
+                     f"update\n" + out)
         text = uj.read_log(d)
         now = time.time()
         assert uj.current(rec, NOT_FOUND, text, now) == uj.FAILED, (rc, text)
@@ -405,6 +455,7 @@ TESTS = [t93_the_refusal_and_the_changed_files_are_parsed_from_updates_output,
          the_record_and_the_log_are_in_the_state_dir_and_a_final_outcome_is_kept,
          a_bad_record_is_never_passed_to_systemctl,
          the_log_read_is_bounded,
+         a_log_with_windows_line_ends_is_judged_like_any_other,
          the_ssh_agent_comes_from_the_user_manager_else_the_daemon,
          an_ssh_origin_is_told_apart_from_others,
          the_fetch_note_names_the_missing_agent_and_the_last_fetch,
