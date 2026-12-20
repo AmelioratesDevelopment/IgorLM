@@ -49,7 +49,6 @@ import http.client
 import json
 import os
 import re
-import shlex
 import sys
 import tempfile
 import time
@@ -63,6 +62,7 @@ if __package__ in (None, ""):          # run as a file: make `igorlm` importable
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from igorlm import favicon  # noqa: E402
 from igorlm import service_control  # noqa: E402
+from igorlm.hostos import launchers as hostlaunchers  # noqa: E402
 from igorlm.hostos import net as hostnet  # noqa: E402
 from igorlm.hostos import procs as hostprocs  # noqa: E402
 from igorlm.release import layout  # noqa: E402
@@ -86,7 +86,7 @@ ERROR_PAGE_NAME = "launch-error.html"
 LOCK_NAME = "launch"           # statefile.state_lock adds ".lock"
 PREFIX = "igorlm open: "
 INSTALL_FIX = "igorlmctl install --force"             # a checkout's fix (and the fallback)
-RELEASE_FIX = "{installer} --refresh --force"   # a release's: <app>/current/install.sh, quoted
+RELEASE_FIX_ARGS = ("--refresh", "--force")     # a release's: <app>/current's installer with these
 
 START = "start"
 FOREIGN_UNIT = "foreign-unit"
@@ -197,14 +197,16 @@ def install_noun(repo: str) -> str:
 
 def install_fix(repo: str) -> str:
     """The command that makes the units serve the install at `repo` (FR-15): a release's
-    <app>/current/install.sh --refresh --force (the path shell-quoted), else INSTALL_FIX: for a
-    checkout, an unknown tree, or a release whose `current` does not resolve (EC-7: never
-    advice naming a missing file)."""
+    <app>/current/install.sh --refresh --force, the installer written as a person types it on
+    this system (hostlaunchers.typed: the path shell-quoted on Linux; install.cmd on Windows,
+    in the one spelling cmd and PowerShell both run), else INSTALL_FIX: for a checkout, an
+    unknown tree, or a release whose `current` does not resolve (EC-7: never advice naming a
+    missing file)."""
     app = layout.release_app_dir(repo) if _is_release(repo) else None
     current = os.path.join(app, layout.CURRENT) if app else None
     if current is None or not os.path.isdir(current):
         return INSTALL_FIX
-    return RELEASE_FIX.format(installer=shlex.quote(os.path.join(current, "install.sh")))
+    return hostlaunchers.typed(os.path.join(current, "install.sh"), *RELEASE_FIX_ARGS)
 
 
 def state_dir() -> str:
