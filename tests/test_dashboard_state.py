@@ -26,7 +26,9 @@ clone tracking it; no network is touched).
     (setup_check.read_summary(), the file every checklist build writes), marked cached with its
     time; gather_home() reads it only then, and never runs the checklist or discovery
   * T-65 (FR-23) the start-at-login block: available only for a unit-managed daemon whose units
-    could be read, with the reason otherwise (off Linux: "unsupported")
+    could be read, with the reason otherwise (a system with no service manager IgorLM
+    drives: "unsupported"); an unmanaged daemon's reason names the host's service manager
+    (systemd, or Task Scheduler on Windows)
 
 bug_update_fetch_failure (RT-8, RT-9): a failed fetch's reason is git's first meaningful stderr
 line, by one rule that dashboard_state.git_failure_reason() and bin/igorlmctl's fetch_reason()
@@ -39,12 +41,23 @@ Hermetic: importing tests/test_setup_check.py (for its setup fixtures) stages HO
 backends, models and mode files, and closed engine and balancer URLs before any igorlm
 import; nothing here reads ~/.local/state, ~/.config/igorlm or ~/.claude, or runs `lms`.
 
+The same on Linux and on Windows. What the fixtures do for that:
+  * the staged HOME is the home on both (Windows reads USERPROFILE, so both name it);
+  * git looks for a repository no higher than this suite's directory (GIT_CEILING_DIRECTORIES):
+    "a directory that is no repository" is then true wherever the temp directory lies, also
+    under a home directory that is itself a checkout;
+  * a staged repository is removed with its read-only object files (remove_tree);
+  * the fetch that hangs runs a stand-in transport written in Python, started by git's own
+    ext:: transport, and what is left running is read through igorlm.hostos.procs;
+  * bin/igorlmctl's fetch_reason() runs in the bash IgorLM's scripts use (hosttools.bash()).
+
 Run: python3 tests/test_dashboard_state.py
 """
 import datetime
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -55,6 +68,8 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import test_setup_check as fx  # noqa: E402  (stages the hermetic world first)
 
+os.environ["USERPROFILE"] = os.environ["HOME"]     # the staged home is the home on Windows too
+
 from igorlm import backends  # noqa: E402
 from igorlm import capacity  # noqa: E402
 from igorlm import ledger_stats  # noqa: E402
@@ -62,6 +77,9 @@ from igorlm import model_select  # noqa: E402
 from igorlm import perf_render  # noqa: E402
 from igorlm import performance as perf  # noqa: E402
 from igorlm import routing_mode  # noqa: E402
+from igorlm import service_control  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
 try:
     from igorlm import dashboard_state as ds  # noqa: E402
 except ImportError as _exc:                    # the red phase: every test fails on its own
@@ -70,6 +88,9 @@ except ImportError as _exc:                    # the red phase: every test fails
 
 st = fx.st
 SAFE = tempfile.mkdtemp(prefix="igorlm-dash-state-test-")
+# git stops looking for a repository at SAFE: a directory in it with no .git is no repository,
+# whatever lies above the temp directory (a home directory that is a checkout, for one).
+os.environ["GIT_CEILING_DIRECTORIES"] = SAFE
 HOME = os.environ["HOME"]
 STATE = os.path.join(HOME, ".local", "state", "igorlm")
 GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
@@ -80,9 +101,22 @@ HOME_KEYS = {"boot_id", "daemon", "freshness", "engines", "setup", "routing", "f
 
 def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         f.write(text)
     return path
+
+
+def remove_tree(path):
+    """Remove the directory `path` with everything in it; nothing when it is not there. git
+    writes its object files read-only, and Windows does not delete a read-only file: each is
+    made writable first (shutil.rmtree alone leaves a staged repository half removed there)."""
+    def writable_then(function, target, _error):
+        os.chmod(target, stat.S_IWRITE)
+        function(target)
+    handler = {"onexc": writable_then} if sys.version_info >= (3, 12) else \
+        {"onerror": writable_then}
+    if os.path.lexists(path):
+        shutil.rmtree(path, **handler)
 
 
 def status(*rows, waiting=None):
@@ -133,15 +167,16 @@ def ledger_row(ts, saved=1000, ok=True):
 
 
 def git(repo, *args):
-    r = subprocess.run(GIT + ["-C", repo, *args], capture_output=True, text=True, timeout=30)
+    r = subprocess.run(GIT + ["-C", repo, *args], capture_output=True, text=True,
+                       encoding="utf-8", timeout=30)
     assert r.returncode == 0, (args, r.stderr)
     return r.stdout.strip()
 
 
-def commit(repo, name, text="x\n"):
+def commit(repo, name, text="x\n", subject=None):
     write(os.path.join(repo, name), text)
     git(repo, "add", name)
-    git(repo, "commit", "-q", "-m", name)
+    git(repo, "commit", "-q", "-m", subject or name)
     return git(repo, "rev-parse", "--short", "HEAD")
 
 
@@ -439,8 +474,8 @@ def t15_a_view_only_setup_block_carries_the_note_and_no_action():
 def staged_repos():
     """An "origin" repository and a clone of it that tracks origin/main, both in SAFE."""
     origin, clone = os.path.join(SAFE, "origin"), os.path.join(SAFE, "clone")
-    shutil.rmtree(origin, True)
-    shutil.rmtree(clone, True)
+    remove_tree(origin)
+    remove_tree(clone)
     os.makedirs(origin)
     git(origin, "init", "-q")
     commit(origin, "a.txt")
@@ -493,15 +528,19 @@ def t16_a_clone_without_upstream_has_none():
 
 
 # ---- Phase 9 FR-52: the commits an update would pull ------------------------------------------
+ACCENTED = "fix(café): größer — 日本語"       # a subject no legacy code page holds whole
+
+
 def fr52_pending_lists_what_head_lacks_from_a_staged_upstream():
     origin, clone = staged_repos()
     assert ds.pending_commits(clone) == [], "current: nothing pending"
     commit(origin, "b.txt")
-    commit(origin, "c.txt")
+    commit(origin, "c.txt", subject=ACCENTED)
     git(clone, "fetch", "-q", "origin")                 # a local path: no network
     want = git(clone, "log", "--format=%h%x09%s", "HEAD..@{u}").splitlines()
     got = ds.pending_commits(clone)
     assert [f"{c['sha']}\t{c['subject']}" for c in got] == want and len(got) == 2, (got, want)
+    assert got[0]["subject"] == ACCENTED, "git writes UTF-8, whatever the system's locale"
     assert len(ds.pending_commits(clone, limit=1)) == 1, "bounded"
     assert ds.PENDING_MAX == 50
     git(clone, "checkout", "-q", "-b", "solo")
@@ -538,7 +577,7 @@ def check_fetch_origin_brings_new_commits_and_stamps_fetched_at():
 def check_a_worktree_finds_its_fetch_head():
     origin, clone = staged_repos()
     wt = os.path.join(SAFE, "wt-fetch")
-    shutil.rmtree(wt, True)
+    remove_tree(wt)
     git(clone, "worktree", "add", "-q", "-b", "wt-branch", wt)
     git(clone, "fetch", "-q", "origin")
     assert ds.fetched_at(wt) == ds.fetched_at(clone) and ds.fetched_at(wt), "one FETCH_HEAD"
@@ -555,41 +594,70 @@ def check_fetch_env_adds_the_agent_and_never_prompts():
     assert ds.fetch_env({}, {"GIT_SSH_COMMAND": "ssh -p 2"})["GIT_SSH_COMMAND"] == "ssh -p 2"
 
 
+# The transport of the fetch that hangs: a stand-in for a stalled server and for what an ssh
+# starts in turn. Started with one argument (the marker) it starts a helper of its own, then
+# both sleep; each first writes its pid to <marker>.pids beside the script. They end by
+# themselves after HANG_S, should a failed test leave them.
+HANG_S = 120
+HANG_SOURCE = f"""import os, subprocess, sys, time
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), sys.argv[-1] + ".pids"),
+          "a", encoding="utf-8") as f:
+    f.write(str(os.getpid()) + "\\n")
+if len(sys.argv) == 2:
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), "helper", sys.argv[1]])
+time.sleep({HANG_S})
+"""
+
+
+def ext_command(argv):
+    """`argv` as the command of git's ext:: transport, which splits it at spaces: a space in
+    an argument is written "% " and a percent sign "%%" (git-remote-ext(1))."""
+    return " ".join(a.replace("%", "%%").replace(" ", "% ") for a in argv)
+
+
 def _alive(marker):
-    """Pids running `sleep <marker>` or a `git remote-ext ... <marker>` (read from /proc)."""
-    found = []
-    for pid in filter(str.isdigit, os.listdir("/proc")):
-        try:
-            with open(f"/proc/{pid}/cmdline", "rb") as f:
-                argv = f.read().split(b"\0")
-            if argv and argv[-1] == b"":
-                argv = argv[:-1]
-            if argv and argv[-1] == marker.encode() and \
-                    os.path.basename(argv[0]) in (b"sleep", b"git"):
-                found.append(int(pid))
-        except OSError:
-            continue
-    return found
+    """Pids whose command line names `marker`: the stand-in transport, its helper, and the
+    `git remote-ext` that started them (igorlm.hostos.procs reads the command lines)."""
+    return [pid for pid in hostprocs.pids() if pid != os.getpid()
+            and any(marker in arg for arg in hostprocs.cmdline(pid) or [])]
 
 
 def check_a_fetch_that_hangs_is_killed_with_everything_it_started():
-    # The gate's M1: a timed-out fetch left its transport (ssh) running. git's own ext::
-    # transport runs a real `sleep` that never answers, a stand-in for a stalled server.
+    """The gate's M1: a timed-out fetch left its transport (ssh) running. Here git's own
+    ext:: transport starts a real program that never answers and that starts another.
+
+    A stand-in, and why: a server that stalls cannot be staged without a network, and `sleep`
+    (the stand-in until now) is no program on Windows. HANG_SOURCE is a real process tree
+    under a real `git fetch`: git, its remote-ext helper, the transport, the transport's own
+    helper. Nothing of dashboard_state is replaced."""
     _origin, clone = staged_repos()
-    marker = "37.25"
+    marker = f"igorlm-hang-{os.getpid()}-37.25"
+    script = write(os.path.join(SAFE, "hang", "transport.py"), HANG_SOURCE)
+    pids_file = os.path.join(SAFE, "hang", marker + ".pids")
     git(clone, "config", "protocol.ext.allow", "always")
-    git(clone, "remote", "set-url", "origin", f"ext::sleep {marker}")
+    git(clone, "remote", "set-url", "origin",
+        "ext::" + ext_command([sys.executable, script, marker]))
     t0 = time.monotonic()
     why = ds.fetch_origin(clone, ds.fetch_env({}, os.environ), timeout=1.5)
-    assert why == "git fetch did not finish within 1.5 s", why
-    assert time.monotonic() - t0 < 10, "the timeout holds"
-    deadline = time.monotonic() + 3
-    while _alive(marker) and time.monotonic() < deadline:
-        time.sleep(0.1)
-    left = _alive(marker)
-    for pid in left:                                        # never leave a stray behind
-        os.kill(pid, 9)
-    assert not left, f"the transport outlived the fetch: {left}"
+    took = time.monotonic() - t0
+    try:
+        assert why == "git fetch did not finish within 1.5 s", why
+        assert took < 10, "the timeout holds"
+        with open(pids_file, encoding="utf-8") as f:
+            started = [int(line) for line in f.read().split()]
+        assert len(started) == 2, f"the transport and its helper both ran: {started}"
+        deadline = time.monotonic() + 3
+        while _alive(marker) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        left = _alive(marker)
+        assert not left, f"the transport outlived the fetch: {left}"
+        assert not [pid for pid in started if hostprocs.alive(pid)], started
+    finally:
+        for pid in _alive(marker):                          # never leave a stray behind
+            try:
+                hostprocs.kill(pid)
+            except OSError:
+                pass
     assert ds.FETCH_TIMEOUT_S == 30
     assert ds.origin_url(ROOT) is None or isinstance(ds.origin_url(ROOT), str)
     plain = os.path.join(SAFE, "not-a-repo-url")
@@ -608,14 +676,14 @@ def t17_the_savings_cache_rereads_only_on_change_and_home_is_fast():
     path = os.path.join(SAFE, "ledger-200k.jsonl")
     now = time.time()
     line = json.dumps(ledger_row(now - 3600)) + "\n"
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         f.write(line * 200_000)
     cache = ds.SavingsCache(path)
     first = cache.get(now)
     assert first["alltime"] == [200_000, 200_000_000] and cache.reads == 1, (first, cache.reads)
     cache.get(now)
     assert cache.reads == 1, "an unchanged ledger is not read again"
-    with open(path, "a") as f:
+    with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(ledger_row(now - 10)) + "\n")
     assert cache.get(now)["alltime"][0] == 200_001 and cache.reads == 2
     later = now + 5
@@ -716,10 +784,36 @@ def t65_the_autostart_block_follows_the_units_and_the_daemon():
     assert got["available"] is False and "Failed to connect to bus" in got["reason"], got
     assert got["enabled"] is None, "unknown, not off"
     from igorlm import service_control as sc
-    off_linux = sc.start_at_login(platform="win32")
-    got = ds.autostart(False, off_linux)
+    # A system whose service manager IgorLM drives from no host (Windows named from Linux
+    # is one such, but on a Windows host Task Scheduler is driven for real).
+    unsupported = sc.start_at_login(platform="darwin")
+    got = ds.autostart(False, unsupported)
     assert got["available"] is False and got["reason"].startswith("unsupported"), got
+    assert ds.autostart(True, unsupported)["reason"].startswith("unsupported"), "also managed"
     json.dumps(got)
+
+
+LINUX_UNMANAGED = ("this IgorLM was not started by its systemd service, so whether the "
+                   "service starts at login does not apply to it")
+
+
+def t65_the_unmanaged_reason_names_this_hosts_service_manager():
+    """An unmanaged daemon's reason says which service manager did not start it: systemd's
+    wording is the one Linux has always shown, and a Windows host, whose services are Task
+    Scheduler tasks, is not told about a systemd service. Which one a host shows follows
+    service_control.manager()."""
+    from igorlm.hostos import services as hostservices
+    assert ds.autostart_unmanaged(hostservices.SYSTEMD) == LINUX_UNMANAGED
+    assert ds.autostart_unmanaged(None) == LINUX_UNMANAGED, "no manager: the wording as it was"
+    tasks = ds.autostart_unmanaged(hostservices.TASK_SCHEDULER)
+    assert tasks == ("this IgorLM was not started by its Task Scheduler task, so whether the "
+                     "task starts at login does not apply to it"), tasks
+    here = service_control.manager()
+    assert ds.AUTOSTART_UNMANAGED == ds.autostart_unmanaged(here), (here, ds.AUTOSTART_UNMANAGED)
+    assert here in (hostservices.SYSTEMD, hostservices.TASK_SCHEDULER, None), here
+    assert ("systemd" in ds.AUTOSTART_UNMANAGED) == (here != hostservices.TASK_SCHEDULER)
+    got = ds.autostart(False, _at_login("enabled", "enabled"))
+    assert got["reason"] == ds.autostart_unmanaged(here), got
 
 
 # ---- bug_update_fetch_failure: the reason and the failed fetch (RT-8, RT-9) --------------------
@@ -732,15 +826,18 @@ def bash_fetch_reason(text):
     """bin/igorlmctl's own fetch_reason() (its definition, cut from the script) over `text`."""
     script = ('eval "$(sed -n \'/^fetch_reason() {/,/^}/p\' "$1")"; '
               'declare -F fetch_reason >/dev/null || exit 3; fetch_reason')
-    r = subprocess.run(["bash", "-c", script, "_", CTL], input=text, capture_output=True,
-                       text=True, timeout=30)
+    bash = hosttools.bash()                 # the bash IgorLM's scripts run in, on both systems
+    assert bash, hosttools.BASH_FIX
+    r = subprocess.run([bash, "-c", script, "_", hosttools.slashed(CTL)],
+                       input=text.encode("utf-8"), capture_output=True, timeout=30)
     assert r.returncode == 0, ("fetch_reason is not in bin/igorlmctl", r.returncode, r.stderr)
-    return r.stdout.rstrip("\n")
+    return r.stdout.decode("utf-8").rstrip("\r\n")
 
 
 def _raw_fetch_stderr(clone, env):
     r = subprocess.run(["git", "-C", clone, "fetch", "--quiet", "origin"], env=env,
-                       stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+                       stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                       encoding="utf-8", timeout=60)
     assert r.returncode != 0, ("the staged fetch must fail", r.stderr)
     return r.stderr
 
@@ -757,19 +854,19 @@ def _failing_clones():
     out = []
     _origin, staged = staged_repos()
     clone = os.path.join(SAFE, "clone-path")         # staged_repos() reuses its own paths
-    shutil.rmtree(clone, True)
+    remove_tree(clone)
     os.rename(staged, clone)
     git(clone, "remote", "set-url", "origin", os.path.join(SAFE, "no-such-origin.git"))
     out.append(("path", clone, env, "does not appear to be a git repository"))
     ssh_clone = os.path.join(SAFE, "clone-ssh")
-    shutil.rmtree(ssh_clone, True)
+    remove_tree(ssh_clone)
     shutil.copytree(clone, ssh_clone, symlinks=True)
     git(ssh_clone, "remote", "set-url", "origin", SSH_UNREACHABLE)
     out.append(("ssh", ssh_clone, {**env, "GIT_SSH_COMMAND": SSH_COMMAND},
                 "ssh: connect to host 127.0.0.1 port 1: Connection refused"))
     origin, part = staged_repos()
     part_clone = os.path.join(SAFE, "clone-partial")
-    shutil.rmtree(part_clone, True)
+    remove_tree(part_clone)
     os.rename(part, part_clone)
     git(part_clone, "update-ref", "refs/remotes/origin/a", "HEAD")
     git(origin, "branch", "a/b")
@@ -865,7 +962,8 @@ TESTS = [t08_a_stamped_report_gives_built_at_age_and_code_current,
          t17_gather_home_builds_a_full_payload_from_real_state,
          m1_with_no_checklist_built_home_shows_the_summary_file_marked_cached,
          m1_gather_home_reads_the_summary_file_only_when_no_checklist_was_built,
-         t65_the_autostart_block_follows_the_units_and_the_daemon]
+         t65_the_autostart_block_follows_the_units_and_the_daemon,
+         t65_the_unmanaged_reason_names_this_hosts_service_manager]
 
 if __name__ == "__main__":
     failed = 0
@@ -878,6 +976,9 @@ if __name__ == "__main__":
                 failed += 1
                 print(f"FAIL {t.__name__}: {type(e).__name__}: {e}")
     finally:
-        shutil.rmtree(SAFE, True)
+        try:
+            remove_tree(SAFE)
+        except OSError as e:
+            print(f"note: {SAFE} was not removed: {e}")
     print(f"{len(TESTS) - failed}/{len(TESTS)} passed")
     sys.exit(1 if failed else 0)

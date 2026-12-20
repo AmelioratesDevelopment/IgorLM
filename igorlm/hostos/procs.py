@@ -968,3 +968,85 @@ else:
     def service_session(pid):
         """None: Linux has no session kept for services (see cgroup())."""
         return None
+
+
+# ---- a tree that is asked before it is ended (igorlm/lmstudio_jobs.py's local verbs) --------
+#
+#   end_tree(proc, grace_s)  stop a start_tree() process and everything it started, asking
+#                            first where the system can ask: SIGTERM to the whole group on
+#                            Linux, `grace_s` for every member to be gone, then SIGKILL to
+#                            whoever is left (one that ignores SIGTERM) and the same wait.
+#                            Windows has no request a tree without a window can receive, so
+#                            there the tree is ended at once (stop_tree). Returns once the
+#                            head has ended (or `grace_s` after the last step); the head is
+#                            collected. Never raises for a tree that is already gone.
+import time  # noqa: E402  (used by this appended part only)
+
+if WINDOWS:
+    class _JobPids(ctypes.Structure):
+        _fields_ = [("NumberOfAssignedProcesses", wintypes.DWORD),
+                    ("NumberOfProcessIdsInList", wintypes.DWORD),
+                    ("ProcessIdList", ctypes.c_size_t * 1024)]
+
+    _k32.QueryInformationJobObject.argtypes = (
+        wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD))
+
+    def _job_members(job):
+        """Open handles (to wait on) of the processes a Job Object holds now."""
+        info, got = _JobPids(), wintypes.DWORD()
+        if not _k32.QueryInformationJobObject(job, 3, ctypes.byref(info),    # the pid list
+                                              ctypes.sizeof(info), ctypes.byref(got)):
+            return []
+        pids = info.ProcessIdList[:min(info.NumberOfProcessIdsInList, 1024)]
+        return [h for h in (_k32.OpenProcess(_SYNCHRONIZE, False, pid) for pid in pids) if h]
+
+    def end_tree(proc, grace_s=2.0):
+        """Stop a start_tree() process and everything it started, at once (see above), and
+        wait (at most `grace_s`) until each of them has ended: a process that has ended has
+        let go of its files, which a caller removes next (the end of a job's processes is
+        not instant)."""
+        job = _trees.get(id(proc))
+        members = _job_members(job) if job else []
+        deadline = time.monotonic() + grace_s
+        stop_tree(proc)
+        for handle in members:
+            left_ms = max(0, int((deadline - time.monotonic()) * 1000))
+            _k32.WaitForSingleObject(handle, left_ms)
+            _k32.CloseHandle(handle)
+        try:
+            proc.wait(max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            pass
+else:
+    def _group_left(proc):
+        """Whether any member of the group `proc` leads is left. The head is collected
+        first, so a head that has exited but was not waited for does not count."""
+        proc.poll()
+        try:
+            os.killpg(proc.pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
+
+    def end_tree(proc, grace_s=2.0):
+        """Stop a start_tree() process and everything it started: SIGTERM to the group,
+        then SIGKILL after `grace_s` if any member is left (see above)."""
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(proc.pid, sig)
+            except ProcessLookupError:
+                break
+            except PermissionError:
+                pass
+            deadline = time.monotonic() + grace_s
+            while time.monotonic() < deadline and _group_left(proc):
+                time.sleep(0.05)
+            if not _group_left(proc):
+                break
+        try:
+            proc.wait(grace_s)
+        except subprocess.TimeoutExpired:
+            pass

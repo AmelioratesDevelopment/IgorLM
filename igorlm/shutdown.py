@@ -1,4 +1,16 @@
-"""The http daemon's bounded exit on SIGTERM (bug_daemon_slow_stop H2, Tasks 2.1 and 2.2).
+"""The http daemon's bounded exit on a stop (bug_daemon_slow_stop H2, Tasks 2.1 and 2.2).
+
+A stop reaches the daemon as a signal, on both systems (stop_signals()):
+
+  * Linux: systemd stops the unit with SIGTERM; a daemon run by hand gets SIGTERM from `kill`
+    or SIGINT from Ctrl-C.
+  * Windows has no SIGTERM to send. The service's supervisor (igorlm/hostos/supervise.py,
+    "Stop") gives the daemon a console of its own and sends CTRL_BREAK to its process group,
+    which Python delivers as signal.SIGBREAK; a daemon run by hand in a console gets the same
+    from Ctrl-Break, and SIGINT from Ctrl-C. After TimeoutStopSec the supervisor ends the
+    service's Job, as systemd SIGKILLs the unit's control group.
+
+Everything below is the same on both: where it says "the signal", read any of stop_signals().
 
 uvicorn shuts down in three steps: it closes the listeners, waits for connections and tasks
 (bounded by timeout_graceful_shutdown), then runs the lifespan shutdown with no bound at all. The
@@ -7,13 +19,28 @@ synchronous tool call, because mcp runs sync tools through a run_sync that canno
 A digest still waiting on the LLM therefore kept a stopping daemon alive past the unit's
 TimeoutStopSec=10, and systemd SIGKILLed it (measured: 17.1 s for a call with 17 s left).
 
-BoundedServer is uvicorn's Server with two additions:
+BoundedServer is uvicorn's Server with three additions:
 
   * a watchdog thread, started before the signal handlers are installed, wakes on the first
-    SIGTERM or SIGINT: when the process is still alive HARD_S later, it runs the cleanup and
-    calls os._exit(0). A second signal cuts that wait short (EC-8);
+    signal: when the process is still alive HARD_S later, it runs the cleanup and calls
+    os._exit(0). A second signal cuts that wait short (EC-8);
   * the cleanup also runs when serve() ends normally, before uvicorn re-raises the signal under
-    the default handler (which is why atexit handlers never ran on SIGTERM).
+    the default handler (which is why atexit handlers never ran on SIGTERM);
+  * its handle_exit is the handler of every one of stop_signals() while it serves, whatever
+    the installed uvicorn handles itself (HANDLED_SIGNALS is uvicorn's own list to change, and
+    a stop signal with no handler ends the process at once, with no graceful shutdown and no
+    cleanup. Measured on Windows with SIGBREAK taken off that list: a plain uvicorn Server was
+    gone 0.14 s after a CTRL_BREAK with exit code 0xC000013A, a BoundedServer shut down and
+    cleaned up). A signal uvicorn's list lacks gets its old handler back when serving ends,
+    before uvicorn restores its own, and uvicorn re-raises it with the rest.
+
+The process's end after a clean shutdown is that re-raise under the default handler: death by
+SIGTERM on Linux (systemd reads it as a clean stop), exit code 3 on Windows (measured: the C
+runtime's default for SIGBREAK; the supervisor records a requested stop as a success whatever
+the code). The watchdog's exit is code 0 on both.
+
+Measured on Windows 11 with a real daemon stopped as the supervisor stops it: 0.30 s idle,
+4.15 s with a tool call in flight (the watchdog), 0.14 s after a second CTRL_BREAK.
 
 The signal handler itself starts no thread, takes no lock that the main thread could already
 hold, and prints nothing: it counts the signal and sets one Event the first time. Starting a
@@ -33,11 +60,13 @@ from __future__ import annotations
 import contextlib
 import math
 import os
+import signal
 import sys
 import threading
 import time
 from collections.abc import Callable, Generator, Mapping, Sequence
 from types import FrameType
+from typing import Any
 
 import uvicorn
 
@@ -48,12 +77,21 @@ MAX_HARD_S = 8.0       # the largest override; systemd's TimeoutStopSec=10 must 
 HARD_ENV = "IGORLM_SHUTDOWN_HARD_S"
 PREFIX = "igorlm: shutdown"
 POLL_S = 0.05          # how often the armed watchdog looks for a second signal
+# What a stop can arrive as, by name: a name the signal module lacks on this system is skipped.
+STOP_SIGNAL_NAMES = ("SIGINT", "SIGTERM", "SIGBREAK")
 
 Step = tuple[str, Callable[[], object]]
 
 
 def _log(message: str) -> None:
     print(f"{PREFIX}: {message}", file=sys.stderr, flush=True)
+
+
+def stop_signals() -> tuple[signal.Signals, ...]:
+    """The signals that mean "stop" on this system: SIGINT and SIGTERM, and SIGBREAK where the
+    signal module has it (Windows, where it is how a CTRL_BREAK arrives: module docstring)."""
+    found = (getattr(signal, name, None) for name in STOP_SIGNAL_NAMES)
+    return tuple(sig for sig in found if sig is not None)
 
 
 def hard_seconds(environ: Mapping[str, str]) -> float:
@@ -130,8 +168,9 @@ class BoundedServer(uvicorn.Server):
             self._watchdog.start()
 
     def handle_exit(self, sig: int, frame: FrameType | None) -> None:
-        """uvicorn's graceful shutdown (through super(), sse_starlette's patch included), then
-        wake the watchdog. Signal-handler safe: a count and, the first time, one Event.set()."""
+        """The handler of every one of stop_signals(): uvicorn's graceful shutdown (through
+        super(), sse_starlette's patch included), then wake the watchdog. Signal-handler safe:
+        a count and, the first time, one Event.set()."""
         super().handle_exit(sig, frame)
         self._signals += 1
         if self._signals == 1:
@@ -152,11 +191,28 @@ class BoundedServer(uvicorn.Server):
 
     @contextlib.contextmanager
     def capture_signals(self) -> Generator[None, None, None]:
-        """uvicorn's, with the watchdog started first and the cleanup run before uvicorn
-        re-raises the captured signal."""
+        """uvicorn's, with the watchdog started first, handle_exit made the handler of every
+        one of stop_signals() that uvicorn's own list lacks, and the cleanup run before uvicorn
+        re-raises the captured signals."""
         self.start_watchdog()
         with super().capture_signals():
+            extra = self._handle_the_rest()
             try:
                 yield
             finally:
-                self._cleanup.run()
+                try:
+                    self._cleanup.run()
+                finally:
+                    for sig, handler in extra.items():
+                        if handler is not None:     # None: not set from Python, cannot be
+                            signal.signal(sig, handler)
+
+    def _handle_the_rest(self) -> dict[signal.Signals, Any]:
+        """Make handle_exit the handler of each of stop_signals() that does not have it yet
+        (uvicorn's capture_signals has just installed its own list); {signal: the handler it
+        had}, to put back. Nothing outside the main thread, where no handler can be set and
+        uvicorn installs none either."""
+        if threading.current_thread() is not threading.main_thread():
+            return {}
+        return {sig: signal.signal(sig, self.handle_exit) for sig in stop_signals()
+                if signal.getsignal(sig) != self.handle_exit}

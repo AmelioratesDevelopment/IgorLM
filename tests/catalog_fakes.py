@@ -181,6 +181,7 @@ class FakeLms:
         self.dir = tempfile.mkdtemp(prefix="igorlm-tm2-lms-")
         with open(os.path.join(self.dir, "scenario.json"), "w") as f:
             json.dump(scenario, f)
+        # started by path on Linux and on Windows (tests/standin.py)
         self.exe = standin.program(self.dir, "lms", _FAKE_LMS.format(here=self.dir))
 
     def argv(self):

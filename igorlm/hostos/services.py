@@ -42,7 +42,11 @@ supervisor to stop or restart through its named events, and reads its state file
                          caller's job (CREATE_BREAKAWAY_FROM_JOB), so a stop or restart of
                          the caller's service does not reach it; no task is registered
   transient_status(unit) that run's state; one that has ended reads "not-found", as a
-                         `systemd-run --collect` unit does
+                         `systemd-run --collect` unit does. A run started with
+                         collect=False keeps its last state instead (how it ended, its exit
+                         code) until the next run of that name, as a unit started without
+                         --collect stays readable: LM Studio's launch reads an early death
+                         from it
   environment()          the user's logon environment (CreateEnvironmentBlock): what Task
                          Scheduler gives a task, as `systemctl show-environment` is what
                          systemd gives a unit
@@ -857,20 +861,25 @@ def _runtime_max(properties):
     return limit
 
 
-def transient_line(unit, command, *, log_path, properties=(), service_dir=None):
+def transient_line(unit, command, *, log_path, properties=(), service_dir=None,
+                   collect=True):
     """The argv run_transient() starts: a supervisor of its own for `command`, one run, its
-    output appended to `log_path`, nothing kept once it has ended. Pure."""
+    output appended to `log_path` (None: kept in the unit's own log, log_path(unit)), and
+    nothing kept once it has ended unless `collect` is False (its last state then stays
+    readable, as a systemd-run unit started without --collect does). Pure."""
     return supervise.command_line(
         supervise.windowless(sys.executable), task_name(unit), service_dir or directory(),
-        list(command), restart=supervise.NO, collect=True, direct_log=log_path,
+        list(command), restart=supervise.NO, collect=collect, direct_log=log_path,
         runtime_max_sec=_runtime_max(properties))
 
 
 def run_transient(unit, command, *, log_path, description="", properties=(), env=None,
-                  cwd=None, wait_s=START_WAIT_S):
+                  cwd=None, wait_s=START_WAIT_S, collect=True):
     """Start `command` as the transient unit `unit`, outside the caller's own service, and
     return once it runs. `env` is added to this process's environment for it; `cwd` is its
-    working directory (default: this process's).
+    working directory (default: this process's). `collect` False keeps the run's last state
+    once it has ended (transient_status() then says how it ended) until the next run of the
+    name; `log_path` None keeps its output in the unit's own log.
 
     The run gets a supervisor of its own (a job of its own, a stop event, RuntimeMaxSec),
     started with CREATE_BREAKAWAY_FROM_JOB: it leaves the job of the caller's supervisor,
@@ -878,7 +887,8 @@ def run_transient(unit, command, *, log_path, description="", properties=(), env
     lets nothing leave, the run starts inside that job and the message says so.
     """
     try:
-        line = transient_line(unit, command, log_path=log_path, properties=properties)
+        line = transient_line(unit, command, log_path=log_path, properties=properties,
+                              collect=collect)
     except ValueError as e:
         return Result(False, (), str(e))
     argv = tuple(line)
@@ -945,10 +955,11 @@ def transient_status(unit):
         view = _view(unit)
     except ValueError as e:
         return Transient(error=str(e))
-    if view.live:
+    if view.live and view.state not in supervise.FINAL_STATES:
         return Transient(True, "loaded", view.state in TRANSIENT_RUNNING_STATES, view.state,
                          supervise.SUCCESS, 0, None)
-    if view.found:
+    if view.found:      # ended: also in the moment its supervisor has written the end and
+        #                 has not gone yet (a kept run's result must never read as success)
         return Transient(True, "loaded", False, view.state, view.result, view.exit_status, None)
     return Transient(False, "not-found", False, supervise.INACTIVE, supervise.SUCCESS, 0, None)
 

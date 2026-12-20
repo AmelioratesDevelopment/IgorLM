@@ -21,6 +21,14 @@ So, here:
   * retries are bounded by a persisted backoff, and an early death is read back from the
     unit (`unit_outcome`), so doctor and the journal say "signal SEGV after 1.1 s".
 
+On Windows the same plan holds with the host's own mechanisms, and this module names
+neither system: the transient unit is service_control.run_transient(collect=False) (a
+supervisor of its own for the app, outside the daemon's Job Object; the Linux argv is
+launch_argv()), its outcome is service_control.kept_properties() read by unit_outcome(),
+and "is there a graphical session" is igorlm.hostos.session.desktop(), which the caller
+passes to choose_method() (on Windows: this process is in an interactive session, not in
+session 0 where a service or an ssh login runs).
+
 Everything here is pure or reads files only; commands are run by the caller (server.py) or
 through the `run` argument, so tests need no doubles for the logic. Stdlib only.
 """
@@ -29,13 +37,14 @@ import datetime as _dt
 import ipaddress
 import json
 import os
-import re
 import signal
 import subprocess
 import urllib.parse
 
 from igorlm import lmstudio_owner as _owner
+from igorlm import service_control
 from igorlm.hostos import procs as hostprocs
+from igorlm.hostos import session as hostsession
 
 HELPER_MARK = "--type="           # Electron's helper processes (renderer, gpu, zygote ...)
 
@@ -43,8 +52,9 @@ UNIT = "igorlm-lmstudio"
 BACKOFF_S = (0, 30, 120, 600, 1800)       # between consecutive failed attempts, capped
 LAUNCH_WAIT_S = 90                        # how long a launch may take to answer on :1234
 SERVER_START_AFTER_S = 10                 # app alive but API still down: one `lms server start`
-SHOW_PROPS = "LoadState,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus"
-X11_DIR = "/tmp/.X11-unix"
+SHOW_PROPS = service_control.KEPT_PROPERTIES     # what unit_outcome() reads
+DESCRIPTION = "LM Studio, started by IgorLM"
+X11_DIR = hostsession.X11_DIR
 _INTERNAL = ".internal"
 _PID_LOCK = "llmster-pid.lock"
 # Install-location files, in lms's own order of preference: the headless daemon first.
@@ -53,6 +63,7 @@ _INSTALL_FILES = (("llmster", "llmster-install-location.json"),
 _RUNNING_ACTIVE_STATES = frozenset({"active", "activating", "reloading", "deactivating"})
 
 Outcome = collections.namedtuple("Outcome", "state text")       # state: running | dead
+TRANSIENT, DIRECT = "systemd-run", "direct"     # choose_method()'s methods
 # What launch_plan decides from. kind: "desktop-app" | "llmster" | None (not installed);
 # running: an LM Studio process for this user is alive; session_ok: True/False, or None when
 # not checked (doctor); due: the backoff allows an attempt now; next_at: when it will; held:
@@ -307,61 +318,34 @@ def move_stale_lock(home_dir, now):
 # ---- the graphical session ---------------------------------------------------------------
 def parse_env(text):
     """KEY=VALUE lines (`systemctl --user show-environment`, `systemctl show -p`) as a dict;
-    a $'...' value is unwrapped, other lines are ignored."""
-    env = {}
-    for line in (text or "").splitlines():
-        key, sep, value = line.partition("=")
-        if not sep or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
-            continue
-        if value.startswith("$'") and value.endswith("'"):
-            value = value[2:-1]
-        env[key] = value
-    return env
-
-
-def _wayland_socket(env):
-    """WAYLAND_DISPLAY's socket (under XDG_RUNTIME_DIR unless absolute) when it exists."""
-    wl, rt = env.get("WAYLAND_DISPLAY"), env.get("XDG_RUNTIME_DIR")
-    if not wl or not (os.path.isabs(wl) or rt):
-        return None
-    sock = wl if os.path.isabs(wl) else os.path.join(rt, wl)
-    return sock if os.path.exists(sock) else None
-
-
-def _x11_socket(env, x11_dir):
-    """A local DISPLAY's X socket (`:N` or `unix:N`, any screen) when it exists."""
-    m = re.fullmatch(r"(?:unix)?:(\d+)(?:\.\d+)?", env.get("DISPLAY") or "")
-    sock = os.path.join(x11_dir, "X" + m.group(1)) if m else None
-    return sock if sock and os.path.exists(sock) else None
+    a $'...' value is unwrapped, other lines are ignored. A dict (unit_show()'s) is
+    returned as a copy."""
+    return dict(text) if isinstance(text, dict) else hostsession.parse_env(text)
 
 
 def session_from_env(env, x11_dir=X11_DIR):
     """FR-A4: (ok, why) — does this environment (text or dict) show a live graphical session?
     WAYLAND_DISPLAY with its socket, or a local DISPLAY with its X socket. A variable whose
-    socket is gone (a session that ended) does not count."""
-    if isinstance(env, str):
-        env = parse_env(env)
-    sock = _wayland_socket(env)
-    if sock:
-        return True, f"Wayland socket {sock}"
-    if _x11_socket(env, x11_dir):
-        return True, f"X display {env['DISPLAY']}"
-    wl, disp = env.get("WAYLAND_DISPLAY"), env.get("DISPLAY")
-    if wl or disp:
-        return False, f"WAYLAND_DISPLAY={wl or '-'} / DISPLAY={disp or '-'} name no live socket"
-    return False, "no WAYLAND_DISPLAY or DISPLAY"
+    socket is gone (a session that ended) does not count. This is the Linux rule, pure on
+    every system (hostos.session.sockets); the launcher asks hostos.session.desktop(), which
+    is this rule on Linux and the process's own session on Windows."""
+    return hostsession.sockets(env, x11_dir)
 
 
-def choose_method(manager_rc, manager_text, own_env, x11_dir=X11_DIR):
+def choose_method(manager_rc, manager_text, own_env, x11_dir=X11_DIR,
+                  session=session_from_env):
     """(session_ok, why, method). With a user manager (`systemctl --user show-environment`
-    answered, rc 0), the launch is a transient unit and the MANAGER's environment decides.
-    Without one (EC-20), a direct start, decided by the daemon's own environment."""
+    answered, rc 0: service_control.show_environment()), the launch is a transient unit and
+    the MANAGER's environment decides. Without one (EC-20), a direct start, decided by the
+    daemon's own environment. `session(env, x11_dir)` is the session rule: the launcher
+    passes the host's (hostos.session.desktop); the default is the Linux one, pure. The
+    method "systemd-run" names the transient unit on every system (TRANSIENT)."""
     if manager_rc == 0:
-        ok, why = session_from_env(manager_text, x11_dir)
-        return ok, f"user manager: {why}", "systemd-run"
-    ok, why = session_from_env(own_env, x11_dir)
+        ok, why = session(manager_text, x11_dir)
+        return ok, f"user manager: {why}", TRANSIENT
+    ok, why = session(own_env, x11_dir)
     return ok, (f"no systemd user manager (rc={manager_rc}); the daemon's own environment: "
-                f"{why}"), "direct"
+                f"{why}"), DIRECT
 
 
 # ---- how to start it -----------------------------------------------------------------------
@@ -371,13 +355,14 @@ def app_args(inst):
 
 
 def launch_argv(inst, unit=UNIT):
-    """FR-A4/FR-A8: the desktop app as a transient user service. It gets the user manager's
-    environment (the session variables GNOME imported) and a cgroup of its own, so neither
-    the daemon's bare environment nor an IgorLM restart touches it. No --collect: a failed
-    unit stays readable until the next launch resets it."""
-    return ["systemd-run", "--user", f"--unit={unit}",
-            "--description=LM Studio, started by IgorLM",
-            f"--working-directory={inst['cwd']}", "--", inst["path"], *app_args(inst)]
+    """FR-A4/FR-A8: the desktop app as a transient user service, as systemd is asked for it
+    (service_control.run_transient(collect=False) runs exactly this on Linux). It gets the
+    user manager's environment (the session variables GNOME imported) and a cgroup of its
+    own, so neither the daemon's bare environment nor an IgorLM restart touches it. No
+    --collect: a failed unit stays readable until the next launch resets it."""
+    return service_control.transient_argv(unit, direct_argv(inst), log_path=None,
+                                          description=DESCRIPTION, cwd=inst["cwd"],
+                                          collect=False)
 
 
 def direct_argv(inst):
@@ -400,9 +385,9 @@ def run_cmd(argv, timeout):
 
 
 def unit_show(unit, run=run_cmd):
-    """`systemctl --user show` of `unit` (SHOW_PROPS), "" when systemctl did not answer."""
-    rc, out = run(["systemctl", "--user", "show", "-p", SHOW_PROPS, unit], 5)
-    return out if rc == 0 else ""
+    """The unit's SHOW_PROPS as the manager gives them (service_control.kept_properties():
+    `systemctl --user show` on Linux), {} when it did not answer. unit_outcome() reads it."""
+    return service_control.kept_properties(unit, run=run)
 
 
 # ---- what happened to it ---------------------------------------------------------------------
@@ -414,14 +399,23 @@ def _signame(status):
 
 
 def _exit_text(status):
-    return "exited cleanly (quit?)" if str(status) == "0" else f"exited with status {status}"
+    """How an exit status reads; a status that names a crash (a Windows program ended by
+    the system leaves one as its exit code: hostprocs.died_of) is named."""
+    if str(status) == "0":
+        return "exited cleanly (quit?)"
+    try:
+        crash = hostprocs.died_of(int(status))
+    except (TypeError, ValueError):
+        crash = ""
+    return f"exited with status {status}" + (f" ({crash})" if crash else "")
 
 
 def unit_outcome(show_text, elapsed):
-    """FR-A6/FR-A7: the launched unit's state from `systemctl show` text. "running" while it
+    """FR-A6/FR-A7: the launched unit's state from `systemctl show` text (or the same
+    properties as a dict: unit_show()). "running" while it
     runs; "dead" with why (a signal, an exit status, collected) once it is gone; "unknown"
     when systemctl said nothing, which never ends a wait by itself."""
-    f = parse_env(show_text)
+    f = show_text if isinstance(show_text, dict) else parse_env(show_text)
     if not f:
         return Outcome("unknown", "no answer from systemctl")
     active = f.get("ActiveState", "")
@@ -609,8 +603,20 @@ def _next_step(view):
     if plan == "owner-start":
         argv = _owner.owner_start_argv(view.get("owner") or "") or ["the owner unit's start"]
         return f"the next call runs `{' '.join(argv)}`"
-    how = "lms daemon up" if view.get("kind") == "llmster" else f"systemd-run --user --unit={UNIT}"
+    how = "lms daemon up" if view.get("kind") == "llmster" else _launch_how(view)
     return f"IgorLM starts it on the next call ({how})"
+
+
+def _launch_how(view):
+    """How the desktop app's launch reads: the view's "launch_how" (the caller's, from
+    service_control.transient_text()), else the systemd wording."""
+    return view.get("launch_how") or f"systemd-run --user --unit={UNIT}"
+
+
+def _launch_log(view):
+    """Where the launch's output is read: the view's "launch_log" (the caller's, from
+    service_control.log_text()), else the journal command."""
+    return view.get("launch_log") or f"journalctl --user -u {UNIT}"
 
 
 _FIXED_DOWN_TEXT = {
@@ -631,7 +637,7 @@ def _down_parts(view):
         parts.append(_last_text(state, now))
     parts.append(_next_step(view))
     if view.get("kind") == "desktop-app":
-        parts.append(f"launch log: journalctl --user -u {UNIT}")
+        parts.append(f"launch log: {_launch_log(view)}")
     return parts
 
 
@@ -643,7 +649,7 @@ def _down_detail(view):
     if busy:
         return (f"launching ({busy.get('method') or '?'}, "
                 f"{age_text(now - _num(busy.get('since'), float))} so far); see "
-                f"journalctl --user -u {UNIT}")
+                f"{_launch_log(view)}")
     if view.get("plan") == "held":
         return held_text(view.get("held"))
     if view.get("plan") in OWNER_PLANS:
@@ -655,7 +661,8 @@ def _down_detail(view):
 def doctor_line(view):
     """FR-A7: doctor's `lm studio` line. `view`: api_up, n_ids, url, error, plan (launch_plan
     with the session unchecked), kind, pid, state (the persisted launch state), now, home,
-    lms."""
+    lms; optionally launch_how and launch_log (how this host starts the desktop app and where
+    its output is read; the systemd wording when absent)."""
     if view.get("api_up"):
         return f"lm studio  : UP — {view.get('n_ids', 0)} model ids on {view.get('url')}"
     if view.get("plan") == "not-installed":
