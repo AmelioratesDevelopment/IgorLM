@@ -95,8 +95,6 @@ WARNING_PHRASES = (
     (r"mode file |unknown mode |unknown igorlm_mode ", None),    # routing status
     (r"no usable install pointer|install pointer \S+ points at|(no|last) plugin heartbeat|"
      r"could not check settings\.json|this checkout's hooks are still in", None),  # doctor wiring
-    # the installer's own lines (igorlm/installer.py, igorlm/legacy_tray.py): not answer text
-    (r"pre-existing |Linger=no for |the legacy tray \(pid ", None),
     # inside the evidence block (evidence.py): marks on server-read lines, not answer defects
     (r"unverified ", None),
     (r"evidence capped", None),

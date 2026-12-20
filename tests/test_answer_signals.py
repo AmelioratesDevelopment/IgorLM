@@ -226,13 +226,19 @@ def literal_templates(path):
 
 
 READER = "answer_signals.py"     # the parser: its patterns hold markers but emit nothing
+# The installer (it was install.sh and its shell libraries until it became Python, one program
+# for Linux and Windows): it prints its steps to a terminal, warning signs among them, and
+# builds no answer text, so its lines are not answer signals.
+INSTALLER = ("installer.py", "legacy_tray.py")
 
 
 def package_templates():
-    """(module, template) for every literal in igorlm/*.py but the reader: any module may
-    build answer text (the clew staleness notes move to clew_state.py with clew_explore)."""
+    """(module, template) for every literal in igorlm/*.py but the reader and the installer:
+    any other module may build answer text (the clew staleness notes move to clew_state.py
+    with clew_explore)."""
     paths = sorted(glob.glob(os.path.join(PACKAGE, "*.py")))
-    return [(os.path.basename(p), t) for p in paths if os.path.basename(p) != READER
+    return [(os.path.basename(p), t) for p in paths
+            if os.path.basename(p) != READER and os.path.basename(p) not in INSTALLER
             for t in literal_templates(p)]
 
 
