@@ -1878,25 +1878,41 @@ _DOWNLOAD_PAGE = "https://lmstudio.ai"
 # Re-checked 2026-11-14 against lmstudio.ai/docs/developer/core/headless_llmster (the install
 # line) and lmstudio.ai/docs/cli ("run LM Studio at least once"). The bootstrap line is the
 # plan's; the current docs page no longer shows it.
+_NOTE = "You need to run LM Studio at least once before you can use lms."
 _LINUX_GUIDANCE = {
     "download_page": _DOWNLOAD_PAGE,
     "headless": "curl -fsSL https://lmstudio.ai/install.sh | bash",
     "bootstrap": "~/.lmstudio/bin/lms bootstrap",
-    "note": "You need to run LM Studio at least once before you can use lms.",
+    "note": _NOTE,
 }
+# Checked 2026-12-19 from a Windows 11 machine: lmstudio.ai/install.ps1 serves LM Studio's
+# PowerShell installer of the headless daemon; %USERPROFILE%\.lmstudio\bin\lms.exe is where
+# LM Studio puts its CLI, the `cmd /c` line resolves and runs that program from cmd and from
+# PowerShell alike, and lms's own bootstrap code adds that bin folder to the user's PATH.
+# The line is LM Studio's own spelling of it. Nothing here was run to install anything.
+_WINDOWS_GUIDANCE = {
+    "download_page": _DOWNLOAD_PAGE,
+    "headless": "irm https://lmstudio.ai/install.ps1 | iex",
+    "bootstrap": "cmd /c %USERPROFILE%/.lmstudio/bin/lms.exe bootstrap",
+    "note": _NOTE,
+}
+# Per system: the lines above, and how the text introduces the headless install line.
+_GUIDANCE = {"Linux": (_LINUX_GUIDANCE, "with"),
+             "Windows": (_WINDOWS_GUIDANCE, "in PowerShell with")}
 
 
 def install_guidance(system: str | None) -> dict:
     """The official "LM Studio is missing" instructions for `system` (platform.system()
-    spelling), as text to display and copy; IgorLM never runs them (D-C14). Linux only for
-    now (D-C18); other systems get a plain "not available yet"."""
+    spelling), as text to display and copy; IgorLM never runs them (D-C14). Linux and
+    Windows; other systems get a plain "not available yet"."""
     system = system or platform.system()
-    if system != "Linux":
+    if system not in _GUIDANCE:
         return {"supported": False, "system": system,
                 "text": (f"Install guidance for {system} is not available yet: IgorLM "
-                         f"supports Linux only for now. See {_DOWNLOAD_PAGE}.")}
-    g = _LINUX_GUIDANCE
-    text = (f"Download LM Studio from {g['download_page']}, or install it headless with:\n"
+                         f"supports {' and '.join(_GUIDANCE)} only for now. See "
+                         f"{_DOWNLOAD_PAGE}.")}
+    g, how = _GUIDANCE[system]
+    text = (f"Download LM Studio from {g['download_page']}, or install it headless {how}:\n"
             f"  {g['headless']}\nThen add lms to your PATH with:\n  {g['bootstrap']}\n"
             f"{g['note']}")
     return {"supported": True, "system": system, **g, "text": text}
@@ -1906,9 +1922,10 @@ def lmstudio_facts(hostos_fns: Any, runtime_reader: Callable[[str], tuple[str, s
                    env: Mapping[str, str] | None = None, system: str | None = None,
                    home: str | None = None) -> dict:
     """The LM Studio panel's and the catalog's facts, composed from the locator contract
-    (`hostos_fns` provides H1-H4: today igorlm.lmstudio_locate, later hostos) and
+    (`hostos_fns` provides H1-H4: igorlm.lmstudio_locate, on Linux and Windows) and
     `runtime_reader` (lmstudio.runtime_selected). Passed in, so tests give the real functions
-    temp trees. On an unsupported OS: {"supported": False, "reason", "guidance"}."""
+    temp trees. On an OS the locator does not cover (macOS):
+    {"supported": False, "reason", "guidance"}."""
     try:
         where = hostos_fns.locate_lmstudio(env=env, system=system, home=home)
         installs = hostos_fns.lmstudio_installs(where["home"], system=system)

@@ -10,10 +10,10 @@ platform.system()'s spelling. A fix is one of three kinds:
          undo it, is setup_actions' (will_run, undo).
   LINK   a pointer to an existing IgorLM control: `href` is a Settings tab ("#models").
 
-The Linux rows are verified. The Windows rows are drafts from the plan's Windows column, all
-`verified=False`: setup_check shows a row only when it is verified, so no Windows text is
-shown until feature_cross_platform flips each row with evidence. A new OS is a new table here
-and nothing else.
+The Linux rows are verified. A Windows row is `verified=True` only where its instruction was
+checked on a real Windows machine, and setup_check shows a row only when it is verified: every
+other Windows row is a draft that is never shown (the comment above _WINDOWS says what was
+checked and why each draft is still one). A new OS is a new table here and nothing else.
 
 `ENGINE_FIXES[variant][system][check_id]` replaces a check's row where the fix depends on the
 engine the check failed for (Phase 2b, FR-S11); setup_check picks the variant from the first
@@ -62,6 +62,12 @@ JOB_RUNNING = "job-running"            # JOB_FIXES' variant: the catalog's insta
 ON_DISK = "on-disk"      # VERIFY_FIXES' variant: the files are on disk, the record is missing
 DOWNLOAD_PAGE = "https://lmstudio.ai/download"
 WINDOWS_DOWNLOAD = "https://lmstudio.ai/download/latest/win32/x64"
+NVIDIA_DRIVERS = "https://www.nvidia.com/drivers"
+# S0 names every OS that has a table here.
+_S0_TEXT = "Setup supports Linux and Windows for now."
+# S4: {bootstrap} is catalog.install_guidance()'s line for the OS.
+_S4_TEXT = ("Add lms to your PATH by running:\n  {bootstrap}\nthen open a new "
+            "terminal. IgorLM does not need this: it calls lms by its full path.")
 # S8/S10 (feature_lmstudio_management Task 1.5): read-only checks; writes wait for D-M8.
 # FR-20 (feature_lmstudio_management): the reversal of "never updates", bounded by D-M2.
 _LMSTUDIO_CARD = ("The LM Studio tab shows the installed version and how to update it; IgorLM "
@@ -130,7 +136,7 @@ class Fix(NamedTuple):
 
 
 _LINUX = {
-    "S0": Fix(GUIDE, "Setup supports Linux for now."),
+    "S0": Fix(GUIDE, _S0_TEXT),
     "S1a": Fix(GUIDE, "Run ./install.sh from your IgorLM checkout: its step 5 writes "
                       "~/.config/igorlm/backends.toml."),
     "S1b": Fix(LINK, _NOT_MANAGED, href="#models"),
@@ -138,8 +144,7 @@ _LINUX = {
                      "runs these steps: copy them and run them yourself.", url=DOWNLOAD_PAGE),
     "S3": Fix(GUIDE, "Open LM Studio once from your app menu, then come back. Its first run is "
                      "where you accept LM Studio's terms, and it creates the lms command."),
-    "S4": Fix(GUIDE, "Add lms to your PATH by running:\n  {bootstrap}\nthen open a new "
-                     "terminal. IgorLM does not need this: it calls lms by its full path."),
+    "S4": Fix(GUIDE, _S4_TEXT),
     "S5": Fix(ACT, "Open LM Studio from your app menu. " + _ACT_HERE, action_id=START_SERVER),
     "S6": Fix(ACT, "Start LM Studio's server: open LM Studio and turn the server on in its "
                    "Developer tab, or run:\n  {lms} server start\nTo undo, quit LM Studio "
@@ -165,20 +170,45 @@ _LINUX = {
     "S18": Fix(GUIDE, _S18_TEXT),
 }
 
-# Drafts (the plan's Windows column, all unverified): never shown while verified is False.
+# Windows. Checked 2026-12-19 on a Windows 11 machine (LM Studio 0.3.39 installed and not
+# running, an NVIDIA card with its driver), without starting LM Studio and without running
+# any lms command. The verified rows, and what was checked:
+#   S0   the checklist evaluates there (igorlmctl setup's own path, read-only).
+#   S2   the address answers with LM Studio's Windows installer (a redirect to
+#        installers.lmstudio.ai/win32/x64/<version>/LM-Studio-<version>-x64.exe); "run it at
+#        least once" is what lms itself says when it finds no LM Studio.
+#   S4   %USERPROFILE%\.lmstudio\bin\lms.exe is there; the `cmd /c` line resolves and runs a
+#        program at that path from cmd and from PowerShell; lms's bootstrap (its code, read in
+#        lms.exe) appends that bin folder to the user's PATH and says to open a new terminal.
+#   S11  the address answers (NVIDIA's driver page); nvidia-smi.exe, which IgorLM reads the
+#        card with, is NVIDIA's own program in C:\Windows\System32, put there by the driver.
+#   S13  the models folder is the real folder LM Studio downloads to, and S13 measures the
+#        free space of the drive that holds it.
+# The drafts, and why each is still one:
+#   S1a  names an IgorLM installer for Windows, which does not exist yet. The path is the
+#        owner's decision: the same ~/.config/igorlm/backends.toml as on Linux.
+#   S3, S7, S8, S10, S12   say what to open or press in LM Studio's own window (or the Start
+#        menu), which was not opened: the machine's install could not be started.
+#   S5, S6, S9   offer an action that starts LM Studio or runs a state-changing lms command,
+#        which was not allowed to run. And `lms link` does not exist in the lms.exe of
+#        LM Studio 0.3.39: S9's commands are unknown there.
+#   S1b, S14, S15, S16, S18   point into IgorLM's own Settings pages or igorlmctl, which do
+#        not run on Windows yet.
+#   S17  names systemd units; what owns an LM Studio another program starts on Windows is not
+#        decided.
 _WINDOWS = {
-    "S0": Fix(GUIDE, "Setup does not support Windows yet.", verified=False),
-    "S1a": Fix(GUIDE, "Run the IgorLM installer: it writes "
-                      "%LOCALAPPDATA%\\igorlm\\config\\backends.toml.", verified=False),
+    "S0": Fix(GUIDE, _S0_TEXT),
+    "S1a": Fix(GUIDE, "Run the IgorLM installer from your IgorLM checkout: it writes "
+                      "%USERPROFILE%\\.config\\igorlm\\backends.toml.", verified=False),
     "S1b": Fix(LINK, _NOT_MANAGED, verified=False, href="#models"),
-    "S2": Fix(GUIDE, "Download LM Studio's installer from " + WINDOWS_DOWNLOAD + " and run it. "
-                     "IgorLM never runs it for you.", verified=False, url=WINDOWS_DOWNLOAD),
+    "S2": Fix(GUIDE, "Download LM Studio's installer from " + WINDOWS_DOWNLOAD + " and run "
+                     "it, then open LM Studio once: you need to run it at least once before "
+                     "you can use lms. IgorLM never runs these steps for you.",
+              url=WINDOWS_DOWNLOAD),
     "S3": Fix(GUIDE, "Open LM Studio once from the Start menu, then come back. Its first run "
                      "is where you accept LM Studio's terms, and it creates lms.exe.",
               verified=False),
-    "S4": Fix(GUIDE, "Add lms to your PATH by running:\n"
-                     "  cmd /c %USERPROFILE%/.lmstudio/bin/lms.exe bootstrap\n"
-                     "Only terminals opened afterwards see the change.", verified=False),
+    "S4": Fix(GUIDE, _S4_TEXT),
     "S5": Fix(ACT, "Open LM Studio from the Start menu. " + _ACT_HERE,
               action_id=START_SERVER, verified=False),
     "S6": Fix(ACT, "Start LM Studio's server: open LM Studio and turn the server on in its "
@@ -192,13 +222,13 @@ _WINDOWS = {
                    "  {lms} link enable\n" + _ACT_HERE, action_id=LINK_OFF, verified=False),
     "S10": Fix(GUIDE, "\"Just-in-Time Model Loading\" decides whether a request for a model "
                       "that is not loaded loads it. " + _READS_SETTING, verified=False),
-    "S11": Fix(GUIDE, "Install the NVIDIA driver from NVIDIA's driver download page, then "
-                      "restart Windows.", verified=False),
+    "S11": Fix(GUIDE, "Install the NVIDIA driver from " + NVIDIA_DRIVERS + ". IgorLM reads "
+                      "the card with nvidia-smi, which the driver installs. IgorLM never "
+                      "installs a driver.", url=NVIDIA_DRIVERS),
     "S12": Fix(GUIDE, _S12_TEXT,
                verified=False),
-    "S13": Fix(GUIDE, "Free {need_gb} in the models folder ({models_dir}), or point LM "
-                      "Studio's models folder at a bigger drive (LM Studio, My Models).",
-               verified=False),
+    "S13": Fix(GUIDE, "Free {need_gb} on the drive that holds LM Studio's models folder "
+                      "({models_dir})."),
     "S14": Fix(LINK, _S14_TEXT, verified=False, href="#catalog"),
     "S15": Fix(LINK, _S15_TEXT, verified=False, href="#catalog"),
     "S16": Fix(LINK, _S16_TEXT, verified=False, href="#home"),
@@ -243,7 +273,8 @@ ENGINE_FIXES: dict[str, dict[str, dict[str, Fix]]] = {
 
 
 def _link_on_rows(verified: bool) -> dict[str, Fix]:
-    """LINK_ON's row: the same lms verb on every OS (Windows unverified, as every row)."""
+    """LINK_ON's row: the same lms verb on every OS (Windows unverified: no lms command
+    was run there)."""
     return {
         "S9": Fix(ACT, "IgorLM turned LM Link off. To turn it on again, run:\n"
                        "  {lms} link enable\n" + _ACT_HERE, action_id=LINK_ON,
@@ -268,8 +299,8 @@ JOB_FIXES: dict[str, dict[str, dict[str, Fix]]] = {
 
 
 def _verify_rows(verified: bool) -> dict[str, Fix]:
-    """ON_DISK's row: S14's Verify now, the same act on every OS (Windows unverified, as every
-    row there)."""
+    """ON_DISK's row: S14's Verify now, the same act on every OS (Windows unverified: the
+    install job does not run there yet)."""
     return {"S14": Fix(ACT, _S14_VERIFY_TEXT, action_id=VERIFY_CHAT, verified=verified)}
 
 
@@ -287,7 +318,7 @@ def gb_text(n_bytes: float) -> str:
 
 def fix_for(system: str, check_id: str, variant: str | None = None) -> Fix | None:
     """The fix to show for `check_id` on `system`: its row when the OS has a table and the row
-    is verified, else None (an OS without a table, or a draft, shows nothing). Given a
+    is verified, else None (an OS without a table, or a draft row, shows nothing). Given a
     `variant` (OFF_LOOPBACK, NONE_ENABLED, LINK_ON, JOB_RUNNING or ON_DISK) the row is
     ENGINE_FIXES's, LINK_FIXES's, JOB_FIXES's or VERIFY_FIXES's where the check has one
     there."""

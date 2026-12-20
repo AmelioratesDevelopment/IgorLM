@@ -1,13 +1,15 @@
 """
-Where LM Studio is on this machine, and what GPU it has: the Linux-only locator.
+Where LM Studio is on this machine, and what GPU it has: the locator, on Linux and Windows.
 
-feature_lmstudio_model_catalog defines a contract with feature_cross_platform's `hostos` layer
-(its table H1-H5). Decision D-C18 moved multi-OS support last, so there is no hostos layer yet.
-This module implements those five functions with the contract's exact names, arguments and
-return shapes, for Linux only. On any other OS each function that takes `system` (and
-process_running, which needs /proc) raises UnsupportedOS with a clear "not supported on this OS
-yet". When feature_cross_platform resumes, hostos absorbs this module behind the same
-signatures.
+feature_lmstudio_model_catalog defines the locator contract (its table H1-H5), and this module
+implements it with the contract's exact names, arguments and return shapes. LM Studio keeps the
+same files in the same layout on both systems (its home, `.internal/*-install-location.json`,
+`settings.json`), so one implementation serves both. What differs is a small table of names
+per system (RULES: what the CLI's file is called and what a terminal appends to a command
+name), chosen by `system`, which every function takes so that either system's rules are tested
+on the other. Process facts come from igorlm.hostos.procs. On any other OS (macOS) each
+function that takes `system`, and process_running, raises UnsupportedOS with a clear "not
+supported on this OS yet".
 
   H1 locate_lmstudio(env, system, home) -> {lms, home, api}
   H2 lmstudio_installs(home, system)    -> [{kind, path, argv, cwd}], llmster first
@@ -27,8 +29,8 @@ feature_lmstudio_model_catalog Phase 3 adds H6 (G10, resolved 2026-11-16, "Short
                                            source of the catalog identifier's host slug; only
                                            server._catalog_identity() calls it)
 
-Everything here reads files or /proc only, and never runs `lms`. The one command it can run
-is H5's read-only `nvidia-smi --query-gpu` (IGORLM_NVIDIA_SMI, else PATH), through the
+Everything here reads files and process facts only, and never runs `lms`. The one command it
+can run is H5's read-only `nvidia-smi --query-gpu` (IGORLM_NVIDIA_SMI, else PATH), through the
 injected bounded `run`. Stdlib only.
 """
 from __future__ import annotations
@@ -38,10 +40,10 @@ import platform
 import shutil
 import socket
 from collections.abc import Callable, Iterable, Mapping
+from typing import NamedTuple
 
 from igorlm import lmstudio
 
-SUPPORTED_SYSTEM = "Linux"
 DEFAULT_API = "http://127.0.0.1:1234/v1"       # server.LMSTUDIO's default (IGORLM_LMSTUDIO)
 # lms's own search order after IGORLM_LMS: the current home, then the older cache home.
 _CLI_HOMES = (".lmstudio", os.path.join(".cache", "lm-studio"))
@@ -51,52 +53,100 @@ NVIDIA_ENV = "IGORLM_NVIDIA_SMI"             # server.NVIDIA_SMI's override, hon
 MIB = 1024 * 1024
 UNKNOWN_ACCELERATOR = {"kind": "unknown", "vram_mib": None, "unified_mib": None, "gpu": None}
 
+CLI_COMMAND = "lms"                          # what a user types in a terminal
+
 Runner = Callable[[list[str], float], tuple[int, str]]
 
 
+class Rules(NamedTuple):
+    """What differs between the systems IgorLM finds LM Studio on: names only.
+
+    Attributes:
+        cli: the CLI's file name in <LM Studio's home>/bin.
+        extensions: what a terminal appends to a command name when it looks on PATH, in its
+            order ("" is the bare name). On Windows the env's PATHEXT replaces it when set.
+    """
+    cli: str
+    extensions: tuple[str, ...]
+
+
+# Windows, measured 2026-12-19 on a Windows 11 machine with LM Studio 0.3.39: the CLI is
+# %USERPROFILE%\.lmstudio\bin\lms.exe, and .internal\app-install-location.json names the app
+# (C:\Program Files\LM Studio\LM Studio.exe) with the same keys as on Linux.
+RULES: Mapping[str, Rules] = {
+    "Linux": Rules("lms", ("",)),
+    "Windows": Rules("lms.exe", (".com", ".exe", ".bat", ".cmd")),
+}
+SUPPORTED_SYSTEMS = tuple(RULES)
+
+
 class UnsupportedOS(NotImplementedError):
-    """Raised on any OS but Linux: discovery there arrives with feature_cross_platform."""
+    """Raised on an OS that has no row in RULES (macOS today)."""
 
 
-def _require_linux(system: str | None, what: str) -> None:
+def _rules(system: str | None, what: str) -> Rules:
+    """`system`'s rules (default: this machine's).
+
+    Raises:
+        UnsupportedOS: on any OS but Linux and Windows.
+    """
     system = system or platform.system()
-    if system != SUPPORTED_SYSTEM:
+    rules = RULES.get(system)
+    if rules is None:
         raise UnsupportedOS(f"{what} is not supported on this OS yet ({system}): IgorLM "
-                            f"finds LM Studio on Linux only until cross-platform support lands")
+                            f"finds LM Studio on {' and '.join(SUPPORTED_SYSTEMS)} only")
+    return rules
 
 
 def _is_cli(path: str) -> bool:
+    """An existing file this user may run (the exec bit; on Windows every file passes it)."""
     return os.path.isfile(path) and os.access(path, os.X_OK)
 
 
-def _find_lms(env: Mapping[str, str], user_home: str) -> str | None:
+def _on_path(env: Mapping[str, str], rules: Rules) -> str | None:
+    """The `lms` a terminal finds on the env's PATH, or None: each folder in order, the
+    command's name with each extension the system appends. PATH alone: an empty entry is
+    skipped, so the current directory never counts."""
+    extensions = rules.extensions
+    if extensions != ("",) and env.get("PATHEXT"):
+        extensions = tuple(e.lower() for e in env["PATHEXT"].split(os.pathsep) if e)
+    for folder in (env.get("PATH") or "").split(os.pathsep):
+        for ext in extensions if folder else ():
+            candidate = os.path.join(folder, CLI_COMMAND + ext)
+            if _is_cli(candidate):
+                return candidate
+    return None
+
+
+def _find_lms(env: Mapping[str, str], user_home: str, rules: Rules) -> str | None:
     """IGORLM_LMS when set (authoritative: a missing file means no CLI, never another
-    binary in its place), then each CLI home's bin/lms, then PATH."""
+    binary in its place), then each CLI home's bin/<cli>, then PATH."""
     override = env.get("IGORLM_LMS")
     if override:
         return override if _is_cli(override) else None
     for sub in _CLI_HOMES:
-        candidate = os.path.join(user_home, sub, "bin", "lms")
+        candidate = os.path.join(user_home, sub, "bin", rules.cli)
         if _is_cli(candidate):
             return candidate
-    return shutil.which("lms", path=env.get("PATH") or "")
+    return _on_path(env, rules)
 
 
 def locate_lmstudio(env: Mapping[str, str] | None = None, system: str | None = None,
                     home: str | None = None) -> dict[str, str | None]:
     """H1: {"lms": path or None, "home": LM Studio's home, "api": base URL}.
 
-    `home` (the argument) is the user's home directory, default the env's HOME. LM Studio's
-    home is IGORLM_LMSTUDIO_HOME, else two levels above `lms`, else ~/.lmstudio. It is
-    returned even when there is no CLI: a GUI-only install has a home before `lms bootstrap`.
+    `home` (the argument) is the user's home directory, default the env's HOME, else its
+    USERPROFILE (what Windows sets). LM Studio's home is IGORLM_LMSTUDIO_HOME, else two
+    levels above `lms`, else ~/.lmstudio. It is returned even when there is no CLI: a
+    GUI-only install has a home before `lms bootstrap`.
 
     Raises:
-        UnsupportedOS: on any OS but Linux.
+        UnsupportedOS: on any OS but Linux and Windows.
     """
-    _require_linux(system, "Locating LM Studio")
+    rules = _rules(system, "Locating LM Studio")
     env = os.environ if env is None else env
-    user_home = home or env.get("HOME") or os.path.expanduser("~")
-    lms = _find_lms(env, user_home)
+    user_home = home or env.get("HOME") or env.get("USERPROFILE") or os.path.expanduser("~")
+    lms = _find_lms(env, user_home, rules)
     lm_home = env.get("IGORLM_LMSTUDIO_HOME") or (
         os.path.dirname(os.path.dirname(lms)) if lms else os.path.join(user_home, ".lmstudio"))
     return {"lms": lms, "home": lm_home, "api": env.get("IGORLM_LMSTUDIO") or DEFAULT_API}
@@ -105,22 +155,25 @@ def locate_lmstudio(env: Mapping[str, str] | None = None, system: str | None = N
 def lmstudio_installs(home: str, system: str | None = None) -> list[dict]:
     """H2: every install LM Studio's `.internal/{llmster,app}-install-location.json` names, as
     {"kind", "path", "argv", "cwd"}, llmster first; a file naming a missing program is
-    skipped. Linux has no default location (an AppImage has no fixed path).
+    skipped. Those files are the one source on both systems: no default location is
+    searched (an AppImage has no fixed path, and a Windows install is per user or for
+    every user), so an LM Studio that was installed and never opened is not found yet.
 
     Raises:
-        UnsupportedOS: on any OS but Linux.
+        UnsupportedOS: on any OS but Linux and Windows.
     """
-    _require_linux(system, "Finding LM Studio's installs")
+    _rules(system, "Finding LM Studio's installs")
     return lmstudio.installs(home)
 
 
 def process_running(exes: Iterable[str]) -> bool:
-    """H3: True iff one of this user's main processes runs one of `exes` (a /proc scan).
+    """H3: True iff one of this user's main processes runs one of `exes` (a scan of the
+    machine's processes, igorlm.hostos.procs).
 
     Raises:
-        UnsupportedOS: on any OS but Linux (there is no /proc to scan).
+        UnsupportedOS: on any OS but Linux and Windows.
     """
-    _require_linux(None, "Checking whether LM Studio runs")
+    _rules(None, "Checking whether LM Studio runs")
     wanted = [e for e in exes if e]
     return bool(wanted) and bool(lmstudio.scan_pids(wanted))
 
@@ -147,11 +200,10 @@ def cli_on_path(env: Mapping[str, str] | None = None, system: str | None = None)
     no CLI on it (never the process's own PATH or the current directory).
 
     Raises:
-        UnsupportedOS: on any OS but Linux.
+        UnsupportedOS: on any OS but Linux and Windows.
     """
-    _require_linux(system, "Looking for lms on PATH")
-    env = os.environ if env is None else env
-    return shutil.which("lms", path=env.get("PATH") or "")
+    rules = _rules(system, "Looking for lms on PATH")
+    return _on_path(os.environ if env is None else env, rules)
 
 
 def disk_free_mib(path: str | None) -> int | None:
@@ -188,7 +240,7 @@ def _find_nvidia_smi(env: Mapping[str, str]) -> str | None:
     bare name looked up on PATH as its subprocess call does; a missing tool means none, never
     another one in its place), else nvidia-smi on PATH."""
     override = env.get(NVIDIA_ENV)
-    if override and os.sep in override:
+    if override and os.path.dirname(override):
         return override if _is_cli(override) else None
     return shutil.which(override or "nvidia-smi", path=env.get("PATH") or "")
 
@@ -201,9 +253,9 @@ def accelerator(env: Mapping[str, str] | None = None, system: str | None = None,
     unparsable output is "unknown": nothing proves this machine has no GPU.
 
     Raises:
-        UnsupportedOS: on any OS but Linux.
+        UnsupportedOS: on any OS but Linux and Windows.
     """
-    _require_linux(system, "Reading this machine's GPU")
+    _rules(system, "Reading this machine's GPU")
     exe, rc, out = nvidia_smi_query(os.environ if env is None else env, run)
     parsed = parse_nvidia_smi(out) if exe is not None and rc == 0 else None
     return parsed or dict(UNKNOWN_ACCELERATOR)

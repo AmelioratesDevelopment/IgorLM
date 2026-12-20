@@ -12,28 +12,34 @@ What is read, and how sure it is:
     Network ON was not observed, so it is not read; S8 stays on the listener (below).
   * "Serve on Local Network" moved LM Studio's listener from 127.0.0.1:1234 to 0.0.0.0:1234 on
     the laptop (`ss -ltn` before and after). That is recorded, so where the key is not
-    confirmed, S8 is answered by the address LM Studio's server listens on (Linux:
-    /proc/net/tcp and tcp6, read-only), for the port of LM Studio's API address.
+    confirmed, S8 is answered by the address LM Studio's server listens on
+    (igorlm.hostos.net.listeners(): the system's own table of listening sockets, read-only,
+    on Linux and on Windows), for the port of LM Studio's API address.
   * <home>/settings.json's jitModelTTL.ttlSeconds (3600 on the laptop) was logged by a grep one
     level below the top, under a parent key the grep did not show: it is looked up at any depth.
 
-Pure over text and JSON values, with three small read-only file reads. No network, no `lms`.
-Stdlib only.
+WINDOWS (measured 2026-12-19, LM Studio 0.3.39): .internal\\http-server-config.json is the
+same file with the same keys ("justInTimeModelLoading": true, "networkInterface":
+"127.0.0.1", "port": 1234). That version keeps its settings.json under %APPDATA%\\LM Studio,
+not in LM Studio's home, so the JIT TTL is not known there; whether LM Studio 0.4 keeps it in
+its home on Windows, as it does on Linux, was not available to measure.
+
+Pure over JSON values, with small read-only file reads and one read of the system's listening
+sockets. No connection is made, no `lms`. Stdlib only.
 """
 from __future__ import annotations
 
 import ipaddress
 import json
 import os
-import sys
 import urllib.parse
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from typing import Any, NamedTuple
+
+from igorlm.hostos import net as hostnet
 
 SERVER_CONFIG = os.path.join(".internal", "http-server-config.json")
 SETTINGS_FILE = "settings.json"
-PROC_TCP = ("/proc/net/tcp", "/proc/net/tcp6")
-LISTEN_STATE = "0A"
 SOURCE_CONFIG, SOURCE_LISTENER = "config", "listener"
 # The keys Phase 0 confirmed in http-server-config.json: setting -> a path of keys to a JSON
 # boolean (V-2, 2026-11-23). "local_network" is absent on purpose: its on-value was not seen.
@@ -66,53 +72,10 @@ class ServerSettings(NamedTuple):
 
 
 # ---- the listener (recorded fact) --------------------------------------------------------------
-def _hex_address(text: str) -> str | None:
-    """/proc/net/tcp's hex address (IPv4: one host-order word; IPv6: four) as text."""
-    try:
-        raw = bytes.fromhex(text)
-    except ValueError:
-        return None
-    flip = (lambda b: b[::-1]) if sys.byteorder == "little" else (lambda b: b)
-    if len(raw) == 4:
-        return str(ipaddress.IPv4Address(flip(raw)))
-    if len(raw) == 16:
-        words = b"".join(flip(raw[i:i + 4]) for i in range(0, 16, 4))
-        return f"[{ipaddress.IPv6Address(words)}]"
-    return None
-
-
-def parse_listeners(text: str, port: int) -> list[str]:
-    """The "address:port" of every LISTEN row on `port` in /proc/net/tcp{,6} text. Pure."""
-    found = []
-    for line in text.splitlines()[1:]:
-        fields = line.split()
-        if len(fields) < 4 or fields[3] != LISTEN_STATE:
-            continue
-        addr, _sep, hex_port = fields[1].partition(":")
-        try:
-            if int(hex_port, 16) != port:
-                continue
-        except ValueError:
-            continue
-        host = _hex_address(addr)
-        if host:
-            found.append(f"{host}:{port}")
-    return found
-
-
-def read_listeners(port: int, files: Iterable[str] = PROC_TCP) -> list[str] | None:
-    """parse_listeners() over the kernel's tables, or None when none could be read (off
-    Linux). Read-only."""
-    found, read_any = [], False
-    for path in files:
-        try:
-            with open(path, encoding="ascii", errors="replace") as f:
-                text = f.read()
-        except OSError:
-            continue
-        read_any = True
-        found += parse_listeners(text, port)
-    return found if read_any else None
+def read_listeners(port: int) -> list[str] | None:
+    """The "address:port" of every socket listening on `port` on this machine
+    (hostos.net.listeners), or None when the system's table could not be read. Read-only."""
+    return hostnet.listeners(port)
 
 
 def _is_loopback(address: str) -> bool:
@@ -196,7 +159,7 @@ def _from_listener(listen: list[str] | None, port: int | None) -> tuple[bool | N
     if port is None:
         return None, "LM Studio's API address is not known"
     if listen is None:
-        return None, "the listening sockets could not be read on this OS"
+        return None, "the listening sockets could not be read on this machine"
     if not listen:
         return None, f"LM Studio's server is not listening on port {port}"
     return not all(_is_loopback(a) for a in listen), None
@@ -206,7 +169,8 @@ def server_settings(home: str | None, api: str | None, *,
                     keys: Mapping[str, tuple[str, ...]] = CONFIRMED_KEYS,
                     listen: list[str] | None = None) -> ServerSettings:
     """LM Studio's server settings (module docstring). `listen` is the listener addresses
-    when the caller has them; None reads /proc for the API's port. Never raises."""
+    when the caller has them; None reads the system's listening sockets for the API's
+    port. Never raises."""
     port = api_port(api)
     if listen is None and port is not None:
         listen = read_listeners(port)

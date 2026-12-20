@@ -21,7 +21,7 @@ test_bench_session
 test_bench_settings_gate
 test_bench_shared
 test_bench_stage
-test_catalog
+test_catalog   # three cases left: they spawn /usr/bin/python3 (t_09, t_09b, t_28)
 test_catalog_api
 test_catalog_ctx_variant
 test_catalog_healer
@@ -78,10 +78,8 @@ test_launch_execute
 test_ledger_stats
 test_ledger_telemetry
 test_lmstudio_api
-test_lmstudio_app
 test_lmstudio_jobs
 test_lmstudio_launch
-test_lmstudio_locate
 test_lmstudio_owner
 test_lmstudio_power
 test_locate
@@ -119,9 +117,7 @@ test_settings_tabs
 test_settings_tui_pty
 test_setup_actions
 test_setup_api
-test_setup_check
-test_setup_check_keeper
-test_setup_check_lmmgmt
+test_setup_check_keeper   # one case left: keeper.keeper_alive() reads /proc (rt_08)
 test_setup_cli
 test_setup_verify_chat
 test_statefile
