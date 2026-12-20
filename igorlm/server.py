@@ -10599,6 +10599,8 @@ def _bench_files(entry, identifier):
         files.update({
             "LM Studio backend preferences": os.path.join(home, ".internal",
                                                           _lmstudio.BACKEND_PREFS),
+            "LM Studio backend preferences (v2)": os.path.join(
+                home, ".internal", _lmstudio.BACKEND_PREFS_V2),
             "LM Studio server config": os.path.join(home, lmstudio_settings.SERVER_CONFIG),
             "LM Studio settings.json": os.path.join(home, lmstudio_settings.SETTINGS_FILE)})
     chat = _catalog_identity(_chat_model()) if _chat_model() else None

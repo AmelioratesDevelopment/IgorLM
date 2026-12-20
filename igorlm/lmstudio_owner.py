@@ -46,6 +46,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import NamedTuple
 
 from igorlm import backends
+from igorlm.hostos import paths as hostpaths
 from igorlm.hostos import procs as hostprocs
 from igorlm.hostos import services as hostservices
 
@@ -142,7 +143,7 @@ def _units_problem(value: object) -> str:
 
 
 def _files_problem(value: object) -> str:
-    if isinstance(value, list) and all(isinstance(v, str) and os.path.isabs(v) for v in value):
+    if isinstance(value, list) and all(_abs_path(v) for v in value):
         return ""
     return f"external_hold_files must be a list of absolute paths, got {value!r}"
 
@@ -187,7 +188,9 @@ class LeaseConfig(NamedTuple):
 
 
 def _abs_path(value: object) -> bool:
-    return isinstance(value, str) and os.path.isabs(value)
+    """A text that names one place wherever the daemon stands (hostpaths.absolute: on Windows
+    a path needs its drive, whatever the Python version's own isabs says)."""
+    return isinstance(value, str) and hostpaths.absolute(value)
 
 
 def _ttl_ok(value: object) -> bool:
