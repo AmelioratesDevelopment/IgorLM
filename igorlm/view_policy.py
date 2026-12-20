@@ -7,8 +7,9 @@ returns the few verified lines worth reading. They share this module, so their s
 arithmetic, thresholds and exemptions cannot drift:
 
   * scope: images, PDFs, notebooks, binaries, instruction paths (`/.claude/`, CLAUDE.md,
-    AGENTS.md, SKILL.md), Claude's temp root ($TMPDIR/claude-*) and the IgorLM state dir
-    are exempt (D-3); the Bash rule covers source files only (D-4);
+    AGENTS.md, SKILL.md), Claude's temp root ($TMPDIR/claude-* on Linux, %TEMP%\\claude on
+    Windows) and the IgorLM state dir are exempt (D-3); the Bash rule covers source files
+    only (D-4);
   * span: the lines a Read's offset/limit, or a Bash command's sed/head/tail/cat/nl/awk
     producer and its narrowing pipes, would show; a view is a candidate only when it is
     over LINES_MAX lines AND over BYTES_MAX bytes (D-2). The defaults are 120 lines and 6 KB;
@@ -26,21 +27,31 @@ balancer are up" (Health), so this module never touches the network and its test
 stand-in. Stdlib only: the gates import it on the system python3. The knob's command line
 (`igorlmctl gates`) runs as a module from the repo root, `python3 -m igorlm.view_policy`:
 the gates put the repo root AFTER the stdlib on sys.path, so this file never adds it itself.
+
+PATHS, on Linux and on Windows. A Read's file_path arrives as the system spells it
+(`C:\\dir\\f.py` on Windows); a Bash command names files the shell's way, which on Windows
+(Git Bash) may also be `C:/dir/f.py` or `/c/dir/f.py`. resolve() is the one place a command's
+path becomes a file name (the host layer's shell.native_path knows the shell's spelling), and
+every comparison of two paths goes through gate_journal.same_path / under or _folded(): exact
+on Linux, blind to case and to the separator on Windows.
+
+SPEED. Every Read and every Bash call pays this module's import, so what only some decisions
+need is imported where it is needed: the knob (igorlm.setting) when a span is measured, the
+port probe and the HTTP client when a gate is about to deny.
 """
+import collections
 import itertools
 import json
 import os
 import re
 import shlex
-import socket
 import stat
 import sys
 import time
-from typing import NamedTuple
 
 from igorlm import briefing_log
 from igorlm import gate_journal
-from igorlm import setting
+from igorlm.hostos import shell
 
 LINES_MAX = 120                      # the DEFAULT threshold; lines_max() is the one in force
 BYTES_MAX = 6 * 1024                 # likewise: bytes_max()
@@ -63,27 +74,14 @@ SOURCE_EXTS = frozenset(
     ".dtsi .overlay .proto .css .scss .html".split())
 
 
-class Span(NamedTuple):
-    """What a view shows: its line count, its bytes, and the first and last file lines."""
-    lines: int
-    nbytes: int
-    first: int
-    last: int
-
-
-class View(NamedTuple):
-    """One Bash view: the file, its selection steps (select_ranges) and the command text."""
-    path: str
-    steps: list
-    text: str
-
-
-class Verdict(NamedTuple):
-    """deny: a candidate the gate redirects once IgorLM is up; why: the exemption that
-    allowed it, or "deny"; span: the view's Span once measured."""
-    deny: bool
-    why: str
-    span: object = None
+# collections.namedtuple, not typing.NamedTuple: `typing` alone costs every hook 1 to 3 ms.
+Span = collections.namedtuple("Span", "lines nbytes first last")
+Span.__doc__ = "What a view shows: its line count, its bytes, and the first and last file lines."
+View = collections.namedtuple("View", "path steps text")
+View.__doc__ = "One Bash view: the file, its selection steps (select_ranges), the command text."
+Verdict = collections.namedtuple("Verdict", "deny why span", defaults=(None,))
+Verdict.__doc__ = ("deny: a candidate the gate redirects once IgorLM is up; why: the exemption "
+                   "that allowed it, or \"deny\"; span: the view's Span once measured.")
 
 
 def locate_max_input(env=None):
@@ -98,6 +96,7 @@ def locate_max_input(env=None):
 def lines_setting(state=None):
     """The view gates' line threshold as a Setting: <state>/view-lines, then
     IGORLM_VIEW_MAX_LINES, then LINES_MAX."""
+    from igorlm import setting
     return setting.Setting("view lines", LINES_MAX, LINES_ENV,
                            os.path.join(state or briefing_log.state_dir(), LINES_FILE),
                            parse=setting.int_between(1, LINES_KNOB_MAX))
@@ -106,6 +105,7 @@ def lines_setting(state=None):
 def bytes_setting(state=None):
     """The byte floor as a Setting: <state>/view-bytes, then IGORLM_VIEW_MAX_BYTES, then
     BYTES_MAX."""
+    from igorlm import setting
     return setting.Setting("view bytes", BYTES_MAX, BYTES_ENV,
                            os.path.join(state or briefing_log.state_dir(), BYTES_FILE),
                            parse=setting.int_between(1, BYTES_KNOB_MAX))
@@ -129,12 +129,49 @@ def killed(state=None):
 
 
 # ---- scope --------------------------------------------------------------------------------
+CLAUDE_DIR = ".claude"
+CLAUDE_TEMP = "claude"               # Claude Code's own directory under the temp dir, see below
+
+
+def _folded(path):
+    """`path` as two spellings of one path compare equal on this system (os.path.normcase:
+    itself on Linux; lower case with one separator on Windows)."""
+    return os.path.normcase(path)
+
+
+_INSTRUCTION_KEYS = frozenset(_folded(name) for name in INSTRUCTION_NAMES)
+
+
+_TEMP_PREFIXES = {}                  # temp dir -> its folded `<temp>/claude` prefixes
+
+
+def _claude_temp_prefixes():
+    """`<temp dir>/claude`, folded, by the temp dir's name and by what it resolves to (a
+    Windows %TEMP% may hold a short 8.3 spelling of the folder Claude Code names in full).
+    Resolved once per temp dir: scope() asks for every path it judges."""
+    temp = shell.temp_dir()
+    if temp not in _TEMP_PREFIXES:
+        _TEMP_PREFIXES[temp] = tuple({_folded(os.path.join(root, CLAUDE_TEMP))
+                                      for root in (temp, os.path.realpath(temp))})
+    return _TEMP_PREFIXES[temp]
+
+
+def _in_claude_temp(path):
+    """True for a folded path under Claude Code's own temp root: `claude-<uid>` under the
+    temp dir on Linux, `claude` under it on Windows (measured: %TEMP%\\claude\\...). One rule
+    for both: a directory there named `claude`, or whose name starts with `claude-`."""
+    return any(path.startswith(prefix) and path[len(prefix):len(prefix) + 1] in ("-", os.sep)
+               for prefix in _claude_temp_prefixes())
+
+
 def _exempt_path(path, state):
-    if "/.claude/" in path or os.path.basename(path) in INSTRUCTION_NAMES:
+    """True for an instruction path, a path under Claude Code's temp root or one in the
+    IgorLM state dir. `path` is absolute."""
+    path = _folded(path)
+    if (os.sep + CLAUDE_DIR + os.sep) in path or os.path.basename(path) in _INSTRUCTION_KEYS:
         return True
-    temp_root = os.path.join(os.environ.get("TMPDIR") or "/tmp", "claude-")
     home = os.path.realpath(state or briefing_log.state_dir())
-    return path.startswith(temp_root) or path == home or path.startswith(home + "/")
+    return _in_claude_temp(path) or gate_journal.under(path, home)
 
 
 def scope(path, state=None):
@@ -387,6 +424,15 @@ def _one_file(got):
     return None if name == "-" or "$" in name or "`" in name else name
 
 
+def resolve(cwd, name):
+    """The file a Bash command means by `name` while its working directory is `cwd` (the
+    hook's own, or what an earlier resolve() made of a `cd`): `~` expanded, the shell's own
+    spelling of a path turned into this system's (shell.native_path: `/c/dir/f.py` on
+    Windows), a relative name taken from `cwd`. The ONE place a command's path becomes a file
+    name, for the view rule and for the Bash gate."""
+    return os.path.join(cwd, shell.native_path(os.path.expanduser(name)))
+
+
 def _producer(argv, cwd):
     """(absolute path, selections) when `argv` views exactly one resolvable file."""
     if argv[0] in _PREFIXES and len(argv) > 1:
@@ -394,8 +440,7 @@ def _producer(argv, cwd):
     parse = _PRODUCERS.get(argv[0])
     got = parse(argv[1:]) if parse else None
     name = _one_file(got)
-    return (os.path.normpath(os.path.join(cwd, os.path.expanduser(name))), got[1]) if name \
-        else None
+    return (os.path.normpath(resolve(cwd, name)), got[1]) if name else None
 
 
 def _consumer(argv):
@@ -435,7 +480,7 @@ def bash_views(cmd, cwd):
     for stages in segments:
         first = stages[0]
         if len(stages) == 1 and first[0] == "cd" and len(first) > 1:
-            cwd = os.path.join(cwd, os.path.expanduser(first[1]))
+            cwd = resolve(cwd, first[1])
             continue
         view = _view(stages, cwd)
         if view:
@@ -477,8 +522,10 @@ def _journal_exemption(path, span, kind, state, now, insist_key):
         return "cited"
     if gate_journal.has_grant(records, path, now):
         return "granted"
-    if kind == READ and insist_key and gate_journal.denied_recently(records, insist_key, now):
-        return "insist"
+    if kind == READ and insist_key:
+        key = insist_key() if callable(insist_key) else insist_key
+        if gate_journal.denied_recently(records, key, now):
+            return "insist"
     return None
 
 
@@ -501,7 +548,9 @@ def _file_exemption(path, steps, st, now, state):
 def decide(path, steps, kind, state=None, now=None, insist_key=None):
     """The Verdict for a view of `path` by a Read (kind READ) or a Bash command (BASH), up to
     the gate's own health check. `insist_key` (Read only) is gate_journal.input_key of the
-    call; the journal and kill switch are read from `state` (default: the state dir)."""
+    call, or a function that returns it (asked only when the journal is consulted, so a view
+    an earlier exemption allows never pays for the hash); the journal and kill switch are
+    read from `state` (default: the state dir)."""
     state = state or briefing_log.state_dir()
     now = time.time() if now is None else now
     why, st = _pre_exemption(path, kind, state)
@@ -516,9 +565,34 @@ def decide(path, steps, kind, state=None, now=None, insist_key=None):
 
 
 # ---- health: the gates' last condition ------------------------------------------------------
+STATUS_TIMEOUT_S = 1
+
+
+def _balancer_status(port):
+    """The balancer's GET /status as an object, asked of this machine directly. Raises
+    OSError, ValueError or http.client.HTTPException when it does not answer with one.
+
+    http.client, not urllib.request: a status call to 127.0.0.1 must never go through a proxy
+    (urllib takes one from the environment, and on Windows from the system's Internet
+    settings; the call would fail and every gate would read IgorLM as down), and urllib's
+    opener builds a TLS context this call has no use for (28 ms on Windows, measured)."""
+    import http.client
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=STATUS_TIMEOUT_S)
+    try:
+        conn.request("GET", "/status")
+        response = conn.getresponse()
+        if not 200 <= response.status < 300:
+            raise ValueError(f"status {response.status}")
+        return json.load(response)
+    finally:
+        conn.close()
+
+
 class Health:
-    """Is IgorLM there to take the work? The daemon's port (a 0.3 s TCP probe) and the
-    balancer's /status (1 s), each asked at most once and only when a gate is about to deny.
+    """Is IgorLM there to take the work? The daemon's port (the host layer's bounded probe,
+    hostos.ports.port_open: about a millisecond open or closed, on Linux and on Windows) and
+    the balancer's /status (1 s, asked only when its port is open), each asked at most once
+    and only when a gate is about to deny.
     Ports from IGORLM_DAEMON_PORT / IGORLM_BALANCER_PORT, the gates' own variables (the
     daemon routes through IGORLM_BALANCER instead; model_select.balancer_base() falls back
     to IGORLM_BALANCER_PORT when that is unset)."""
@@ -533,11 +607,8 @@ class Health:
     def daemon_up(self):
         """True when something accepts a TCP connection on the daemon port."""
         if self._daemon is None:
-            try:
-                with socket.create_connection(("127.0.0.1", self.daemon_port), timeout=0.3):
-                    self._daemon = True
-            except OSError:
-                self._daemon = False
+            from igorlm.hostos import ports          # deny paths only, like the HTTP client
+            self._daemon = ports.port_open(self.daemon_port)
         return self._daemon
 
     def budget_tokens(self):
@@ -549,12 +620,12 @@ class Health:
         return self._tokens
 
     def _fetch_budget(self):
+        from igorlm.hostos import ports
+        if not ports.port_open(self.balancer_port):   # a closed port costs Windows 1 s to ask
+            return None
         import http.client                      # deny paths only: keeps the allow path fast
-        import urllib.request
-        url = f"http://127.0.0.1:{self.balancer_port}/status"
         try:
-            with urllib.request.urlopen(url, timeout=1) as r:
-                status = json.load(r)
+            status = _balancer_status(self.balancer_port)
             published = status.get("input_budget")
             if isinstance(published, dict):
                 return published["fast"]

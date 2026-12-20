@@ -16,19 +16,21 @@ What it does depends on the wiring mode (igorlm/integration.py, the only reader)
     settings  defer: the settings.json hooks and the CLAUDE.md block do the work. The gate
               hooks print nothing; session-start prints one systemMessage saying so.
     plugin    the gate hooks run the existing gate script in this process with runpy, with
-              the outcome settings.json gets (read_gate.py directly: read_gate.sh only adds
-              the "always exit 0" this entry already guarantees); session-start emits the
+              the outcome settings.json gets (read_gate.py directly: where settings.json
+              registers read_gate.sh, the shim only adds the "always exit 0" this entry
+              already guarantees); session-start emits the
               doctrine (docs/claude-instructions.md) as additionalContext, records the
               heartbeat doctor reads, and adds a systemMessage when the daemon does not answer.
 
 A gate's stdout is collected and written only when the gate finished as Claude Code would
-read it from settings.json: returned or exited 0, or any exit for read (read_gate.sh exits 0
-whatever read_gate.py did). Claude Code ignores the JSON of a hook that exits non-zero, and this
+read it from settings.json: returned or exited 0, or any exit for read (the Read hook exits 0
+whatever read_gate.py did, on every system: igorlm/gates/launch.py). Claude Code ignores the JSON of a hook that exits non-zero, and this
 entry always exits 0, so for the other gates a non-zero exit, like a raise, prints nothing. A doctrine
 over Claude Code's 10,000-character SessionStart cap is never injected: past the cap Claude
 Code keeps only a 2,000-character preview, so the entry says so instead (plan F-7, EC-8).
 
-Stdlib only, on the system python3.
+Stdlib only, on the system Python (python3 on Linux, python on Windows), which the
+launcher's hooks.json command picks; the gates' scripts are launch.py's table.
 """
 import contextlib
 import io
@@ -43,10 +45,7 @@ _REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 if _REPO not in sys.path:
     sys.path.append(_REPO)
 
-GATES_DIR = os.path.join(_REPO, "igorlm", "gates")
-GATES = {"read": "read_gate.py", "bash": "bash_gate.py", "clew": "clew_gate.py",
-         "subagent": "subagent_brief.py"}
-# Hooks whose settings.json command exits 0 whatever the gate did (read_gate.sh's `exit 0`).
+# Hooks whose settings.json command exits 0 whatever the gate did (the Read hook's promise).
 ALWAYS_EXIT_ZERO = frozenset({"read"})
 SESSION_START = "session-start"
 DOCTRINE = os.path.join(_REPO, "docs", "claude-instructions.md")
@@ -62,9 +61,10 @@ def run_gate(name: str) -> str:
     exited non-zero unless `name` is in ALWAYS_EXIT_ZERO."""
     buffer = io.StringIO()
     try:
+        from igorlm.gates import launch
         with contextlib.redirect_stdout(buffer):
             try:
-                runpy.run_path(os.path.join(GATES_DIR, GATES[name]), run_name="__main__")
+                runpy.run_path(launch.script(name, _REPO), run_name="__main__")
             except SystemExit as stop:
                 if stop.code not in (None, 0) and name not in ALWAYS_EXIT_ZERO:
                     return ""
@@ -126,7 +126,8 @@ def session_start(mode: str, integration: types.ModuleType) -> dict:
 
 def dispatch(argv: list[str]) -> str:
     """What to print for the hook named in argv (contract v1); "" for anything unknown."""
-    if len(argv) != 2 or (argv[1] not in GATES and argv[1] != SESSION_START):
+    from igorlm.gates import launch
+    if len(argv) != 2 or (argv[1] not in launch.GATES and argv[1] != SESSION_START):
         return ""
     from igorlm import integration
     mode = integration.mode()

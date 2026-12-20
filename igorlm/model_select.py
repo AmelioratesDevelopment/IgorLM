@@ -293,7 +293,8 @@ def merge_discovery(url, this_host, listings, taken=()):
 
 def _refuse_if_down(url):
     """Raise the URLError of a refused connection when `url` is a loopback port that accepts
-    none (hostnet.loopback_down: a bounded probe). Any other address is left to the request."""
+    none (hostnet.loopback_down, the host layer's one answer to "is this local service
+    down"). Any other address is left to the request."""
     if hostnet.loopback_down(url):
         raise urllib.error.URLError(hostnet.refusal())
 

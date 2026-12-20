@@ -51,6 +51,25 @@ only, and it imports on every OS: where neither manager can be driven (another s
   transient_status(unit)
                       `systemctl --user show <unit> -p LoadState -p ActiveState -p Result
                       -p ExecMainStatus` (read only): whether it still runs, and how it ended
+  run_transient(unit, command, collect=False)
+                      the same without --collect: the unit is KEPT once it has ended, so
+                      that kept_properties() can still say how (LM Studio's launch: an app
+                      that dies a second after its start must be readable). An earlier ended
+                      run of that name is cleared first (`systemctl --user reset-failed`).
+                      log_path=None leaves its output with the manager (the journal)
+  kept_properties(unit)
+                      `systemctl --user show -p LoadState,ActiveState,SubState,Result,
+                      ExecMainCode,ExecMainStatus <unit>` (read only) as a dict; {} when the
+                      manager did not answer
+  show_environment()  manager_environment()'s raw form: (exit code, NAME=VALUE text)
+  start_text(unit), transient_text(unit), log_text(unit)
+                      how start(), a kept transient run and its log read in a journal line
+                      or in doctor: the command on Linux, its equivalent on Windows
+
+A caller that has a bounded command runner of its own (the daemon's launcher) passes it as
+`run` to show_environment(), run_transient() and kept_properties(): `run(argv, timeout)`
+returns (exit code, output) and never raises. The systemd calls then go through it; nothing
+is run through it on Windows, where no command is needed.
 
 The caller inside its own unit (bug_daemon_slow_stop H1): the daemon runs systemctl as its child,
 so that systemctl is in igorlm.service's cgroup. Once systemd has answered the daemon unit's
@@ -86,7 +105,12 @@ On Windows (igorlm/hostos/services.py has the mechanism; the answers are the sam
   run_transient()     a supervisor of its own for the command, started outside the caller's
                       Job Object; transient_status() reads its state, and reads "not-found"
                       once it has ended, as a collected systemd unit does. Of `properties`
-                      only RuntimeMaxSec is understood; any other is refused, not dropped
+                      only RuntimeMaxSec is understood; any other is refused, not dropped.
+                      With collect=False the supervisor leaves its last state behind, and
+                      kept_properties() gives it in systemd's words (ExecMainCode 1 with the
+                      exit code as ExecMainStatus; Result "signal" when the supervisor itself
+                      was ended); with log_path=None the output goes to the unit's own log
+                      under the service directory (log_text() names it)
   manager_environment()
                       the user's logon environment, which is what a task is started with
 """
@@ -98,6 +122,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 
 from igorlm.hostos import services as hostservices
 
@@ -118,6 +143,11 @@ SHOW_PROPERTIES = ("LoadState", "ActiveState", "ExecStart", "ActiveEnterTimestam
                    "MainPID")
 SELF_STOP_QUEUED = "queued; this process is being stopped"   # the own unit's call died by -15
 TRANSIENT_PROPERTIES = ("LoadState", "ActiveState", "Result", "ExecMainStatus")
+# A kept transient unit (run_transient(collect=False)), as kept_properties() reads it.
+KEPT_PROPERTIES = "LoadState,ActiveState,SubState,Result,ExecMainCode,ExecMainStatus"
+KEPT_SHOW_TIMEOUT_S = 5.0      # a read during a launch, under the launch lock
+KEPT_RUN_TIMEOUT_S = 15.0      # systemd-run during a launch, under the launch lock
+Runner = Callable[[list[str], float], tuple[int, str]]      # (argv, timeout) -> (rc, output)
 # A transient unit still runs in these states: "deactivating" is its process being stopped.
 TRANSIENT_RUNNING_STATES = ACTIVE_STATES | {"deactivating"}
 
@@ -506,29 +536,41 @@ def stop_self(*, platform: str | None = None) -> Outcome:
 
 
 # ---- transient units (feature_dashboard Phase 9, FR-51, FR-52) ------------------------------
-def transient_argv(unit: str, command: list[str] | tuple[str, ...], *, log_path: str,
+def transient_argv(unit: str, command: list[str] | tuple[str, ...], *, log_path: str | None,
                    description: str, properties: tuple[str, ...] = (),
-                   env: dict[str, str] | None = None, cwd: str | None = None) -> list[str]:
+                   env: dict[str, str] | None = None, cwd: str | None = None,
+                   collect: bool = True) -> list[str]:
     """The argv run_transient() runs: `command` as the transient user unit `unit`, collected
-    once it ends (--collect: a failed run is not left behind), its stdout and stderr appended
-    to `log_path`, with `properties` (Key=Value) and `env` set on it, in the working directory
-    `cwd` when one is given. `--` ends the options, so the command is never read as one."""
-    argv = [SYSTEMD_RUN, "--user", f"--unit={unit}", "--collect", f"--description={description}",
-            f"--property=StandardOutput=append:{log_path}",
-            f"--property=StandardError=append:{log_path}"]
+    once it ends (--collect: a failed run is not left behind; without `collect` it stays
+    readable), its stdout and stderr appended to `log_path` (None: left to the journal), with
+    `properties` (Key=Value) and `env` set on it, in the working directory `cwd` when one is
+    given. `--` ends the options, so the command is never read as one."""
+    argv = [SYSTEMD_RUN, "--user", f"--unit={unit}"]
+    argv += ["--collect"] if collect else []
+    argv.append(f"--description={description}")
+    if log_path:
+        argv += [f"--property=StandardOutput=append:{log_path}",
+                 f"--property=StandardError=append:{log_path}"]
     argv += [f"--working-directory={cwd}"] if cwd else []
     argv += [f"--property={p}" for p in properties]
     argv += [f"--setenv={k}={v}" for k, v in sorted((env or {}).items())]
     return argv + ["--", *command]
 
 
-def run_transient(unit: str, command: list[str] | tuple[str, ...], *, log_path: str,
+def run_transient(unit: str, command: list[str] | tuple[str, ...], *, log_path: str | None,
                   description: str, properties: tuple[str, ...] = (),
                   env: dict[str, str] | None = None, cwd: str | None = None,
+                  collect: bool = True, run: Runner | None = None,
                   platform: str | None = None) -> Outcome:
     """Start `command` in the transient user unit `unit` (transient_argv()) and return once
     systemd has started it. The unit belongs to the user manager, not to the caller's cgroup,
     so it outlives a stop or restart of the caller's own unit.
+
+    Args:
+        collect: False keeps the unit once it has ended, so kept_properties() can say how
+            it ended; an earlier ended run of the name is cleared first (reset_failed_argv(),
+            its result ignored: there is usually none).
+        run: The caller's own bounded runner for the systemd calls (module docstring).
 
     Returns:
         ok with systemd-run's message, or not ok with why nothing runs (off Linux, no
@@ -537,14 +579,131 @@ def run_transient(unit: str, command: list[str] | tuple[str, ...], *, log_path: 
     if _on_tasks(platform):
         return Outcome(*hostservices.run_transient(
             unit, command, log_path=log_path, description=description,
-            properties=properties, env=env, cwd=cwd))
+            properties=properties, env=env, cwd=cwd, collect=collect))
     argv = transient_argv(unit, command, log_path=log_path, description=description,
-                          properties=properties, env=env, cwd=cwd)
-    why = unsupported_reason(platform)
+                          properties=properties, env=env, cwd=cwd, collect=collect)
+    why = _not_systemd(platform) if run is not None else unsupported_reason(platform)
     if why:
         return Outcome(False, tuple(argv), why)
+    if run is not None:
+        if not collect:
+            run(reset_failed_argv(unit), KEPT_SHOW_TIMEOUT_S)
+        rc, out = run(argv, KEPT_RUN_TIMEOUT_S)
+        text = out.strip()
+        return Outcome(rc == 0, tuple(argv),
+                       text if rc == 0 else f"{SYSTEMD_RUN} failed (rc={rc}): {text[-200:]}")
+    if not collect:
+        _run(reset_failed_argv(unit), SHOW_TIMEOUT_S)
     ok, out = _run(argv, RUN_TIMEOUT_S)
     return Outcome(ok, tuple(argv), out.strip() if ok else out)
+
+
+# ---- a kept transient unit, and how these calls read (LM Studio's launch) -------------------
+def service_name(unit: str) -> str:
+    """`unit` with systemd's .service suffix (systemd-run adds it to a bare name)."""
+    return unit if unit.endswith((".service", ".timer")) else f"{unit}.service"
+
+
+def _not_systemd(platform: str | None) -> str | None:
+    """Why `platform` has no systemd to run a command for, or None when it has. Whether
+    systemctl is on PATH is the runner's to find out (a caller's own runner included)."""
+    if hostservices.manager(platform) == hostservices.SYSTEMD:
+        return None
+    return unsupported_reason(platform) or "unsupported: no service manager is driven here"
+
+
+def reset_failed_argv(unit: str) -> list[str]:
+    """The argv that clears an ended kept run of `unit`, so its name can be used again."""
+    return [SYSTEMCTL, "--user", "reset-failed", service_name(unit)]
+
+
+def kept_show_argv(unit: str) -> list[str]:
+    """The argv kept_properties() runs (read only)."""
+    return [SYSTEMCTL, "--user", "show", "-p", KEPT_PROPERTIES, service_name(unit)]
+
+
+def _plain_runner(argv: list[str], timeout: float) -> tuple[int, str]:
+    """The default Runner: (exit code, stdout and stderr), 127 when the program is missing,
+    124 when it did not finish in time. Never raises."""
+    r = _exec(argv, timeout)
+    if isinstance(r, str):
+        return (127 if "not found" in r else 124), r
+    return r.returncode, (r.stdout or "") + (r.stderr or "")
+
+
+def parse_properties(text: str) -> dict[str, str]:
+    """Key=Value lines of `systemctl show` as a dict. Pure."""
+    props = {}
+    for line in (text or "").splitlines():
+        key, sep, value = line.partition("=")
+        if sep and _ENV_NAME.fullmatch(key.strip()):
+            props[key.strip()] = value.strip()
+    return props
+
+
+def kept_from_status(status: TransientStatus) -> dict[str, str]:
+    """A TransientStatus in the words of KEPT_PROPERTIES (the Windows half of
+    kept_properties()); {} when the status could not be read. Pure. A run that has ended
+    left an exit code: ExecMainCode 1 (CLD_EXITED) with it as ExecMainStatus; one that still
+    runs, or whose supervisor went without recording an end, has ExecMainCode 0."""
+    if status.error:
+        return {}
+    ended = status.loaded and not status.active and status.exit_status is not None \
+        and status.result != "signal"
+    sub = "running" if status.active else ("failed" if status.state == "failed" else "dead")
+    return {"LoadState": status.load_state, "ActiveState": status.state, "SubState": sub,
+            "Result": status.result, "ExecMainCode": "1" if ended else "0",
+            "ExecMainStatus": str(status.exit_status or 0)}
+
+
+def kept_properties(unit: str, *, run: Runner | None = None,
+                    platform: str | None = None) -> dict[str, str]:
+    """What the manager says about the kept transient unit `unit` (run_transient() with
+    collect=False), as KEPT_PROPERTIES in systemd's words (read only). {} when the manager
+    did not answer, which a caller reads as "not known", never as "ended"."""
+    if _tasks(platform):
+        return kept_from_status(transient_status(unit, platform=platform))
+    if _not_systemd(platform):
+        return {}
+    rc, out = (run or _plain_runner)(kept_show_argv(unit), KEPT_SHOW_TIMEOUT_S)
+    return parse_properties(out) if rc == 0 else {}
+
+
+def show_environment(*, run: Runner | None = None,
+                     platform: str | None = None) -> tuple[int, str]:
+    """manager_environment() as (exit code, NAME=VALUE lines): 0 with the environment the
+    manager gives its units, else a non-zero code with why it could not be read (no manager
+    in this session: the caller then starts nothing through it)."""
+    if _tasks(platform):
+        env, why = manager_environment(platform=platform)
+        if why:
+            return 1, why
+        return 0, "".join(f"{k}={v}\n" for k, v in sorted(env.items()))
+    why = _not_systemd(platform)
+    if why:
+        return 1, why
+    return (run or _plain_runner)(manager_environment_argv(), KEPT_SHOW_TIMEOUT_S)
+
+
+def start_text(unit: str, *, platform: str | None = None) -> str:
+    """How start(unit) reads in a journal line: the command it runs."""
+    if _tasks(platform):
+        return f"{hostservices.SCHTASKS} /Run /TN {hostservices.task_name(unit)}"
+    return " ".join(start_argv(unit))
+
+
+def transient_text(unit: str, *, platform: str | None = None) -> str:
+    """How a transient run of `unit` reads in a journal line, doctor and the launch state."""
+    if _tasks(platform):
+        return f"a supervised run named {hostservices.task_name(unit)}"
+    return f"{SYSTEMD_RUN} --user --unit={unit}"
+
+
+def log_text(unit: str, *, platform: str | None = None) -> str:
+    """Where the output of a transient run of `unit` with no log file of its own is read."""
+    if _tasks(platform):
+        return hostservices.log_path(unit)
+    return f"journalctl --user -u {unit}"
 
 
 _ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")

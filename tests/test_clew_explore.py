@@ -13,7 +13,9 @@ root before anything opens.
 
 Fixtures are real data: reply shapes captured from the live stack on 2026-10-09 (clew
 1.0.39 dossier/search JSON; an LM Studio tool-call response through the balancer) and a
-real CLEW_STATE_HOME registry of temp files.
+real CLEW_STATE_HOME registry of temp files. The repo each test asks about is a temp
+directory with no marker of its own, so it is staged where no repository encloses it
+(tests/unenclosed.py): otherwise the root clew_explore derives is the enclosing checkout.
 
 Since 2026-11-06 (feature_offset_gaps_round2 Phase 3) it also pins: one shared answer budget
 for every turn, default 3,000 and clamped to 6,000 (FR-3.1), and files Claude's own question
@@ -70,6 +72,9 @@ for _k in ("IGORLM_EXPLORE_EVIDENCE_CHARS", "IGORLM_EXPLORE_RESULT_CHARS",
            "IGORLM_EXPLORE_DEADLINE"):
     os.environ.pop(_k, None)
 from igorlm import server  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import unenclosed  # noqa: E402  (a temp directory that lies in no repository)
 
 AN_EXECUTABLE = sys.executable          # exists + executable on every system, never run
 
@@ -212,7 +217,7 @@ class _Explore:
         self.saved_env = {k: os.environ.get(k) for k in
                           list(self.env) + ["CLEW_STATE_HOME"]}
         os.environ.update(self.env)
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = unenclosed.tempdir()
         self.root = os.path.realpath(os.path.join(self.tmp.name, "repo"))
         os.makedirs(self.root)
         home, self.dbs = write_registry(self.tmp.name, self.root, self.register,

@@ -28,6 +28,8 @@ env:
   # A hosted machine's cores are about half as fast as a workstation's: the one suite with a
   # CPU-time budget (tests/test_bench_compare.py) reads this factor.
   IGORLM_TEST_CPU_SCALE: "2"
+  # Nothing a suite does may open a browser or a file on the machine's desktop.
+  IGORLM_NO_OPEN: "1"
 
 jobs:
   suite:

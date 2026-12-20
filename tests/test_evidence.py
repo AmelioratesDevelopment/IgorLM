@@ -23,6 +23,12 @@ that names its reason. Pinned here, on real temp files with nothing mocked:
     still turns the holdout back on, and a stamp an earlier run left is neither touched nor
     unreadable (RT-2.2, T-2.3, T-2.4).
 
+The same assertions hold on Linux and on Windows: an excerpt's label is compared in the one
+spelling IgorLM prints for a path (`shown`, hostos.paths.shown: the path itself on Linux,
+forward slashes on Windows), and an `unverified` line names the citation as the answer wrote
+it. ep_w01..ep_w04 pin what the two systems share and where Windows differs: either
+separator, a drive, letter case, a path on the root's drive.
+
 Run: python3 tests/test_evidence.py
 """
 import json
@@ -34,8 +40,10 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from igorlm import answer_signals as sig
 from igorlm import evidence as ev
+from igorlm.hostos import paths as hostpaths
 
 OPEN, CLOSE = ev.OPEN, ev.CLOSE
+shown = hostpaths.shown         # a path as a block prints it
 ZERO = {"evidence_chars": 0, "ev_cited": 0, "ev_ok": 0, "ev_unverified": 0, "ev_capped": 0}
 
 
@@ -172,7 +180,8 @@ def ep_t09_nothing_outside_the_scope_is_read():
                   ".hidden/ok.c:1 ~/.ssh/id_rsa:1")
         out, st = ev.build(answer, disk)
         assert "SENTINEL" not in out, out
-        assert out == block(f"✓ {root}/in.c:1", "1\tinside", f"✓ {root}/.hidden/ok.c:1",
+        assert out == block(f"✓ {shown(root)}/in.c:1", "1\tinside",
+                            f"✓ {shown(root)}/.hidden/ok.c:1",
                             "1\thidden ok",
                             "⚠ unverified ../outside.c:1: not in scope",
                             "⚠ unverified link.c:1: not in scope",
@@ -182,7 +191,7 @@ def ep_t09_nothing_outside_the_scope_is_read():
         assert (st["ev_ok"], st["ev_unverified"]) == (2, 5), st
         crlf = write(os.path.join(root, "crlf.c"), b"one\r\ntwo \xff\r\n", "wb")
         out, _ = ev.build("crlf.c:2", ev.DiskLines([crlf]))
-        assert out == block(f"✓ {crlf}:1-2", "1\tone", "2\ttwo �"), "CRLF, bad UTF-8"
+        assert out == block(f"✓ {shown(crlf)}:1-2", "1\tone", "2\ttwo �"), "CRLF, bad UTF-8"
 
 
 def ep_t10_clew_paths_resolve_by_root_join_or_a_unique_known_suffix():
@@ -238,7 +247,7 @@ def ep_t13_the_scan_cap_bounds_disk_reads():
         t0 = time.monotonic()
         out, st = ev.build("big.c:100 big.c:1500", disk)
         assert time.monotonic() - t0 < 1.0
-        assert f"✓ {big}:98-102" in out, out[:200]
+        assert f"✓ {shown(big)}:98-102" in out, out[:200]
         assert "⚠ unverified big.c:1500: file too large to scan" in out, out[-200:]
         assert (st["ev_ok"], st["ev_unverified"]) == (1, 1), st
 
@@ -252,7 +261,7 @@ def ep_t13b_lines_nobody_cited_are_counted_not_read_line_by_line():
         out, st = ev.build("big.log:3000000 big.log:3000009", ev.DiskLines([d]))
         took = time.monotonic() - t0
     assert took < 0.3, took
-    assert out == block(f"✓ {log}:2999998-3000000", "2999998\t", "2999999\t", "3000000\tlast",
+    assert out == block(f"✓ {shown(log)}:2999998-3000000", "2999998\t", "2999999\t", "3000000\tlast",
                         "⚠ unverified big.log:3000009: line 3000009 is past the end of the "
                         "file (3,000,000 lines)"), out
 
@@ -285,7 +294,7 @@ def ep_t13d_one_far_file_cannot_starve_the_rest_of_the_call():
         write(os.path.join(d, "c4.c"), "".join(f"{i:09d}\n" for i in range(70)))   # 700 B
         out, st = ev.build("c1.c:58 c2.c:58 c3.c:2 c4.c:68",
                            ev.DiskLines([d], scan_bytes=1_000))
-    assert f"✓ {d}/c3.c:1-2" in out and f"✓ {d}/c1.c:56-60" in out, out
+    assert f"✓ {shown(d)}/c3.c:1-2" in out and f"✓ {shown(d)}/c1.c:56-60" in out, out
     assert "⚠ unverified c2.c:58: the scan budget for this call was used up" in out, out
     # second gate N1: a file read after the budget ran out is not "past the end (0 lines)"
     assert "⚠ unverified c4.c:68: the scan budget for this call was used up" in out, out
@@ -305,7 +314,7 @@ def ep_t09b_only_files_the_model_was_shown_are_quoted():
         out, st = ev.build(f"pkg/a.py:1 a.py:2 {root}/pkg/a.py:1 conf/.env:1 conf/secrets.toml:1",
                            disk)
         assert "SENTINEL" not in out, out
-        assert out == block(f"✓ {root}/pkg/a.py:1-2", "1\ta1", "2\ta2",
+        assert out == block(f"✓ {shown(root)}/pkg/a.py:1-2", "1\ta1", "2\ta2",
                             "⚠ unverified conf/.env:1: not among the files the model was shown",
                             "⚠ unverified conf/secrets.toml:1: not among the files the model "
                             "was shown"), out
@@ -614,7 +623,7 @@ def rt01_a_rooted_tail_names_the_one_fed_file():
         src = mem({fed: 30, os.path.join(d, "sources", "quarry", "stock.py"): 9})
         out, st = ev.build("It raises OrderLocked: /quarry/orders.py:17-25", src)
         assert st["ev_unverified"] == 0 and st["ev_ok"] == 1, (st, out)
-        assert f"✓ {fed}:16-25" in out, "the real path labels the excerpt (with context)"
+        assert f"✓ {shown(fed)}:16-25" in out, "the real path labels the excerpt (with context)"
         assert src.resolve("/quarry/orders.py") == (fed, None)
         assert src.resolve("//quarry/orders.py") == (fed, None), "doubled separators too"
 
@@ -663,6 +672,111 @@ def rt09_the_verifier_stays_strict_about_a_past_eof_end():
     assert st["ev_unverified"] == 1, st
 
 
+# ---- paths as the system compares them (the Windows port) ----------------------------------
+def _spelled(path):
+    """Other ways to write the absolute `path`: another letter case, backslashes for the
+    separator (single and doubled). The file system says which of them name the same file."""
+    return [path.swapcase(), path.upper(), path.replace(os.sep, "\\"),
+            path.replace(os.sep, "\\\\")]
+
+
+def ep_w01_a_fed_file_is_named_in_every_spelling_the_system_takes():
+    """MemoryLines (digest, locate): a citation names the fed file by its path as given, as
+    IgorLM prints it, or a tail of it; and in another letter case or with the other
+    separator exactly when the file system takes that spelling for the same file. The
+    excerpt's label is the fed path in the printed spelling."""
+    with tempfile.TemporaryDirectory() as d:
+        d = os.path.realpath(d)
+        real = write(os.path.join(d, "Src", "Mod.py"), "x\n" * 9)
+        src = ev.MemoryLines({real: (["x"] * 9, 9)})
+        for token in (real, shown(real), "Mod.py", "Src/Mod.py"):
+            assert src.resolve(token) == (real, None), token
+        for token in _spelled(real):
+            want = (real, None) if os.path.exists(token) else (None, ev.NOT_FED)
+            assert src.resolve(token) == want, token
+        for token in ("src/mod.py", "SRC/MOD.PY", "Src\\Mod.py", "src\\\\mod.py"):
+            want = (real, None) if os.path.exists(os.path.join(d, token)) else (None, ev.NOT_FED)
+            assert src.resolve(token) == want, token
+        for token in ("XSrc/Mod.py", "rc/Mod.py", "Mod.pyc", os.path.join(d, "Mod.py")):
+            assert src.resolve(token) == (None, ev.NOT_FED), token
+        assert src.display(real) == shown(real)
+        out, st = ev.build(f"it is set at {real}:4 and {shown(real)}:5", src)
+        assert out == block(f"✓ {shown(real)}:2-7", *(f"{n}\tx" for n in range(2, 8))), out
+        assert st["ev_ok"] == 2 and st["ev_unverified"] == 0, st
+
+
+def ep_w02_disk_lines_compare_paths_as_the_system_does():
+    """DiskLines (search, clew): the known files may be named as an engine prints them
+    (`C:/dir/a.py` on Windows); a citation in another spelling verifies exactly when the
+    file system takes it for the same file; `.git/` is refused in every spelling that
+    reaches it; a root given in another spelling is the same root."""
+    with tempfile.TemporaryDirectory() as d:
+        root = os.path.join(os.path.realpath(d), "Root")
+        a = write(os.path.join(root, "Pkg", "A.py"), "a1\na2\n")
+        write(os.path.join(root, ".git", "config"), "SENTINEL-GIT\n")
+
+        def verdict(token, roots=(root,)):
+            """(verified, block): a ✓ excerpt is labelled with a path, in the printed
+            spelling, that the file system takes for the cited file."""
+            out, st = ev.build(f"{token}:1", ev.DiskLines(list(roots), known_paths=[shown(a)]))
+            assert "SENTINEL" not in out, out
+            labels = [x[2:] for x in out.split("\n") if x.startswith("✓ ")]
+            assert len(labels) == st["ev_ok"] <= 1, (token, out)
+            for label in labels:
+                (span,), _ = sig.cited_spans(label)
+                assert (span.start, span.end) == (1, 2) and span.path == shown(span.path), label
+                assert os.path.samefile(span.path, a), label
+            return st["ev_ok"] == 1, out
+
+        for token in (a, shown(a), "Pkg/A.py", "A.py"):
+            ok, out = verdict(token)
+            assert ok and f"✓ {shown(a)}:1-2\n" in out, (token, out)
+        for token in _spelled(a):
+            assert verdict(token)[0] == os.path.exists(token), token
+        for token in ("pkg/a.py", "PKG\\A.PY", "Pkg\\A.py"):
+            assert verdict(token)[0] == os.path.exists(os.path.join(root, token)), token
+        for token in (".git/config", ".GIT/config", ".Git\\config"):
+            ok, out = verdict(token)
+            reached = os.path.exists(os.path.join(root, token))
+            assert not ok and (ev.NOT_IN_SCOPE if reached else ev.NO_FILE) in out, (token, out)
+        other = root.swapcase()
+        assert verdict("Pkg/A.py", roots=(other,))[0] == os.path.exists(other)
+
+
+def ep_w03_a_path_at_a_separator_is_read_on_the_roots_drive_or_not_at_all():
+    """A cited path that starts at a separator (`/dir/a.py`): on Linux it is absolute. On
+    Windows it names no drive, so it is looked for on the drive of the call's root (where
+    the model dropped the drive, that is the file) and never on whatever drive the daemon
+    stands on. Outside the root it is `not in scope`, unread, on both systems."""
+    with tempfile.TemporaryDirectory() as d:
+        root = os.path.join(os.path.realpath(d), "root")
+        a = write(os.path.join(root, "pkg", "a.py"), "a1\na2\n")
+        write(os.path.join(os.path.dirname(root), "outside.py"), "SENTINEL-OUT\n")
+        driveless = "/" + hostpaths.unrooted(shown(a))          # `/tmp/x/root/pkg/a.py`
+        out, st = ev.build(f"{driveless}:1", ev.DiskLines([root]))
+        assert st["ev_ok"] == 1 and f"✓ {shown(a)}:1-2\n" in out, out
+        outside = "/" + hostpaths.unrooted(shown(os.path.join(os.path.dirname(root),
+                                                             "outside.py")))
+        out, st = ev.build(f"{outside}:1 /igorlm-absent/x.py:1", ev.DiskLines([root]))
+        assert "SENTINEL" not in out and st["ev_ok"] == 0, out
+        assert out == block(f"⚠ unverified {outside}:1: not in scope",
+                            "⚠ unverified /igorlm-absent/x.py:1: not in scope"), out
+
+
+def ep_w04_paths_on_two_drives_never_raise():
+    """A citation, a known file or a display base on another drive than the root (on Linux:
+    just odd names) is a refusal or a whole path, never an exception."""
+    disk = ev.DiskLines(["C:\\w\\root"], known_paths=["D:\\other\\a.py"],
+                        display_base="E:\\base")
+    for token in ("D:\\other\\a.py", "C:\\w\\root\\a.py", "a.py", "E:/base/a.py"):
+        key, reason = disk.resolve(token)
+        assert key is None and reason in (ev.NOT_IN_SCOPE, ev.NO_FILE, ev.NOT_SHOWN), \
+            (token, reason)
+    assert disk.display("D:\\other\\a.py") == shown("D:\\other\\a.py")
+    out, st = ev.build("D:\\other\\a.py:3", disk)
+    assert st["ev_unverified"] == 1 and "⚠ unverified D:\\other\\a.py:3: " in out, out
+
+
 TESTS = [rt01_a_rooted_tail_names_the_one_fed_file,
          rt02_a_rooted_tail_still_needs_exactly_one_match,
          rt03_a_rooted_tail_never_over_matches,
@@ -696,7 +810,11 @@ TESTS = [rt01_a_rooted_tail_names_the_one_fed_file,
          ep_h04_a_window_that_cannot_be_kept_falls_back_to_evidence_on,
          ep_rt_2_2_the_default_holds_nothing_out_and_never_stamps_a_window,
          ep_t_2_3_an_existing_stamp_is_byte_identical_after_calls_and_still_readable,
-         ep_t_2_4_the_env_override_still_holds_calls_out]
+         ep_t_2_4_the_env_override_still_holds_calls_out,
+         ep_w01_a_fed_file_is_named_in_every_spelling_the_system_takes,
+         ep_w02_disk_lines_compare_paths_as_the_system_does,
+         ep_w03_a_path_at_a_separator_is_read_on_the_roots_drive_or_not_at_all,
+         ep_w04_paths_on_two_drives_never_raise]
 
 if __name__ == "__main__":
     failed = 0

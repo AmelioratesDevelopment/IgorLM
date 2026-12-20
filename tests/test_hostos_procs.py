@@ -23,6 +23,10 @@ asserts the same thing on both. Pinned:
   * terminate() and kill() stop one process and raise ProcessLookupError for one that is
     gone; kill_group() stops a child started with group_kwargs() together with the
     grandchild it started,
+  * stop_tree() means stopped: when it returns, no process of the tree is alive (the
+    grandchild whose own parent has already exited included), so the files they held can
+    be removed at once; end_tree() gives the same promise after asking first; both are
+    quiet for a tree that has already ended,
   * same_exe() compares program files as the system does.
 
 Real processes; nothing is mocked.
@@ -30,8 +34,10 @@ Real processes; nothing is mocked.
 Run: python3 tests/test_hostos_procs.py
 """
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -284,6 +290,67 @@ def t13_started_with_finds_the_marked_processes_and_nothing_else():
         _reap(child)
 
 
+# A tree for stop_tree: the head starts a middle process and waits; the middle starts a
+# grandchild and EXITS (so the grandchild's parent link is dead); the grandchild writes its
+# pid into the directory argv[1] and holds the file out.log there open, as a command that
+# is still writing its output does.
+HOLDER = ("import os, sys, time\n"
+          "f = open(os.path.join(sys.argv[1], 'out.log'), 'w')\n"
+          "f.write('x' * 4096); f.flush()\n"
+          "with open(os.path.join(sys.argv[1], 'pid.tmp'), 'w') as p: p.write(str(os.getpid()))\n"
+          "os.replace(os.path.join(sys.argv[1], 'pid.tmp'), os.path.join(sys.argv[1], 'pid'))\n"
+          "time.sleep(120)\n")
+MIDDLE = ("import subprocess, sys\n"
+          "subprocess.Popen([sys.executable, '-c', sys.argv[2], sys.argv[1]])\n")
+HEAD = ("import subprocess, sys, time\n"
+        "subprocess.Popen([sys.executable, '-c', sys.argv[2], sys.argv[1], sys.argv[3]])\n"
+        "time.sleep(120)\n")
+
+
+def _held_tree(directory):
+    """(the head's Popen, the grandchild's pid) of a start_tree() tree whose grandchild
+    holds a file in `directory` open."""
+    head = procs.start_tree([sys.executable, "-c", HEAD, directory, MIDDLE, HOLDER],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    deadline = time.monotonic() + WAIT_S
+    pid_file = os.path.join(directory, "pid")
+    while not os.path.exists(pid_file):
+        assert time.monotonic() < deadline, "the tree's grandchild never started"
+        time.sleep(0.02)
+    with open(pid_file) as f:
+        return head, int(f.read())
+
+
+def t14_a_stopped_tree_is_stopped_when_stop_tree_returns():
+    """The defect: after a timeout the stopped tree still held its output file for a moment
+    on Windows, and removing its directory failed (WinError 32) about one run in two. Each
+    way of stopping returns only once no process of the tree is alive, on both systems, so
+    the directory is removed in the very next statement."""
+    for stop in (procs.stop_tree, procs.end_tree):
+        for _round in range(3):                      # it was a race: more than one try
+            d = tempfile.mkdtemp(prefix="igorlm-stop-tree-")
+            head, grandchild = _held_tree(d)
+            try:
+                assert procs.alive(grandchild) and procs.alive(head.pid)
+                t0 = time.monotonic()
+                stop(head)
+                took = time.monotonic() - t0
+                assert not procs.alive(grandchild), f"{stop.__name__}: the grandchild lives"
+                assert not procs.alive(head.pid) or procs.zombie(head.pid), stop.__name__
+                shutil.rmtree(d)                     # no ignore_errors: it must just work
+                assert not os.path.exists(d)
+                assert took < procs.STOP_WAIT_S + 3, f"{stop.__name__} took {took:.1f} s"
+            finally:
+                _reap(head)
+                try:
+                    procs.kill(grandchild)
+                except OSError:
+                    pass
+                shutil.rmtree(d, ignore_errors=True)
+            assert head.returncode is not None
+            stop(head)                               # a tree that has ended: quiet
+
+
 def t09_same_exe_compares_program_files():
     assert procs.same_exe(sys.executable, sys.executable)
     assert procs.same_exe(sys.executable, os.path.join(os.path.dirname(sys.executable), ".",
@@ -304,7 +371,8 @@ TESTS = [t01_the_facts_of_this_process, t02_garbage_is_never_a_process,
          t10_the_parent_of_an_orphan_is_never_its_dead_starter,
          t11_free_swap_is_what_the_systems_swap_table_says,
          t12_meminfo_kb_reads_the_kb_lines_and_skips_the_rest,
-         t13_started_with_finds_the_marked_processes_and_nothing_else]
+         t13_started_with_finds_the_marked_processes_and_nothing_else,
+         t14_a_stopped_tree_is_stopped_when_stop_tree_returns]
 
 if __name__ == "__main__":
     failed = 0

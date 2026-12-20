@@ -14,14 +14,22 @@ this package therefore works on both, and a new OS difference is one more functi
              (/proc and signals | the Windows API and Job Objects)
   tools      external programs: what they are called, where they are, the bash that runs
              IgorLM's scripts, and where a program finds its libraries
-  net        who listens on a TCP port, this machine's interfaces, and the bounded "is this
-             loopback port up" probe every local request asks first
-  paths      who owns a path, whether this user may write in it, a program file's version
+  ports      "does something listen on this loopback port", at a hook's speed: THE probe
+             (a module of its own, cheap enough for a hook to import on every firing)
+  net        who listens on a TCP port, this machine's interfaces, and the probe's "no" for
+             the address in a URL, which every request to a local service asks first
+  paths      who owns a path, whether this user may write in it, a program file's version,
+             comparing and showing paths as this system does, and opening a file without
+             following a link
+  shell      what a Claude Code hook must know about this system's shell: how a script is
+             started without one, and which file a path in a shell command names
   devices    the display controllers on the PCI bus, driver or not
   machine    the operating system's name and the processor's, for a record of where
              something was measured
-  desktop    whether this process is on a desktop, and the ONE function that hands a page
-             to the desktop's opener (which IGORLM_NO_OPEN=1 shuts)
+  session    whether a program started from here gets a desktop session to show a window
+             in (the environment's display sockets | the process's own session)
+  desktop    the ONE function that hands a page to the desktop's opener (which
+             IGORLM_NO_OPEN=1 shuts), and the session answer as the opener needs it
   services   IgorLM's services under Task Scheduler: the Windows half of
              igorlm/service_control.py, which is the interface every module calls
   supervise  the program a Windows service task runs: what systemd is to a unit's process

@@ -172,7 +172,9 @@ def t05_the_plugin_and_the_marketplace_carry_the_new_name():
     assert market["name"] == STEM, f"the marketplace is named {market['name']!r}"
     listed = [p["name"] for p in market["plugins"]]
     assert listed == [STEM], f"the marketplace lists the plugins {listed}"
-    scripts = set(re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([^\"\s]+)",
+    # hooks.json quotes the path inside a JSON string (...igorlm_hook.py\" <hook>), so the
+    # name ends at a backslash too.
+    scripts = set(re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([^\"\s\\]+)",
                              _text("claude-plugin/hooks/hooks.json")))
     assert scripts == {f"scripts/{STEM}_hook.py"}, scripts
     for rel in scripts:

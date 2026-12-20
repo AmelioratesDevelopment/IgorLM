@@ -141,17 +141,18 @@ def t09_a_failed_suite_is_annotated_on_github_actions_only():
         bad, good, quiet_bad = suites
         on = dict(os.environ, GITHUB_ACTIONS="true")
         off = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTIONS"}
-        code, text = _quiet(run_all.run_one, sys.executable, bad, on)
-        assert code == 1, text
+        # run_suites() is what annotates; --no-retry's form, so there is one run to read
+        tally, text = _quiet(run_all.run_suites, [bad], None, on, "NOT RUN", frozenset(), False)
+        assert tally.failed == ["test_bad"], tally
         note = [ln for ln in text.splitlines() if ln.startswith("::error ")]
         assert note == ["::error title=test_bad failed (exit 1)::"
                         "FAIL b: AssertionError: 50%25 of x%0AFAIL c: boom"], text
         assert "PASS a" in text, "the suite's own output is still shown"
-        code, text = _quiet(run_all.run_one, sys.executable, good, on)
-        assert code == 0 and "::error" not in text, text
+        tally, text = _quiet(run_all.run_suites, [good], None, on, "NOT RUN")
+        assert tally.failed == [] and "::error" not in text and "::warning" not in text, text
         # Off GitHub Actions the suite writes straight to the terminal, so a quiet one is used.
-        code, text = _quiet(run_all.run_one, sys.executable, quiet_bad, off)
-        assert code == 1 and text == "", text
+        (code, output), text = _quiet(run_all.run_one, sys.executable, quiet_bad, off)
+        assert code == 1 and output is None and text == "", text
 
 
 def t10_an_annotation_without_failing_cases_shows_the_end_of_the_output():
@@ -180,7 +181,64 @@ def t11_a_case_whose_message_runs_over_several_lines_shows_its_last_line_too():
     assert note.endswith("tool: error: the fact%0AFAIL d: boom"), note
 
 
-TESTS = [t11_a_case_whose_message_runs_over_several_lines_shows_its_last_line_too,
+# A suite that fails its first run and passes its second: it leaves a marker file behind.
+FLAKY = ('import os, sys\nmark = __file__ + ".ran"\n'
+         'if os.path.exists(mark):\n    print("1/1 passed")\n    sys.exit(0)\n'
+         'open(mark, "w").close()\nprint("FAIL slow: took 2.02 s")\nprint("0/1 passed")\n'
+         'sys.exit(1)\n')
+
+
+def t12_a_suite_that_passes_on_its_second_run_passes_and_is_named_three_times():
+    with tempfile.TemporaryDirectory() as d:
+        _tests, suites = _tree(d, {"test_flaky": FLAKY, "test_good": PASSING})
+        on = dict(os.environ, GITHUB_ACTIONS="true")
+        tally, text = _quiet(run_all.run_suites, suites, None, on, "NOT RUN")
+        assert (tally.ran, tally.failed, tally.retried) == (2, [], ("test_flaky",)), tally
+        assert "test_flaky FAILED (exit 1): running it once more" in text, text
+        assert "test_flaky PASSED ON RETRY" in text, text
+        assert "::warning title=test_flaky passed on retry (first run: exit 1)::" \
+            "FAIL slow: took 2.02 s" in text, text
+        assert "::error" not in text, "a suite that passed on retry is not an error"
+        code, text = _quiet(run_all.verdict, tally, False)
+        lines = text.strip().splitlines()
+        assert code == run_all.EXIT_PASSED, text
+        assert "PASSED ON RETRY: test_flaky" in lines[-2], lines
+        assert lines[-1] == "ALL SUITES PASSED, 1 PASSED ON RETRY (test_flaky)", lines[-1]
+
+
+def t13_a_suite_that_fails_twice_fails_the_run_and_is_run_twice_only():
+    counting = ('import sys\nwith open(__file__ + ".runs", "a") as f:\n    f.write("x")\n'
+                'print("FAIL always")\nsys.exit(1)\n')
+    with tempfile.TemporaryDirectory() as d:
+        tests, suites = _tree(d, {"test_broken": counting})
+        on = dict(os.environ, GITHUB_ACTIONS="true")
+        tally, text = _quiet(run_all.run_suites, suites, None, on, "NOT RUN")
+        assert (tally.failed, tally.retried) == (["test_broken"], ()), tally
+        assert (tests / "test_broken.py.runs").read_text() == "xx", "run exactly twice"
+        assert text.count("::error title=test_broken failed (exit 1)::") == 1, text
+        assert "::warning" not in text, text
+        code, text = _quiet(run_all.verdict, tally, False)
+        assert code == run_all.EXIT_FAILED and "PASSED ON RETRY" not in text, text
+
+
+def t14_without_retry_a_first_failure_is_the_failure():
+    with tempfile.TemporaryDirectory() as d:
+        # Off GitHub Actions a suite writes straight to the terminal, so this one is silent
+        # (a "FAIL" line of a fixture would read as a failing case of THIS suite).
+        quiet_flaky = ('import os, sys\nmark = __file__ + ".ran"\n'
+                       'if os.path.exists(mark):\n    sys.exit(0)\n'
+                       'open(mark, "w").close()\nsys.exit(1)\n')
+        tests, suites = _tree(d, {"test_flaky": quiet_flaky})
+        off = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTIONS"}
+        tally, text = _quiet(run_all.run_suites, suites, None, off, "NOT RUN", frozenset(), False)
+        assert (tally.failed, tally.retried) == (["test_flaky"], ()), tally
+        assert "once more" not in text and "PASSED ON RETRY" not in text, text
+
+
+TESTS = [t12_a_suite_that_passes_on_its_second_run_passes_and_is_named_three_times,
+         t13_a_suite_that_fails_twice_fails_the_run_and_is_run_twice_only,
+         t14_without_retry_a_first_failure_is_the_failure,
+         t11_a_case_whose_message_runs_over_several_lines_shows_its_last_line_too,
          t09_a_failed_suite_is_annotated_on_github_actions_only,
          t10_an_annotation_without_failing_cases_shows_the_end_of_the_output,
          t01_the_list_is_read_on_windows_only, t02_no_list_means_nothing_is_pending,

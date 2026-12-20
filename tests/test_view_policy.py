@@ -39,8 +39,11 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import gate_stubs  # noqa: E402  (bash_spelling: a path as Git Bash spells it on Windows)
 from igorlm import gate_journal as gj  # noqa: E402
 from igorlm import view_policy as vp  # noqa: E402
+from igorlm.hostos import shell  # noqa: E402
 
 TOTAL = 1000
 
@@ -76,11 +79,19 @@ def read_ranges(offset, limit, total=TOTAL):
 def t_a4_scope_classification():
     """T-A4 (FR-11, D-3, D-4)."""
     with tempfile.TemporaryDirectory() as state:
-        tmp = os.environ.get("TMPDIR") or "/tmp"
+        tmp = shell.temp_dir()                    # $TMPDIR or /tmp | %TEMP%: the host's answer
+        root = os.path.abspath(os.sep + "r")      # the same cases, spelled the system's way
         cases = {"/r/.claude/plans/x.md": vp.EXEMPT, "/r/CLAUDE.md": vp.EXEMPT,
                  "/r/sub/AGENTS.md": vp.EXEMPT, "/r/skills/s/SKILL.md": vp.EXEMPT,
+                 os.path.join(root, ".claude", "plans", "x.md"): vp.EXEMPT,
+                 os.path.join(root, "sub", "AGENTS.md"): vp.EXEMPT,
+                 os.path.join(root, "src", "a.c"): vp.SOURCE,
+                 os.path.join(root, "not.claude", "a.c"): vp.SOURCE,
                  os.path.join(tmp, "claude-1000", "x", "y.c"): vp.EXEMPT,
+                 os.path.join(tmp, "claude", "s", "1", "y.c"): vp.EXEMPT,    # Windows' root
+                 os.path.join(tmp, "claudette", "y.c"): vp.SOURCE,
                  os.path.join(state, "run-abc.txt"): vp.EXEMPT,
+                 state + "-other" + os.sep + "a.c": vp.SOURCE,      # a prefix is not the dir
                  "/r/img.PNG": vp.EXEMPT, "/r/doc.pdf": vp.EXEMPT, "/r/n.ipynb": vp.EXEMPT,
                  "/r/src/a.c": vp.SOURCE, "/r/a.py": vp.SOURCE, "/r/inc/a.h": vp.SOURCE,
                  "/r/web/app.tsx": vp.SOURCE, "/r/docs/readme.md": vp.TEXT,
@@ -89,6 +100,11 @@ def t_a4_scope_classification():
             got = vp.scope(path, state)
             assert got == want, (path, got, want)
         assert vp.is_source("/r/a.c") and not vp.is_source("/r/a.md")
+        # An instruction file is one by its name as this system compares names: any case
+        # where case does not tell two files apart (Windows), the exact name elsewhere.
+        folds = os.path.normcase("A") == "a"
+        assert (vp.scope("/r/claude.md", state) == vp.EXEMPT) == folds
+        assert (vp.scope("/r/.CLAUDE/plans/x.md", state) == vp.EXEMPT) == folds
 
 
 def t_a5_read_spans():
@@ -141,13 +157,42 @@ def t_a5b_bash_spans():
 def t_a5c_bash_paths_resolve_like_the_shell():
     """EC-A13 and T-A38's parse: a quoted path with spaces resolves; `cd` moves the base;
     several commands give several views; a newline separates commands."""
+    norm = os.path.normpath                      # a view's path is in the system's spelling
     views = vp.bash_views('cat "my file.c"', "/w")
-    assert [v.path for v in views] == ["/w/my file.c"], views
+    assert [v.path for v in views] == [norm("/w/my file.c")], views
     views = vp.bash_views("cd sub && sed -n '1,300p' big.c", "/w")
-    assert [v.path for v in views] == ["/w/sub/big.c"], views
+    assert [v.path for v in views] == [norm("/w/sub/big.c")], views
     views = vp.bash_views("cd /abs\nhead -n 400 x.py; cat ~/y.c", "/w")
-    assert [v.path for v in views] == ["/abs/x.py", os.path.expanduser("~/y.c")], views
+    assert [v.path for v in views] == [norm("/abs/x.py"),
+                                       norm(os.path.expanduser("~/y.c"))], views
     assert "head -n 400 x.py" in views[0].text, views[0].text
+
+
+def t_a5c2_every_spelling_of_a_path_the_shell_takes_names_the_file():
+    """A Bash command names a file the system's own way, with forward slashes, or (Git Bash
+    on Windows) as `/c/dir/f.c`; a `cd` may use any of them too. Each resolves to the real
+    file, quoted when it holds a space, and the verdict is the same for all of them. On Linux
+    the three spellings are one."""
+    with tempfile.TemporaryDirectory() as d:
+        d = os.path.realpath(d)
+        state = os.path.join(d, "state")
+        p = write(os.path.join(d, "my src", "big.c"), lines(400))
+        spellings = {p, p.replace(os.sep, "/"), gate_stubs.bash_spelling(p)}
+        for name in spellings:
+            views = vp.bash_views(f"sed -n '1,300p' '{name}'", d)
+            assert len(views) == 1 and os.path.samefile(views[0].path, p), (name, views)
+            assert vp.decide(views[0].path, views[0].steps, vp.BASH, state=state).deny, name
+        for folder in {os.path.dirname(s) for s in spellings}:
+            views = vp.bash_views(f"cd '{folder}' && head -n 300 big.c", os.path.dirname(d))
+            assert len(views) == 1 and os.path.samefile(views[0].path, p), (folder, views)
+        tmp_file = write(os.path.join(shell.temp_dir(), f"igorlm-vp-{os.getpid()}.c"), "x\n")
+        try:                                     # the shell's /tmp is the temp directory
+            name = "/tmp/" + os.path.basename(tmp_file)
+            if os.path.exists(shell.native_path(name)):
+                views = vp.bash_views(f"cat {name}", d)
+                assert os.path.samefile(views[0].path, tmp_file), views
+        finally:
+            os.remove(tmp_file)
 
 
 def t_a5d_measure_counts_lines_and_bytes():
@@ -357,7 +402,9 @@ def t_14_the_docs_state_the_number_the_code_defaults_to():
 
 
 TESTS = [t_a4_scope_classification, t_a5_read_spans, t_a5b_bash_spans,
-         t_a5c_bash_paths_resolve_like_the_shell, t_a5d_measure_counts_lines_and_bytes,
+         t_a5c_bash_paths_resolve_like_the_shell,
+         t_a5c2_every_spelling_of_a_path_the_shell_takes_names_the_file,
+         t_a5d_measure_counts_lines_and_bytes,
          t_a5e_decide_thresholds_need_both_lines_and_bytes, t_a5f_the_exemption_chain,
          t_01_the_knob_reads_state_then_env_then_the_default,
          t_02_a_61_line_3k_span_is_denied_at_the_knob_and_passes_at_the_default,

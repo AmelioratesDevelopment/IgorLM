@@ -11,8 +11,9 @@ the same answers from the Windows IP Helper API.
                        `port`, answered within a bounded time on both systems
   loopback_port(url)   (host, port) when `url` names a port of this machine's loopback,
                        else None
-  loopback_down(url)   port_open() for a URL: True when `url` names a loopback port that
-                       accepts no connection; False for every other address (not probed)
+  loopback_down(url)   "is the local service this URL names down": True when `url` names a
+                       loopback port that accepts no connection; False for every other
+                       address (not probed)
   refusal()            the error a request to such a port ends in, for a caller to raise
 
 Interfaces. `networks` are the interface's own IP networks ("172.17.0.0/16", "fd00::/64"): a
@@ -41,21 +42,18 @@ The Linux readers take their files as arguments and their parsers are pure, so b
 tested on either system over text and trees a test writes.
 
 Probing a port. Linux refuses a connection to a closed loopback port in a tenth of a
-millisecond; Windows takes two seconds over it. port_open() gives up after PROBE_TIMEOUT_S, so
-"is it up" costs the same small time on both. A request to a local service that may be down
-(LM Studio, the balancer, the daemon) asks loopback_down() first and, when it is, raises
-refusal() instead of waiting for the system's own: the same ConnectionRefusedError, with the
-same words on both systems, that the caller already handles. A service that is up accepts
-the probe's connection in well under a millisecond, and then answers the request as before;
-an address that is not this machine's loopback is never probed.
+millisecond; Windows takes two seconds over it. port_open() is hostos.ports' (kept in a module
+of its own, which the Claude Code hooks can afford to import on every firing): a connection
+attempt on Linux, the table of listening sockets on Windows, so "is it up" costs about a
+millisecond on both and never more than PROBE_TIMEOUT_S.
 
-One wait for a burst. A page that asks a dead service four things in a row would still wait
-out four probes on Windows. So a probe that had to WAIT for its "no" (it took half its
-timeout or more: the system did not refuse at once) is remembered by loopback_down() for
-DOWN_MEMO_S, and the next questions about that port inside that time are answered from it.
-A refusal that came at once (every closed port on Linux) is never remembered, so nothing
-changes there; a port that answers clears what was remembered; and a caller that polls for
-a service to come up asks with fresh=True, which never reads the memory.
+One answer to "is it down". port_open(port, host) is the probe, and "down" is its "no": there
+is no second probe with another mechanism. A request to a local service that may be down (LM
+Studio, the balancer, the daemon) has a URL, so it asks loopback_down(url) first and, when
+it is, raises refusal() instead of waiting for the system's own: the same
+ConnectionRefusedError, with the same words on both systems, that the caller already
+handles. A service that is up answers the request as before, with the caller's own timeout;
+an address that is not this machine's loopback is never probed.
 
 Stdlib only (ctypes and winreg on Windows). Nothing is written and no command runs.
 """
@@ -65,18 +63,14 @@ import os
 import socket
 import struct
 import sys
-import time
 import urllib.parse
 
 from igorlm.hostos import WINDOWS
+from igorlm.hostos import ports
+from igorlm.hostos.ports import LOOPBACK, PROBE_TIMEOUT_S, port_open  # noqa: F401  (this module's API)
 
-PROBE_TIMEOUT_S = 0.25
-LOOPBACK = "127.0.0.1"
-LOOPBACK_HOSTS = (LOOPBACK, "localhost", "::1")
 REFUSED = "Connection refused"
-DOWN_MEMO_S = 0.3                 # how long a slow "no" stands for the same port
 _DEFAULT_PORTS = {"http": 80, "https": 443}
-_slow_down = {}                   # (host, port) -> the monotonic time its slow "no" lapses
 PROC_TCP = ("/proc/net/tcp", "/proc/net/tcp6")
 SYS_NET = "/sys/class/net"
 PROC_NET = "/proc/net"
@@ -89,50 +83,29 @@ _ROUTE_FIELDS = 8                 # Iface Destination Gateway Flags RefCnt Use M
 _INET6_FIELDS = 6                 # address ifindex prefix scope flags name
 
 
-def port_open(port, host=LOOPBACK, timeout=PROBE_TIMEOUT_S):
-    """Whether a TCP connection to `host`:`port` (default: this machine's loopback) is
-    accepted within `timeout` seconds. A refusal, a timeout and an unusable port are all
-    False. The connection is closed at once; nothing is sent."""
-    try:
-        with socket.create_connection((host, port), timeout=timeout):
-            return True
-    except (OSError, OverflowError, TypeError, ValueError):
-        return False
-
-
 def loopback_port(url):
-    """(host, port) when `url` names a port on this machine's loopback (LOOPBACK_HOSTS; the
-    scheme's own port when the URL gives none), else None: another host, or text that names
-    no host and port."""
+    """(host, port) when `url` names a port on this machine's loopback (ports.is_loopback:
+    127.0.0.0/8, ::1, localhost; the scheme's own port when the URL gives none), else None:
+    another host, or text that names no host and port."""
     try:
         parts = urllib.parse.urlsplit(url)
         host = parts.hostname
         port = parts.port or _DEFAULT_PORTS.get(parts.scheme)
     except (AttributeError, TypeError, ValueError):
         return None
-    return (host, port) if host in LOOPBACK_HOSTS and port else None
+    return (host, port) if port and ports.is_loopback(host) else None
 
 
-def loopback_down(url, timeout=PROBE_TIMEOUT_S, fresh=False):
-    """Whether `url` names a loopback port (loopback_port) that accepts no connection within
-    `timeout`. False for any other address: those are not probed, and the request itself
-    gives their answer. A "no" the probe had to wait for stands for DOWN_MEMO_S (module
-    docstring, "One wait for a burst"); `fresh` probes regardless, for a caller that waits
-    for the service to come up."""
+def loopback_down(url, timeout=PROBE_TIMEOUT_S):
+    """Whether `url` names a loopback port (loopback_port) that accepts no connection:
+    `not port_open()` for the address in a URL, at port_open()'s cost (about a millisecond,
+    never more than `timeout`). False for any other address: those are not probed, and the
+    request itself gives their answer."""
     where = loopback_port(url)
     if where is None:
         return False
-    began = time.monotonic()
-    if not fresh and _slow_down.get(where, 0.0) > began:
-        return True
     host, port = where
-    if port_open(port, host, timeout):
-        _slow_down.pop(where, None)
-        return False
-    ended = time.monotonic()
-    if ended - began >= timeout / 2:
-        _slow_down[where] = ended + DOWN_MEMO_S
-    return True
+    return not port_open(port, host, timeout)
 
 
 def refusal():
@@ -298,9 +271,7 @@ if WINDOWS:
 
     _iphlp = ctypes.WinDLL("iphlpapi")
 
-    _AF_INET, _AF_INET6 = 2, 23
-    _LISTENERS_WITH_PID = 3              # TCP_TABLE_OWNER_PID_LISTENER (the IPv6 table has no
-    #                                      plainer class)
+    _AF_INET, _AF_INET6 = ports.AF_INET, ports.AF_INET6
     _TOO_SMALL = (111, 122)              # ERROR_BUFFER_OVERFLOW, ERROR_INSUFFICIENT_BUFFER
     _TRIES = 4                           # a table can grow between the size call and the read
     _GAA_FLAGS = 0x2 | 0x4 | 0x8 | 0x80  # no anycast, multicast or DNS lists; with gateways
@@ -371,10 +342,6 @@ if WINDOWS:
     class _StackRow(ctypes.Structure):   # MIB_IFSTACK_ROW
         _fields_ = [("higher", wintypes.ULONG), ("lower", wintypes.ULONG)]
 
-    _iphlp.GetExtendedTcpTable.argtypes = (
-        ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD), wintypes.BOOL, wintypes.ULONG,
-        ctypes.c_int, wintypes.ULONG)
-    _iphlp.GetExtendedTcpTable.restype = wintypes.DWORD
     _iphlp.GetAdaptersAddresses.argtypes = (
         wintypes.ULONG, wintypes.ULONG, ctypes.c_void_p, ctypes.c_void_p,
         ctypes.POINTER(wintypes.ULONG))
@@ -405,9 +372,9 @@ if WINDOWS:
 
     def _tcp_rows(family, row_type):
         """The rows of the system's table of listening TCP sockets of one address family, or
-        None when it could not be read."""
-        buf = _sized(lambda b, size: _iphlp.GetExtendedTcpTable(
-            b, size, False, family, _LISTENERS_WITH_PID, 0))
+        None when it could not be read (hostos.ports reads the table: the one caller of
+        GetExtendedTcpTable)."""
+        buf = ports.tcp_table(family)
         if buf is None:
             return None
         count = wintypes.DWORD.from_buffer(buf).value

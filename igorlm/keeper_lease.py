@@ -23,20 +23,45 @@ disappears. So the lease must never claim more than the keeper delivers:
 
 THE HANDSHAKE (Phase 8, FR-K26/FR-K27): a lease partner (a conflicting unit that may defer)
 stops counting as conflicting only while the watchdog's acknowledgement (read_ack(): no
-symlink, at most 4 KiB, owned by root or this user) names the current claim, is fresh within
-ack_ttl_s and says deferring, and the keeper's last lease write succeeded (handshake();
-Writer.handshake() in the keeper's process, file_handshake() from the files elsewhere). The
+link, at most 4 KiB, owned by the administrator or this user) names the current claim, is
+fresh within ack_ttl_s and says deferring, and the keeper's last lease write succeeded
+(handshake(); Writer.handshake() in the keeper's process, file_handshake() from the files
+elsewhere). The
 one predicate that asks it is server._conflicting_now() (lmstudio_owner.undeferred). A live
 handshake ends the claiming period; a lost one starts a new one, released after ack_ttl_s and
 retried after CLAIM_RETRY_S. The surfaces read the lease and the ack files (lease_view(),
 lease_line(), view_fact(): FR-K33). It is called "keeper lease" throughout so it never reads
 as bench_session's session LEASE.
 
+THE FILES ARE A BOUNDARY. A lease or an ack that this module reads may have been put there
+by someone else, so each is read through the host layer (igorlm.hostos.paths), which keeps
+the same promises on both systems by each system's own means:
+
+  never through a link     Linux: O_NOFOLLOW. Windows: the path is opened as itself and
+                           refused when it is a reparse point (a symbolic link, a junction).
+  never a wait             a FIFO (Linux) or a pipe or device (Windows) at the path opens at
+                           once, is not a regular file, and is refused before it is read.
+  whose file it is         the owner of the file that was opened (not of the path) is this
+                           user or the system's administrator: root on Linux; Administrators,
+                           SYSTEM or TrustedInstaller on Windows.
+  at most DOC_MAX bytes    one bounded read, the same code on both.
+
+Who may WRITE the lease is the directory's matter. Linux: `igorlm/` (0755) under the user's
+runtime directory, which the system makes 0700; the file is 0644. Windows has no mode bits
+(FILE_MODE and DIR_MODE do nothing there): the default directory is IgorLM's state directory
+under the user profile, whose access list admits the user, SYSTEM and administrators, and
+what is created there inherits it. A configured `file` elsewhere is as private as the
+directory it names, on both systems. Linux's runtime directory is in memory, so a reboot
+removes the lease; on Windows the file is on disk and a reboot leaves it: what remains is an
+expired lease (stale to a watchdog, "not written since ..." on IgorLM's own surfaces) until
+the daemon's next start writes a new one, and never a lease in charge past its own expiry.
+
 Without `[lmstudio.lease]` in backends.toml no Writer exists and nothing here runs (NFR-K9).
 Stdlib only.
 """
 from __future__ import annotations
 
+import errno
 import json
 import math
 import os
@@ -50,13 +75,16 @@ from igorlm import keeper
 from igorlm import lmstudio_jobs
 from igorlm import lmstudio_owner
 from igorlm import statefile
+from igorlm.hostos import files as hostfiles
+from igorlm.hostos import paths as hostpaths
+from igorlm.hostos import procs as hostprocs
 
 SCHEMA = 1
 KIND = "igorlm-keeper-lease"
 ACK_KIND = "igorlm-keeper-lease-ack"
 DIR_NAME = "igorlm"                    # the one directory IgorLM creates (never its parent)
 FILE_NAME = "keeper-lease.json"
-DIR_MODE = 0o755
+DIR_MODE = 0o755                       # (mode bits: Linux; see "Who may WRITE" above)
 FILE_MODE = 0o644                      # the watchdog (root) reads it; nobody else needs to write
 DOC_MAX = 4096                         # bytes, the lease and the ack alike (FR-K24, FR-K27)
 REASON_MAX = 200                       # printable characters (NFR-K12)
@@ -156,15 +184,18 @@ class Publish(NamedTuple):
 
 
 # ---- pure ---------------------------------------------------------------------------------------
-def lease_path(cfg: lmstudio_owner.LeaseConfig, env: Mapping[str, str], uid: int) -> str:
+def lease_path(cfg: lmstudio_owner.LeaseConfig, env: Mapping[str, str], uid: Any) -> str:
     """Where the lease lives (FR-K23): the configured `file`, else
     `$XDG_RUNTIME_DIR/igorlm/keeper-lease.json`, else (unset, empty or not absolute)
-    `/run/user/<uid>/igorlm/keeper-lease.json`. Pure: nothing is created here."""
+    `igorlm/keeper-lease.json` under the user's runtime directory as the system has it
+    (hostpaths.runtime_dir): `/run/user/<uid>` on Linux; on Windows `.local/state` under the
+    user profile, so the lease lies in IgorLM's state directory there. `uid` is this user's
+    identity (hostprocs.me()). Pure: nothing is created here."""
     if cfg.file:
         return cfg.file
     runtime = env.get("XDG_RUNTIME_DIR") or ""
     if not os.path.isabs(runtime):
-        runtime = f"/run/user/{uid}"
+        runtime = hostpaths.runtime_dir(uid, env)
     return os.path.join(runtime, DIR_NAME, FILE_NAME)
 
 
@@ -349,30 +380,34 @@ def _ack_problem(doc: object, now: float) -> str:
     return ""
 
 
-def _read_capped(path: str, uid: int) -> bytes:
-    """The bytes of a regular file at `path`, not through a symlink, owned by root or `uid`,
-    of at most DOC_MAX bytes (FR-K27).
+def _read_capped(path: str, uid: Any) -> bytes:
+    """The bytes of a regular file at `path`, not through a link, owned by the system's
+    administrator (root) or by the user `uid` (an identity as hostprocs.me() gives it), of at
+    most DOC_MAX bytes (FR-K27). The file is opened once (hostpaths.open_nofollow: never
+    through a link, never waiting) and every check is made on what was opened.
 
     Raises:
         LeaseError: why it may not be read.
         OSError: it could not be opened (FileNotFoundError: none).
     """
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
-    with os.fdopen(fd, "rb") as f:
-        st = os.fstat(f.fileno())
-        if not stat.S_ISREG(st.st_mode):
+    with os.fdopen(hostpaths.open_nofollow(path), "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
             raise LeaseError("not a regular file")
-        if st.st_uid not in (0, uid):
-            raise LeaseError(f"owned by uid {st.st_uid}, not root or {uid}")
+        owner = hostpaths.opened_owner(f.fileno())
+        if owner is None:
+            raise LeaseError("its owner could not be read")
+        if owner != uid and not hostpaths.administrator(owner):
+            raise LeaseError(f"owned by {hostpaths.owner_text(owner)}, not by "
+                             f"{hostpaths.owner_text(uid)} or the system's administrator")
         raw = f.read(DOC_MAX + 1)
     if len(raw) > DOC_MAX:
         raise LeaseError(f"larger than {DOC_MAX} bytes")
     return raw
 
 
-def read_ack(path: str, uid: int, now: float) -> tuple[dict | None, str]:
+def read_ack(path: str, uid: Any, now: float) -> tuple[dict | None, str]:
     """(the ack, "") or (None, why) for the watchdog's acknowledgement at `path` (FR-K27,
-    NFR-K12): an invalid ack is no ack."""
+    NFR-K12): an invalid ack is no ack. `uid`: this user's identity (hostprocs.me())."""
     try:
         raw = _read_capped(path, uid)
     except FileNotFoundError:
@@ -401,10 +436,10 @@ def _lease_problem(doc: object) -> str:
     return ""
 
 
-def read_lease(path: str, uid: int) -> tuple[dict | None, str]:
+def read_lease(path: str, uid: Any) -> tuple[dict | None, str]:
     """(the lease, "") or (None, why) for the keeper lease at `path`, read as the ack is
-    (_read_capped: no symlink, at most DOC_MAX bytes, owned by root or `uid`): what a process
-    without the Writer knows of it (doctor, Home, setup, a bench begin)."""
+    (_read_capped: no link, at most DOC_MAX bytes, owned by the administrator or `uid`): what
+    a process without the Writer knows of it (doctor, Home, setup, a bench begin)."""
     try:
         raw = _read_capped(path, uid)
     except FileNotFoundError:
@@ -419,7 +454,7 @@ def read_lease(path: str, uid: int) -> tuple[dict | None, str]:
     return (None, f"lease invalid: {why}") if why else (doc, "")
 
 
-def file_handshake(cfg: lmstudio_owner.LeaseConfig, path: str, uid: int,
+def file_handshake(cfg: lmstudio_owner.LeaseConfig, path: str, uid: Any,
                    now: float) -> tuple[bool, str]:
     """(live, why not) of the handshake from the files alone, for a process without the
     keeper's Writer: the lease file's claim, its write counted good while it has not expired
@@ -549,7 +584,8 @@ def _ensure_dir(path: str) -> None:
         os.mkdir(d, DIR_MODE)
     except FileExistsError:
         return
-    os.chmod(d, DIR_MODE)              # mkdir's mode is masked by the umask
+    if hostfiles.MODES_ENFORCED:
+        os.chmod(d, DIR_MODE)          # mkdir's mode is masked by the umask
 
 
 def publish(path: str, doc: Mapping[str, Any]) -> None:
@@ -558,13 +594,21 @@ def publish(path: str, doc: Mapping[str, Any]) -> None:
 
     Raises:
         LeaseError: the document is too large, or the directory is missing (_ensure_dir).
-        OSError: the write failed (nothing is left behind, the old lease stays).
+        OSError: the write failed (nothing is left behind, the old lease stays);
+            PermissionError when this user may not create a file in the directory.
     """
     text = json.dumps(dict(doc), separators=(",", ":"))
     size = len(text.encode("utf-8"))
     if size > DOC_MAX:
         raise LeaseError(f"the lease document is {size} bytes (at most {DOC_MAX})")
     _ensure_dir(path)
+    # Asked first, through the host layer's real access check: on Windows Python's tempfile
+    # (the temporary file of the atomic write) answers a directory this user may not write
+    # in by trying another name, 2**31 times, where Linux raises at once. The keeper would
+    # hang in its publish instead of journaling the error (EC-K13).
+    d = os.path.dirname(path)
+    if hostpaths.writable(d) is False:
+        raise PermissionError(errno.EACCES, "Permission denied", d)
     statefile.save_text(path, text, FILE_MODE, makedirs=False)
 
 
@@ -586,10 +630,11 @@ class Writer:
     def __init__(self, cfg: lmstudio_owner.LeaseConfig, path: str,
                  log: Callable[[str], None], new_claim: Callable[[], str] = _new_claim,
                  window: Callable[[float], float | None] | None = None,
-                 uid: int | None = None) -> None:
+                 uid: Any = None) -> None:
         self.cfg = cfg
         self.path = path
-        self.uid = os.getuid() if uid is None else uid    # who may own the ack (and root)
+        # who may own the ack (and the administrator): this user's identity
+        self.uid = hostprocs.me() if uid is None else uid
         self._log = log
         self._new_claim = new_claim
         self._window = window

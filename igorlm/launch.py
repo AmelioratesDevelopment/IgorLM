@@ -239,9 +239,8 @@ def answer_from(doc: object) -> Answer:
 def probe(base: str, timeout: float = PROBE_TIMEOUT_S) -> Answer:
     """GET <base>/settings/api/home once. Any HTTP answer means the daemon is up; a 200 also
     says what answer_from() reads. A refused or timed-out connect is "down", and a loopback
-    port nothing listens on is down at once (hostnet.loopback_down), on both systems; asked
-    fresh each time, because wait_answering() polls this for the daemon to come up."""
-    if hostnet.loopback_down(base, fresh=True):
+    port nothing listens on is down at once (hostnet.loopback_down), on both systems."""
+    if hostnet.loopback_down(base):
         return Answer(False)
     try:
         with _OPENER.open(base + PROBE_PATH, timeout=timeout) as r:

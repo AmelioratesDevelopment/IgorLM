@@ -15,7 +15,8 @@ the suites that use them. Nothing else is added to either; both are test code on
       TM-3 pattern) that prints fixture JSON for `ps --json`/`ls --json`, exits per a scenario
       file, appends each argv to a log and, under option (a), answers `ps` per call by call
       order and makes `load` block until the test releases a file. T-41 uses a scenario of
-      one static `ps` answer only.
+      one static `ps` answer only. It is installed with tests/standin.py, so the code under
+      test starts it by path on Linux and on Windows alike (FakeLms.exe is that path).
 """
 import contextlib
 import http.server
@@ -25,8 +26,8 @@ import tempfile
 import threading
 import time
 
-import sparse_file     # beside this file: a big placeholder that stores nothing
-import standin         # beside this file: a program that starts on Linux and on Windows
+import sparse_file                     # beside this file: a big placeholder that stores nothing
+import standin                         # tests/ is on sys.path of every suite that uses this
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 
@@ -180,8 +181,7 @@ class FakeLms:
         self.dir = tempfile.mkdtemp(prefix="igorlm-tm2-lms-")
         with open(os.path.join(self.dir, "scenario.json"), "w") as f:
             json.dump(scenario, f)
-        # Installed through tests/standin.py, so the code under test starts it by path on
-        # both systems (a `#!` script on Linux; `lms.cmd` beside the source on Windows).
+        # started by path on Linux and on Windows (tests/standin.py)
         self.exe = standin.program(self.dir, "lms", _FAKE_LMS.format(here=self.dir))
 
     def argv(self):

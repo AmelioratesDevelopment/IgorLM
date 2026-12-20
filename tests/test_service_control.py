@@ -58,7 +58,10 @@ IgorLM-test-...; tests/test_hostos_services.py covers the supervisor's own promi
   * WS-7 a daemon unit whose command is a virtual environment's python.exe (a redirector
     that runs the real interpreter as its child, as IgorLM's daemon is run): managed_self()
     asked from inside is True, MainPID is that interpreter, and run_transient() called by
-    it starts its run at once,
+    it starts its run at once; and the same question asked from inside a daemon behind
+    the redirector of Python 3.12 and earlier, whose interpreter's command line starts
+    with the base python (py.exe stands in for it; said and passed over where py.exe is
+    missing or picks another Python),
   * WS-8 the unit files' restart promises, on real tasks: a unit whose command exits 1 is
     started again after RestartSec, again and again, until stop_units(); a unit whose
     command exits 2 (RestartPreventExitStatus) is not started again and reads "failed".
@@ -753,12 +756,40 @@ def ws7_a_daemon_run_by_a_virtual_environments_python():
     assert made.ok and sc.start(dmn).ok
     inside = st.started("ws7-dmn")[0]
     assert not hostprocs.same_exe(hostprocs.exe(inside["pid"]), venv), "behind a redirector"
-    assert inside["managed"] is True, f"the daemon, asked from inside its venv: {inside}"
-    assert sc.unit_facts(dmn).main_pid == inside["pid"], (sc.unit_facts(dmn), inside)
+    # A failure's LAST line is supervise.account(), written by the daemon itself at the
+    # moment it asked: the recorded main pid, its own pid, whether the main is taken for a
+    # redirector, the main's children, and its own line of parents with their programs.
+    assert inside["managed"] is True, \
+        ("the daemon, asked from inside its venv, was told it is not the unit's main "
+         f"process: {inside['reason']}\n{inside['facts']}")
+    main_pid = sc.unit_facts(dmn).main_pid
+    assert main_pid == inside["pid"], \
+        (f"unit_facts says MainPID {main_pid}; the daemon is {inside['pid']}\n"
+         f"{inside['facts']}")
     child = st.started("ws7-dmn-sub")[0]
-    assert child["managed"] is False, child
+    assert child["managed"] is False, \
+        f"a child of the daemon was told it is the main process\n{child['facts']}"
     assert sc.stop_units([dmn]).ok and _down(dmn)
     assert _gone([inside["pid"], inside["parent"], child["pid"], child["parent"]])
+    fake, why = st.legacy_redirector()
+    if fake is None:
+        print(f"  (the older redirector's shape is not run here: {why})")
+    else:
+        old = st.unit("ws7-old")
+        made = sf.hostservices.register(sf.hostservices.ServiceSpec(
+            unit=old, argv=st.command("ws7-old", "managed", old, python=fake),
+            restart_sec=1.0, description="IgorLM test service ws7-old (safe to delete)"),
+            service_dir=st.services)
+        assert made.ok and sc.start(old).ok
+        inside = st.started("ws7-old")[0]
+        assert hostprocs.same_exe(hostprocs.exe(inside["parent"]), fake), "behind it"
+        assert inside["managed"] is True, \
+            ("a daemon behind the older redirector was told it is not the unit's main "
+             f"process: {inside['reason']}\n{inside['facts']}")
+        assert sc.unit_facts(old).main_pid == inside["pid"], \
+            f"unit_facts says MainPID {sc.unit_facts(old).main_pid}\n{inside['facts']}"
+        assert st.started("ws7-old-sub")[0]["managed"] is False
+        assert sc.stop_units([old]).ok and _down(old)
     run = st.unit("ws7-run")[:-len(".service")]
     caller_unit = st.unit("ws7-caller")
     made = sf.hostservices.register(sf.hostservices.ServiceSpec(

@@ -1,8 +1,8 @@
 """The desktop this process may or may not be on: whether a window opened from here would be
 seen, and handing a file or a page to the desktop's own opener.
 
-  session()        True when this process runs in a session with a visible desktop, False
-                   when it provably does not, None when the system itself does not say
+  session()        True when this process runs in a desktop session, False when it
+                   provably does not, None when the system itself does not say
   NO_SESSION       the words for a False, as a "why nothing was opened" reason
   switched_off()   NO_OPEN ("IGORLM_NO_OPEN is set") when the environment forbids opening
                    anything, else None
@@ -30,13 +30,12 @@ Whether there is a desktop.
            None there, and the caller's rule over those variables decides
            (igorlm/performance.py no_desktop_reason, which bin/igorlmctl keeps a copy of).
   Windows  has none of those variables, so that rule always answered "no display" and no
-           report or dashboard was ever opened. The system does keep the fact: every process
-           belongs to a window station, and only the interactive one ("WinSta0", of a
-           logged-on user's session) has a display. A service, a scheduled task that runs
-           "whether the user is logged on or not" and an OpenSSH session are given a station
-           without one. session() reads that flag (GetProcessWindowStation,
-           GetUserObjectInformation: WSF_VISIBLE), and is False when it cannot be read: a
-           doubt opens no window.
+           report or dashboard was ever opened. The system does keep the fact, and
+           hostos.session.desktop() is the host layer's one reading of it: the process is
+           outside session 0 and its window station is the interactive one ("WinSta0"). A
+           service, a scheduled task that runs "whether the user is logged on or not" and an
+           OpenSSH session are not. session() is that answer, and False when it cannot be
+           read: a doubt opens no window.
 
 Opening, when neither variable says otherwise.
   Both     a program named `xdg-open`, else `gio` (run as `gio open`), when one is on PATH:
@@ -46,13 +45,14 @@ Opening, when neither variable says otherwise.
 The opener is started and not waited for, with its output discarded. Nothing is raised: a
 host without an opener still has the file, and the caller has printed where it is.
 
-Stdlib only (ctypes on Windows).
+Stdlib only (ctypes on Windows, through hostos.session).
 """
 import os
 import shutil
 import subprocess
 
 from igorlm.hostos import WINDOWS
+from igorlm.hostos import session as hostsession
 
 OPENERS = ("xdg-open", "gio")
 NO_OPEN_VAR = "IGORLM_NO_OPEN"
@@ -63,34 +63,10 @@ NO_SESSION = ("no display here (this process runs outside the desktop session: a
 _GIO_VERB = "open"
 
 if WINDOWS:
-    import ctypes
-    from ctypes import wintypes
-
-    _user32 = ctypes.WinDLL("user32", use_last_error=True)
-    _UOI_FLAGS = 1
-    _WSF_VISIBLE = 0x0001
-
-    class _UserObjectFlags(ctypes.Structure):
-        _fields_ = [("fInherit", wintypes.BOOL), ("fReserved", wintypes.BOOL),
-                    ("dwFlags", wintypes.DWORD)]
-
-    _user32.GetProcessWindowStation.restype = wintypes.HANDLE
-    _user32.GetProcessWindowStation.argtypes = ()
-    _user32.GetUserObjectInformationW.argtypes = (
-        wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
-        ctypes.POINTER(wintypes.DWORD))
-
     def session():
-        """Whether this process's window station has a display (module docstring). False
-        when the station cannot be read."""
-        station = _user32.GetProcessWindowStation()
-        if not station:
-            return False
-        flags, needed = _UserObjectFlags(), wintypes.DWORD()
-        if not _user32.GetUserObjectInformationW(station, _UOI_FLAGS, ctypes.byref(flags),
-                                                 ctypes.sizeof(flags), ctypes.byref(needed)):
-            return False
-        return bool(flags.dwFlags & _WSF_VISIBLE)
+        """Whether this process has a desktop session (hostos.session.desktop(): outside
+        session 0, on the interactive window station). False when that cannot be read."""
+        return hostsession.desktop()[0]
 
     def _system_open(target):
         os.startfile(target)                    # the shell's "open" verb

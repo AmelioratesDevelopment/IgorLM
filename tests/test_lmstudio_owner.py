@@ -41,6 +41,18 @@ MOCKING (RULE 5), all APPROVED by the user 2026-11-25 (OD-K11, TM-K1..TM-K11):
   test_lmstudio_power.py as the plan lists it: it needs the real server.py ports.
 T-K1..T-K8 use no double: plain data and pure functions.
 
+A SYSTEM WITHOUT SYSTEMD (the Windows port). There lmstudio_owner.read_config() refuses a
+table that names a systemd unit (on_host(); pinned here by t_port_a_table_that_names_units_
+is_refused_where_there_is_no_systemd, on both systems, and by the real read_config() where
+this system is such a one). Every shared host this suite, test_keeper.py,
+test_keeper_lease.py, test_bench_shared.py and test_setup_check_keeper.py stage names a unit
+owner, and their systemd is TM-K1's approved recorder at server._launcher_cmd, not the
+machine's. So where this system has no systemd, the staging below also answers "this host has
+units" (lmstudio_owner.unit_host) for the whole run: the one stand-in the port adds, with the
+same purpose as TM-K1's recorder (a simulated systemd), so that every case of these suites
+runs on both systems instead of only where systemd is installed. It is not set where the
+system has systemd, and REAL_UNIT_HOST keeps the real answer for the tests that pin it.
+
 bug_free_until_needed_unloads_shared_chat: RT-01 (lmstudio_owner.unload_refusal, pure) and
 RTM-03, the server's one `lms unload` runner and the keeper's reload in the shared role, on the
 approved FakeLms + _url_ok stub above (TM-K13's purpose, RTM-03 APPROVED by the user
@@ -105,10 +117,23 @@ from igorlm import lmstudio  # noqa: E402
 from igorlm import lmstudio_jobs  # noqa: E402
 from igorlm import model_select  # noqa: E402
 from igorlm import server  # noqa: E402
+from igorlm import service_control as sc  # noqa: E402
 try:
     from igorlm import lmstudio_owner as lo  # noqa: E402
 except ImportError:                  # red phase: the module does not exist yet
     lo = None
+
+REAL_UNIT_HOST = lo.unit_host if lo is not None else None
+if lo is not None and not lo.unit_host():
+    lo.unit_host = lambda: True      # a simulated systemd host: see the docstring above
+
+
+def host_abs(path):
+    """`path`, written the POSIX way ("/run/x"), as an absolute path of this system that can
+    stand in a TOML string: itself on Linux; on Windows on the current drive, with forward
+    slashes ("C:/run/x": a path without a drive is not absolute there)."""
+    return os.path.abspath(path).replace(os.sep, "/")
+
 
 SYSTEM_OWNER = 'owner = "system:lmstudio.service"'
 USER_OWNER = 'owner = "user:lmstudio.service"'
@@ -292,11 +317,14 @@ def t_k3_the_table_variants():
     c = lo.parse({"owner": "system:lmstudio.service", "keeper": "on",
                   "conflicting_units": ["system:lmstudio-health.timer",
                                         "user:lmstudio-model-pin.timer"],
-                  "external_hold_files": ["/run/lmstudio-hold"],
+                  "external_hold_files": [host_abs("/run/lmstudio-hold")],
                   "recovery": "ask the admin"})
     assert c.keeper == "on" and c.conflicting_units == ("system:lmstudio-health.timer",
                                                         "user:lmstudio-model-pin.timer"), c
-    assert c.external_hold_files == ("/run/lmstudio-hold",) and c.recovery == "ask the admin"
+    assert c.external_hold_files == (host_abs("/run/lmstudio-hold"),)
+    assert c.recovery == "ask the admin"
+    assert host_abs("/run/lmstudio-hold") == "/run/lmstudio-hold" or os.name == "nt", \
+        "on Linux the staged path is the literal one"
     bad = {"owner": "root", "keeper": "always", "conflicting_units": ["lmstudio-health.timer"],
            "external_hold_files": ["relative/path"], "recovery": 7, "colour": "blue"}
     for key, value in bad.items():
@@ -479,6 +507,13 @@ def rt_k2_the_own_role_launcher_is_unchanged():
             stubbed(_detected_owner=lambda: None):
         assert server._lmstudio_role().name == lo.OWN
         assert server._lifecycle_refusal("Quit LM Studio") is None
+        if sc.manager() != "systemd":
+            # Where the service manager is not systemd the launch is a real supervised run
+            # (igorlm/hostos/services.py), which a recorder cannot stand in for and which this
+            # case must not start. The launcher's argv and outcome there are pinned with
+            # throwaway units by tests/test_lmstudio_launch.py (t_a12, WL-1).
+            print("  NOTE: the systemd-run half ran nowhere: this host's services are not systemd's")
+            return
         ok, why = server._run_launch("launch-app", inst, "systemd-run")
         assert ok is False and "systemd-run failed" in why, why
         assert any(a[:1] == ["systemd-run"] for a in rec.launcher), rec.launcher
@@ -873,7 +908,7 @@ NOT_ACKED = "has not acknowledged the keeper lease"
 
 def _lease_table(**lease):
     """A parsed [lmstudio] table whose lease names PARTNER (both units conflicting)."""
-    sub = {"ack_file": "/run/test-keeper-ack.json", "partners": [PARTNER], **lease}
+    sub = {"ack_file": host_abs("/run/test-keeper-ack.json"), "partners": [PARTNER], **lease}
     return lo.parse({"owner": "system:lmstudio.service",
                      "conflicting_units": [PARTNER, STRANGER], "lease": sub})
 
@@ -934,6 +969,135 @@ def rt_d3_sentences_keep_the_owner_text_and_labels_keep_the_ref():
         lo.role_line(shared)
 
 
+# ---- the Windows port: a system without systemd, and what it records about a process ----------
+UNIT_TABLE = {"owner": "system:lmstudio.service", "keeper": "on",
+              "conflicting_units": [PARTNER, STRANGER],
+              "protected_identifiers": ["kept-x"]}
+
+
+def t_port_a_table_that_names_units_is_refused_where_there_is_no_systemd():
+    """A "system:<unit>" / "user:<unit>" ref names a systemd unit. On a system without
+    systemd (Windows) on_host() refuses a table that names one, as every invalid table is
+    refused: owner "external", the keeper off, nothing else of the table used, and one
+    problem per key, each saying what to write instead. A table that names no unit is used
+    as it is: owner "external" with the keeper, the hold files and the protected identifiers.
+    Where the system has systemd nothing changes. Pure, over both answers, on both systems;
+    then the real read_config() and this system's own answer (REAL_UNIT_HOST: the staging's
+    stand-in is set aside for these lines)."""
+    units = lo.parse(UNIT_TABLE)
+    assert not units.problems, "a valid table as such: the grammar is one on both systems"
+    assert lo.on_host(units, True) == units, "systemd: used as written"
+    refused = lo.on_host(units, False)
+    assert (refused.owner, refused.keeper, refused.conflicting_units) == \
+        (lo.OWNER_EXTERNAL, "auto", ()), refused
+    assert refused.protected_identifiers == () and refused.lease is None and refused.present
+    owner_line, units_line = refused.problems
+    assert owner_line == ('[lmstudio] owner = "system:lmstudio.service" names a systemd unit, '
+                          'and this system has no systemd: write owner = "external" for an LM '
+                          "Studio that another program starts (IgorLM then never starts or "
+                          "stops it)"), owner_line
+    assert units_line.startswith("[lmstudio] conflicting_units names systemd units "
+                                 f"({PARTNER}, {STRANGER}), and this system has no systemd: "
+                                 "remove the key"), units_line
+    leased = lo.on_host(_lease_table(), False)
+    assert len(leased.problems) == 3 and leased.lease is None, leased
+    assert leased.problems[2] == ("[lmstudio] lease: its partners are systemd units, and this "
+                                  "system has no systemd: remove the [lmstudio.lease] table")
+    r = lo.role(True, refused, None)
+    assert r.name == lo.SHARED and r.owner == lo.OWNER_EXTERNAL and "no systemd" in r.why, r
+    assert keeper.eligible(r.name, refused.keeper, refused.problems)[0] is False
+    assert any("no systemd" in line for line in lo.doctor_lines(r, refused)), "doctor says it"
+    for owner in ("user:lmstudio.service", "system:x.service"):
+        assert lo.on_host(lo.parse({"owner": owner}), False).problems, owner
+    # what such a system's own tables look like: no unit, so nothing to refuse
+    for table in ({"owner": "external", "keeper": "on", "protected_identifiers": ["kept-x"],
+                   "external_hold_files": [host_abs("/run/lmstudio-hold")],
+                   "recovery": "start LM Studio from the Start menu"},
+                  {"owner": "igorlm", "keeper": "on"}, {}):
+        cfg = lo.parse(table)
+        assert not cfg.problems and lo.on_host(cfg, False) == cfg, table
+    assert lo.on_host(lo.Config(), False) == lo.Config(), "no table"
+    bad = lo.parse({"owner": "root"})
+    assert lo.on_host(bad, False) == bad, "an invalid table keeps its own problems"
+    shared = lo.role(True, lo.on_host(lo.parse({"owner": "external"}), False), None)
+    assert shared.name == lo.SHARED and keeper.eligible(shared.name, "auto")[0] is True, \
+        "the shared role and its keeper, with the owner such a system has"
+    # the real reader, with this system's own answer
+    stand_in, lo.unit_host = lo.unit_host, REAL_UNIT_HOST
+    try:
+        write_cfg(SYSTEM_OWNER)
+        got = lo.read_config()
+        if lo.unit_host():
+            assert got == lo.parse({"owner": "system:lmstudio.service"}), got
+            assert 'owner = "system:<unit>"' in lo.owner_hint()
+        else:
+            assert got.owner == lo.OWNER_EXTERNAL and got.problems == (owner_line,), got
+            assert lo.owner_hint() == 'owner = "external"', lo.owner_hint()
+            view_only = lo.role_line(lo.role(False, lo.Config(), None))
+            assert 'name it with [lmstudio] owner = "external" in backends.toml' in view_only
+        write_cfg('owner = "external"\nkeeper = "on"')
+        got = lo.read_config()
+        assert (got.owner, got.keeper, got.problems) == ("external", "on", ()), got
+    finally:
+        lo.unit_host = stand_in
+        write_cfg()
+
+
+def _a_services_process():
+    """(pid, the owner detection must name) of a real process that the system itself records
+    as a service's and not IgorLM's, or None when this machine shows none. Windows: the
+    System process (pid 4), always in the services' session. Linux: the first process whose
+    cgroup is a service under system.slice (a machine without systemd has none)."""
+    from igorlm.hostos import procs as hostprocs
+    if hostprocs.cgroup(os.getpid()) is None:
+        return (4, lo.OWNER_EXTERNAL) if hostprocs.service_session(4) else None
+    for pid in hostprocs.pids():
+        text = hostprocs.cgroup(pid) or ""
+        leaf = text.strip().splitlines()[0].rsplit("/", 1)[-1] if text.strip() else ""
+        if "/system.slice/" in text and leaf.endswith(".service") and len(text.split()) == 1 \
+                and text.startswith("0::/system.slice/" + leaf):
+            return pid, "system:" + leaf
+    return None
+
+
+def t_port_detection_reads_what_this_system_records():
+    """detect_owner() over real processes, through the host layer: a process the system
+    records as a service's (Linux: its cgroup is a service that is not IgorLM's; Windows,
+    which has no cgroups: it runs in the services' session and this process does not) is
+    detected, with the owner this system can name for it (the unit ref; "external" where
+    there are no units). This test's own process and a child it starts are never detected,
+    nor is a pid that names no process. No double; where the machine shows no service's
+    process (Linux without systemd) only the negative half runs, and the test says so."""
+    from igorlm.hostos import procs as hostprocs
+    assert lo.detect_owner(os.getpid()) is None, "this process is no service's"
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+    try:
+        assert lo.detect_owner(child.pid) is None, "what this process started is its own"
+    finally:
+        child.kill()
+        child.wait(10)
+    assert lo.detect_owner(2 ** 30 + 1) is None, "no such process"
+    found = _a_services_process()
+    if hostprocs.service_session(os.getpid()) is True:
+        print("NOTE t_port_detection: this suite runs in the services' session itself, where "
+              "nothing is detected (IgorLM there could have started it)")
+        assert found is None or lo.detect_owner(found[0]) is None
+    elif found is None:
+        print("NOTE t_port_detection: this machine shows no service's process, so only the "
+              "negative half ran")
+    else:
+        pid, owner = found
+        assert lo.detect_owner(pid) == owner, (pid, owner, lo.detect_owner(pid))
+    # the role and its sentence for an owner the system could not name a unit for
+    r = lo.role(True, lo.Config(), lo.OWNER_EXTERNAL)
+    assert (r.name, r.owner, r.detected) == (lo.SHARED, "external", "external"), r
+    assert r.why == ("detected: LM Studio runs as a service of this system that IgorLM did "
+                     'not start; set [lmstudio] owner = "external" in backends.toml to say so')
+    assert lo.doctor_lines(r, lo.Config())[1] == \
+        '  WARN: configure [lmstudio] owner = "external" in backends.toml'
+    assert lo.lifecycle_refusal(r, "Quit LM Studio"), "detected: IgorLM does not stop it"
+
+
 TESTS = [t_k1_this_host_is_loopback_or_the_explicit_lmstudio_host,
          t_k2_applies_and_is_this_host_agree_row_by_row,
          t_k3_the_table_variants,
@@ -960,7 +1124,9 @@ TESTS = [t_k1_this_host_is_loopback_or_the_explicit_lmstudio_host,
          t_doctor_shows_the_role_only_when_there_is_something_to_say,
          t_k37_undeferred,
          t_n1_an_unreadable_partner_fails_closed,
-         rt_d3_sentences_keep_the_owner_text_and_labels_keep_the_ref]
+         rt_d3_sentences_keep_the_owner_text_and_labels_keep_the_ref,
+         t_port_a_table_that_names_units_is_refused_where_there_is_no_systemd,
+         t_port_detection_reads_what_this_system_records]
 
 if __name__ == "__main__":
     write_cfg()

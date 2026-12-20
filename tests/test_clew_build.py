@@ -32,10 +32,16 @@ behaviour: the fixtures only point module attributes at temp directories.
   - The fail-if-called stand-in for `server._chat` and `server._chat_turn` (TM-11):
     approved 2026-11-16.
 
-Everything else is real: temp directories, a real `git init` inside them, a temp HOME, a
-temp PATH holding a real executable file named `clew-mcp` that is never run, a temp
-CLEW_STATE_HOME holding its own targets.json and an empty clew.db, and a temp ledger
-directory. T-27 and T-28 start real `sh` and `sleep` processes and signal only those. No
+  - The `git` on the build tests' narrowed PATH (`_world`): a program that starts the real
+    git with its own arguments (tests/standin.py). It was a link to the real git while
+    IgorLM was Linux-only; a link needs a privilege on Windows, and Git for Windows does
+    not run through one. The real git still counts the files.
+
+Everything else is real: temp directories that lie in no repository (tests/unenclosed.py:
+the system temp directory, unless a checkout encloses it), a real `git init` inside them, a
+temp HOME, a temp PATH holding a real executable file named `clew-mcp` (as this system names
+a program) that is never run, a temp CLEW_STATE_HOME holding its own targets.json and an
+empty clew.db, and a temp ledger directory. T-27 and T-28 start real `sh` and `sleep` processes and signal only those. No
 clew-mcp and no doxygen build is ever started, nothing under ~/.local/state/clew is read
 or written, and no model, balancer or live daemon is contacted.
 
@@ -80,12 +86,17 @@ AN_EXECUTABLE = sys.executable
 os.environ["IGORLM_CLEW_MCP"] = AN_EXECUTABLE   # exists + executable, never run
 from igorlm import clew_state, server  # noqa: E402
 from igorlm.hostos import procs as hostprocs  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from clew_install import installed_clew  # noqa: E402
 import standin  # noqa: E402  (stand-in programs both systems can start)
+import unenclosed  # noqa: E402  (a temp directory that lies in no repository)
 
 GIT = shutil.which("git") or "git"       # resolved before any test narrows PATH
+# The `git` a narrowed PATH holds: the real git, started with the same arguments.
+GIT_PROGRAM = ("import subprocess, sys\n"
+               f"sys.exit(subprocess.call([{GIT!r}] + sys.argv[1:]))\n")
 _GIT_ID = ("-c", "user.name=igorlm-test", "-c", "user.email=test@example.invalid",
            "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false")
 
@@ -111,9 +122,10 @@ def _env(**values):
 
 @contextlib.contextmanager
 def _sandbox():
-    """A temp directory (realpath'd) holding a temp HOME, an empty temp PATH directory and
-    an empty clew state home; the clew switches are unset. Yields the directory."""
-    with tempfile.TemporaryDirectory() as tmp:
+    """A temp directory (realpath'd) that lies in no repository, holding a temp HOME, an
+    empty temp PATH directory and an empty clew state home; the clew switches are unset.
+    Yields the directory."""
+    with unenclosed.tempdir() as tmp:
         d = os.path.realpath(tmp)
         for name in ("home", "bin", "clew-state"):
             os.makedirs(os.path.join(d, name))
@@ -126,8 +138,9 @@ def _sandbox():
 
 
 def _executable(*parts):
-    """A real executable file. It is only ever looked at (os.access), never run."""
-    path = os.path.join(*parts)
+    """A real executable file, named as this system names a program (`clew-mcp.exe` on
+    Windows). It is only ever looked at (os.access), never run."""
+    path = os.path.join(*parts[:-1], hosttools.exe_name(parts[-1]))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
         f.write("#!/bin/sh\nexit 0\n")
@@ -213,7 +226,8 @@ def t01d_nothing_found_is_not_detected_and_says_where_it_looked():
         found = server._clew_find()
         with _clew_mcp(found):
             detected, message = server._clew_available(), server._clew_missing()
-    assert found == os.path.join(d, "home", ".local", "bin", "clew-mcp"), found
+    assert found == os.path.join(d, "home", ".local", "bin",
+                                 hosttools.exe_name("clew-mcp")), found
     assert detected is False
     assert message.startswith("IGORLM ERROR: clew-mcp not found at " + found), message
     for searched in ("IGORLM_CLEW_MCP", ".local", "PATH", "pipx install clew-trace"):
@@ -474,10 +488,11 @@ def _world(real_session=False, **script):
     """The sandbox plus everything a build job touches, all temporary: the ledger and
     transcript directory, B1 as `server._ClewSession` (the real class when
     `real_session`), stand-in B2 as `server.DOXYGEN`, an empty job table and one
-    eligible git repository. The sandbox's PATH holds one program, a link to the real
-    git, which the size rule counts files with."""
+    eligible git repository. The sandbox's PATH holds one program, `git`, which the size
+    rule counts files with: it starts the real git with the same arguments (see STAND-INS
+    in the module docstring)."""
     with _sandbox() as d:
-        os.symlink(GIT, os.path.join(d, "bin", "git"))
+        standin.program(os.path.join(d, "bin"), "git", GIT_PROGRAM)
         saved = (server._ClewSession, server.LEDGER_DIR, server.LEDGER, server.DOXYGEN,
                  server.CLEW_MCP, dict(server._clew_jobs))
         b1 = B1(**script)

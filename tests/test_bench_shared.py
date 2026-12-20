@@ -69,8 +69,7 @@ import time
 _RUNNER_HOME = os.path.expanduser("~")
 _HOME = tempfile.mkdtemp(prefix="igorlm-bench-shared-home-")
 os.environ["HOME"] = _HOME
-if "USERPROFILE" in os.environ:              # Windows: `~` reads this one, not HOME
-    os.environ["USERPROFILE"] = _HOME
+os.environ["USERPROFILE"] = _HOME      # where "~" is read from on Windows
 for _var, _rel in (("XDG_STATE_HOME", ".local/state"), ("XDG_CONFIG_HOME", ".config"),
                    ("XDG_DATA_HOME", ".local/share"), ("XDG_CACHE_HOME", ".cache")):
     os.environ[_var] = os.path.join(_HOME, _rel)
@@ -210,8 +209,8 @@ def tm_k11_a_deferring_partner_lets_begin_through_but_protection_still_refuses()
         ack, lease = os.path.join(tmp, "ack.json"), os.path.join(tmp, "lease.json")
         # json.dumps writes a path as a TOML string too (a Windows path's "\" escaped)
         table = (f'{ot.SYSTEM_OWNER}\nconflicting_units = ["{PIN_TIMER}"]\n\n'
-                 f'[lmstudio.lease]\nack_file = {json.dumps(ack)}\npartners = ["{PIN_TIMER}"]\n'
-                 f'file = {json.dumps(lease)}\n')
+                 f"[lmstudio.lease]\nack_file = '{ack}'\npartners = [\"{PIN_TIMER}\"]\n"
+                 f"file = '{lease}'\n")       # TOML literal strings: real paths, no escapes
         with ot.host(table, alive=True) as _h, fake_lms({"ps": [[row(CHAT)]]}) as fake, \
                 stubbed(LMS_BIN=fake.exe, _url_ok=lambda url, timeout=3: True,
                         _launcher_cmd=rec._launch):

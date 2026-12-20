@@ -17,9 +17,10 @@ both. Pinned:
     by "localhost", with or without a path), False for a listening one, and False WITHOUT
     probing for an address that is not this machine's loopback and for text that is no URL;
     refusal() is a ConnectionRefusedError with the same words on both systems;
-  * a burst of questions about one closed loopback port costs about one probe, not one
-    each, and a service that then starts on that port is seen at once with fresh=True and
-    by everyone once DOWN_MEMO_S has passed.
+  * "is it down" has one answer: loopback_down(url) is `not port_open()` for whichever
+    loopback name the URL carries (127.0.0.1, localhost, ::1), a burst of questions about a
+    closed port costs a fraction of one old refusal, and a service that starts is seen by
+    the next question; there is no second probe (no port_closed).
 
 The `linux_` tests pin the Linux tables' parsers and readers over text and trees the test
 writes; they are pure, so they run on Windows too.
@@ -152,29 +153,37 @@ def t06_loopback_down_is_the_probe_for_a_url_and_leaves_other_hosts_alone():
     assert time.monotonic() - started < 0.2, "an address that is not loopback was probed"
 
 
-def t08_a_burst_about_one_closed_port_waits_once_and_a_started_service_is_seen():
+def t08_down_is_the_probes_no_for_every_loopback_name_at_once_and_up_is_seen_at_once():
+    """loopback_down(url) is `not port_open()` for the address in the URL, whichever name
+    of this machine's loopback the URL carries, and it costs what the probe costs: a burst
+    of questions about one closed port is over in a fraction of one old Windows refusal
+    (2 s each), and a service that starts on the port is seen by the very next question
+    (nothing is remembered)."""
     sock, port = _listening()
     sock.close()
-    url = f"http://127.0.0.1:{port}/v1/models"
-    burst = 8
+    names = ["127.0.0.1", "localhost"] + (["[::1]"] if _has_ipv6() else [])
+    urls = [f"http://{name}:{port}/v1/models" for name in names]
     started = time.monotonic()
-    assert [net.loopback_down(url) for _ in range(burst)] == [True] * burst
+    for _ in range(4):
+        assert [net.loopback_down(url) for url in urls] == [True] * len(urls)
     took = time.monotonic() - started
-    # One probe's bound (plus slack), where eight probes in a row would be 2 s on Windows.
-    assert took < net.PROBE_TIMEOUT_S + PROBE_SLACK_S, f"{burst} questions took {took:.2f} s"
-    assert net.loopback_port(url) == ("127.0.0.1", port)
+    assert took < net.PROBE_TIMEOUT_S + PROBE_SLACK_S, \
+        f"{4 * len(urls)} questions about a closed port took {took:.2f} s"
+    assert net.loopback_port(urls[0]) == ("127.0.0.1", port)
+    assert net.loopback_port("http://127.8.9.10:81/") == ("127.8.9.10", 81)
+    assert net.loopback_port("http://localhost/x") == ("localhost", 80)
+    assert net.loopback_port("http://192.0.2.1:80/") is None
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         server.bind(("127.0.0.1", port))
         server.listen(16)
-        assert net.loopback_down(url, fresh=True) is False, "fresh=True did not probe"
-        time.sleep(net.DOWN_MEMO_S + 0.05)
-        assert net.loopback_down(url) is False, "a started service stayed down past the memo"
-        assert net.loopback_down(url) is False
+        assert net.loopback_down(urls[0]) is False, "a started service still read as down"
+        assert net.loopback_down(urls[1]) is False, "localhost reaches a 127.0.0.1 listener"
+        assert net.port_open(port, "localhost") is True
     finally:
         server.close()
-    assert net.loopback_port("http://192.0.2.1:80/") is None
-    assert net.loopback_port("http://localhost/x") == ("localhost", 80)
+    assert net.loopback_down(urls[0]) is True, "closed again"
+    assert not hasattr(net, "port_closed"), "one name for the question: not port_open()"
 
 
 def t07_refusal_is_a_refused_connection_with_one_wording():
@@ -234,7 +243,7 @@ TESTS = [t01_a_listening_socket_is_listed_and_a_closed_one_is_not,
          t04_the_real_interfaces, t05_the_probe_answers_open_and_closed_within_its_bound,
          t06_loopback_down_is_the_probe_for_a_url_and_leaves_other_hosts_alone,
          t07_refusal_is_a_refused_connection_with_one_wording,
-         t08_a_burst_about_one_closed_port_waits_once_and_a_started_service_is_seen,
+         t08_down_is_the_probes_no_for_every_loopback_name_at_once_and_up_is_seen_at_once,
          linux_01_proc_listeners_reads_the_tables_it_is_given,
          linux_02_sysfs_interfaces_reads_the_tree_it_is_given]
 

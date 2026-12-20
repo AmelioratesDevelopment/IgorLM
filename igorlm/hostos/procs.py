@@ -15,8 +15,17 @@ Facts (each is None, or empty, when the process is gone or may not be read: neve
   orphaned(pid)        whether the process that started `pid` has exited
   started(pid)         when it started: an opaque value that is equal for the same process and
                        differs for another process that later got the same pid
+  STARTED_UNIT         the name of the unit started() counts in here (see "Start times")
+  started_at(pid)      when it started on the wall clock (epoch seconds), or None
   running_since(pid)   started(pid) while `pid` still runs; None once it has exited, also
                        before its parent has collected it (a Linux zombie)
+  zombie(pid)          whether `pid` has exited and only waits for its parent to collect it
+                       (Linux: state Z or X; Windows keeps no such process: always False)
+  cgroup(pid)          the text of its control-group record (/proc/<pid>/cgroup, at most
+                       4096 characters), or None; always None on Windows, which has none
+  service_session(pid) whether `pid` runs in the session the system keeps for services
+                       alone (Windows: session 0); None when not known, and always None on
+                       Linux, which has no such session: there cgroup() names the service
   pids()               every pid on the machine
   started_with(name, value)
                        the pids of the other processes whose environment has `name` =
@@ -46,7 +55,9 @@ Starting and ending processes:
   start_tree(argv, **kw)
                        subprocess.Popen whose whole tree stop_tree() can end
   stop_tree(proc)      stop a start_tree() process and everything it started, however the
-                       processes are related by then
+                       processes are related by then, and return once they have all ended
+  end_tree(proc, grace_s)
+                       the same, asking first where the system can ask (see "Trees")
   detached_kwargs()    Popen keyword arguments for a child that outlives this process
   stop_signals()       the signals that ask a process to stop, for one that cleans up first
   signal_self(sig)     deliver `sig` to this process so that its own handler runs
@@ -86,10 +97,28 @@ and swap from the page files themselves (EnumPageFiles: their size and what of i
 The system's "available commit" figure is NOT free swap: it shrinks with every reservation,
 so on a machine with an empty 4 GiB page file it read 0.
 
+Start times. started() is opaque inside one system, but a value that is WRITTEN DOWN (the
+keeper's state file) can be read back on the other one: STARTED_UNIT, the name beside it,
+says whose value it is. BOOT_TICKS on Linux (clock ticks since boot), FILETIME on Windows
+(100 ns since 1601). started_at() is the same moment on the wall clock: on Linux the boot
+time plus the start ticks, so a clock step since moves it and it is whole seconds exact; on
+Windows the creation time the system recorded.
+
 Trees. kill_group() follows process groups on Linux and parent links on Windows, and parent
 links lose a child whose own parent has exited (a Git Bash script's background jobs and
 pipelines). start_tree() therefore puts the process in a Job Object on Windows before it
 runs its first instruction, and stop_tree() ends the job.
+
+"Stopped" means stopped. stop_tree() returns once every process of the tree has ended (at
+most STOP_WAIT_S later), on both systems: a process that has ended has let go of its files,
+and a caller removes them next. On Windows the end of a job's processes is not instant (a
+temporary directory could not be removed for a moment after a timeout), so the job's
+members are waited for; on Linux the group is polled until it is empty, which also
+collects the head. end_tree() asks first where the system can ask: SIGTERM to the whole
+group on Linux, `grace_s` for every member to be gone, then stop_tree() for whoever is left
+(one that ignores SIGTERM). Windows has no request a tree without a window can receive, so
+there end_tree() is stop_tree(). Both collect the head and never raise for a tree that is
+already gone.
 
 Stdlib only (ctypes on Windows; no pywin32, no psutil): the gates and `igorlmctl` import it.
 """
@@ -97,6 +126,7 @@ import collections
 import os
 import signal
 import subprocess
+import time
 import weakref
 
 from igorlm.hostos import WINDOWS
@@ -105,6 +135,11 @@ Memory = collections.namedtuple("Memory", "total available swap_free")
 KILLED_EXIT = 137            # the exit code kill() gives a process on Windows (128 + SIGKILL)
 DELETED = " (deleted)"       # Linux marks the exe link of a program replaced on disk
 _trees = {}                  # Windows: id(Popen) -> its Job Object; see start_tree()
+STOP_WAIT_S = 2.0            # how long stop_tree() waits for the tree's last process to end
+STOP_POLL_S = 0.01
+# The unit started() counts in, by name (see "Start times" in the module docstring).
+BOOT_TICKS, FILETIME = "ticks-since-boot", "100ns-since-1601"
+STARTED_UNIT = FILETIME if WINDOWS else BOOT_TICKS
 
 
 def valid_pid(pid):
@@ -266,6 +301,30 @@ if WINDOWS:
     _k32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
     _ntdll.NtResumeProcess.argtypes = (wintypes.HANDLE,)
     _ntdll.NtResumeProcess.restype = ctypes.c_long
+
+    _FILETIME_EPOCH = 116444736000000000        # 1970-01-01 in 100 ns since 1601
+    _wts = ctypes.WinDLL("wtsapi32", use_last_error=True)
+
+    class _SessionEntry(ctypes.Structure):           # WTS_PROCESS_INFOW
+        _fields_ = [("SessionId", wintypes.DWORD), ("ProcessId", wintypes.DWORD),
+                    ("pProcessName", wintypes.LPWSTR), ("pUserSid", ctypes.c_void_p)]
+
+    _k32.ProcessIdToSessionId.argtypes = (wintypes.DWORD, ctypes.POINTER(wintypes.DWORD))
+    _k32.ProcessIdToSessionId.restype = wintypes.BOOL
+    _wts.WTSEnumerateProcessesW.argtypes = (
+        wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
+        ctypes.POINTER(ctypes.POINTER(_SessionEntry)), ctypes.POINTER(wintypes.DWORD))
+    _wts.WTSEnumerateProcessesW.restype = wintypes.BOOL
+    _wts.WTSFreeMemory.argtypes = (ctypes.c_void_p,)
+
+    class _JobPids(ctypes.Structure):
+        _fields_ = [("NumberOfAssignedProcesses", wintypes.DWORD),
+                    ("NumberOfProcessIdsInList", wintypes.DWORD),
+                    ("ProcessIdList", ctypes.c_size_t * 1024)]
+
+    _k32.QueryInformationJobObject.argtypes = (
+        wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD))
 
     class _Handle:
         """A process handle opened with `access`, closed on exit; None when it cannot be
@@ -620,14 +679,50 @@ if WINDOWS:
         if job:
             _k32.CloseHandle(job)
 
-    def stop_tree(proc):
-        """Stop now a process started with start_tree() and every process it started.
-        Each gets KILLED_EXIT as its exit code (see killed())."""
+    def _job_members(job):
+        """Open handles (to wait on) of the processes a Job Object holds now."""
+        info, got = _JobPids(), wintypes.DWORD()
+        if not _k32.QueryInformationJobObject(job, 3, ctypes.byref(info),    # the pid list
+                                              ctypes.sizeof(info), ctypes.byref(got)):
+            return []
+        pids = info.ProcessIdList[:min(info.NumberOfProcessIdsInList, 1024)]
+        return [h for h in (_k32.OpenProcess(_SYNCHRONIZE, False, pid) for pid in pids) if h]
+
+    def _tree_members(proc, job):
+        """Open handles (to wait on) of the processes of a start_tree() tree that run now:
+        the job's when it has one, else the head and what the parent links still show."""
+        if job:
+            return _job_members(job)
+        pids = [proc.pid, *_descendants(proc.pid)]
+        return [h for h in (_k32.OpenProcess(_SYNCHRONIZE, False, pid) for pid in pids) if h]
+
+    def stop_tree(proc, wait_s=STOP_WAIT_S):
+        """Stop now a process started with start_tree() and every process it started, and
+        return once each of them has ended (at most `wait_s` later): a process that has
+        ended has let go of its files, which a caller removes next, and the end of a job's
+        processes is not instant. Each gets KILLED_EXIT as its exit code (see killed())."""
         job = _trees.pop(id(proc), None)
+        members = _tree_members(proc, job)
         if job:
             _k32.TerminateJobObject(job, KILLED_EXIT)
             _k32.CloseHandle(job)
         kill_group(proc)                     # a tree without a job, and never an error
+        deadline = time.monotonic() + wait_s
+        for handle in members:
+            left_ms = max(0, int((deadline - time.monotonic()) * 1000))
+            _k32.WaitForSingleObject(handle, left_ms)
+            _k32.CloseHandle(handle)
+
+    def end_tree(proc, grace_s=STOP_WAIT_S):
+        """Stop a start_tree() process and everything it started, and collect the head.
+        Windows has no request a tree without a window can receive, so the tree is ended at
+        once: stop_tree(), which waits (at most `grace_s`) until each process has ended."""
+        deadline = time.monotonic() + grace_s
+        stop_tree(proc, grace_s)
+        try:
+            proc.wait(max(0.0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            pass
 
     class _MemoryCounters(ctypes.Structure):     # PROCESS_MEMORY_COUNTERS
         _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
@@ -682,6 +777,49 @@ if WINDOWS:
         handler runs in the main thread when it next runs Python code (a wait with a
         timeout first runs out)."""
         signal.raise_signal(sig)
+
+    def zombie(pid):
+        """False: Windows keeps no exited process waiting (see alive())."""
+        return False
+
+    def started_at(pid):
+        """When `pid` started (epoch seconds), or None."""
+        born = started(pid)
+        return None if born is None else (born - _FILETIME_EPOCH) / 1e7
+
+    def cgroup(pid):
+        """None: Windows has no control groups."""
+        return None
+
+    def _listed_session(pid):
+        """The session of `pid` from the system's list of every process, or None. The list
+        names the processes of other accounts too, which may not be asked one by one."""
+        entries, count = ctypes.POINTER(_SessionEntry)(), wintypes.DWORD()
+        if not _wts.WTSEnumerateProcessesW(None, 0, 1, ctypes.byref(entries),
+                                           ctypes.byref(count)):
+            return None
+        try:
+            for i in range(count.value):
+                if entries[i].ProcessId == pid:
+                    return entries[i].SessionId
+            return None
+        finally:
+            _wts.WTSFreeMemory(entries)
+
+    def service_session(pid):
+        """Whether `pid` runs in session 0, the services' session; None when not known (no
+        such process, or one that has exited). A process of this user is asked directly; one
+        of another account (most services) is looked up in the system's list of processes."""
+        if not alive(pid):
+            return None
+        session = wintypes.DWORD()
+        if _k32.ProcessIdToSessionId(pid, ctypes.byref(session)):
+            return session.value == 0
+        if ctypes.get_last_error() != 5:                 # not ERROR_ACCESS_DENIED: no process
+            return None
+        listed = _listed_session(pid)
+        return None if listed is None else listed == 0
+
 else:
     def me():
         """This user's identity (the numeric uid)."""
@@ -876,10 +1014,49 @@ else:
         with every process it starts: the head of its own session and process group."""
         return subprocess.Popen(argv, start_new_session=True, **kwargs)
 
-    def stop_tree(proc):
+    def _group_left(proc):
+        """Whether any member of the group `proc` leads is left. The head is collected
+        first, so a head that has exited but was not waited for does not count."""
+        proc.poll()
+        try:
+            os.killpg(proc.pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
+
+    def _wait_group(proc, wait_s):
+        """Wait (at most `wait_s`) until no member of the group `proc` leads is left."""
+        deadline = time.monotonic() + wait_s
+        while _group_left(proc) and time.monotonic() < deadline:
+            time.sleep(STOP_POLL_S)
+
+    def stop_tree(proc, wait_s=STOP_WAIT_S):
         """Stop now (SIGKILL) a process started with start_tree() and every process in its
-        group (see killed())."""
+        group (see killed()), and return once each of them has ended (at most `wait_s`
+        later). The head is collected (Popen.poll), so it does not linger as a zombie."""
         kill_group(proc)
+        _wait_group(proc, wait_s)
+
+    def end_tree(proc, grace_s=STOP_WAIT_S):
+        """Stop a start_tree() process and everything it started, asking first: SIGTERM to
+        the whole group, `grace_s` for every member to be gone, then stop_tree() (SIGKILL
+        and the same wait) for whoever is left, one that ignores SIGTERM. The head is
+        collected. Never raises for a tree that is already gone."""
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            pass
+        _wait_group(proc, grace_s)
+        if _group_left(proc):
+            stop_tree(proc, grace_s)
+        try:
+            proc.wait(grace_s)
+        except subprocess.TimeoutExpired:
+            pass
 
     def status(pid):
         """The memory of `pid` as its /proc/<pid>/status text (`Key:  N kB` lines: VmRSS,
@@ -913,6 +1090,51 @@ else:
         it runs: a real signal (os.kill), which also ends a blocking wait of the main
         thread."""
         os.kill(os.getpid(), sig)
+
+    def zombie(pid):
+        """Whether `pid` has exited and only waits to be collected (state Z or X)."""
+        text = _stat(pid)
+        try:
+            return text.rsplit(")", 1)[1].split()[0] in ("Z", "X")
+        except (IndexError, AttributeError):
+            return False
+
+    def _boot_time():
+        """When the system booted (epoch seconds, whole), or None."""
+        try:
+            with open("/proc/stat", encoding="ascii") as f:
+                for line in f:
+                    if line.startswith("btime "):
+                        return float(line.split()[1])
+        except (OSError, ValueError, IndexError):
+            return None
+        return None
+
+    def started_at(pid):
+        """When `pid` started (epoch seconds), or None."""
+        ticks, boot = started(pid), _boot_time()
+        try:
+            hertz = os.sysconf("SC_CLK_TCK")
+        except (ValueError, OSError):
+            return None
+        if ticks is None or boot is None or hertz <= 0:
+            return None
+        return boot + ticks / hertz
+
+    def cgroup(pid):
+        """The text of /proc/<pid>/cgroup (at most 4096 characters), or None."""
+        if not valid_pid(pid):
+            return None
+        try:
+            with open(f"/proc/{pid}/cgroup", encoding="utf-8", errors="replace") as f:
+                return f.read(4096)
+        except OSError:
+            return None
+
+    def service_session(pid):
+        """None: Linux has no session kept for services (see cgroup())."""
+        return None
+
 
 
 def started_with(name, value):

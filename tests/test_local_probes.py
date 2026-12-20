@@ -9,8 +9,9 @@ over the same refusal, so with LM Studio down every dashboard answer and every `
 call waited seconds for nothing (measured: 4.0 s for discovery's two listings, 2.0 s for the
 launcher's probe, 4.0 s for one round of the updater's health check).
 
-Each of those reads now asks igorlm.hostos.net first (port_open / loopback_down: a bounded
-probe). Pinned, with the same assertions on both systems:
+Each of those reads now asks the host layer first (hostos.ports.port_open, and
+hostos.net.loopback_down for the address in a URL: one probe, about a millisecond on both
+systems). Pinned, with the same assertions on both systems:
 
   * DOWN: against a loopback port nothing listens on, every read gives the answer it always
     gave for a refused connection (the same error class, "pending" for a stopped balancer,

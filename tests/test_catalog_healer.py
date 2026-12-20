@@ -61,6 +61,7 @@ from catalog_fakes import FakeLMStudio, fake_lms  # noqa: E402  TM-1 and TM-2 (a
 from catalog_fakes import tree as _tree  # noqa: E402  RT-08's snapshot (not a stand-in)
 
 FILES = st.stage("igorlm-cat3b-healer-")
+os.environ["USERPROFILE"] = os.environ["HOME"]     # what "~" means on Windows: the staged home
 LOCAL_URL = st.closed_url()
 FILES.write_toml(st.toml_engine("local", LOCAL_URL, "box-test-local", budget=65536))
 _NOWHERE = os.path.join(tempfile.gettempdir(), "no-such-dir-igorlm-cat3b-test")
@@ -123,7 +124,7 @@ def cache_file():
 
 
 def kv_file():
-    return os.path.join(_LMS_HOME, catalog.MODEL_DEFAULT_CONFIG_DIR,
+    return os.path.join(_LMS_HOME, *catalog.MODEL_DEFAULT_CONFIG_DIR.split("/"),
                         *chat()["files"][0]["path"].split("/")) + ".json"
 
 
@@ -134,7 +135,7 @@ def verified():
     per-model defaults file and its backup, so each test starts clean)."""
     path = chat_path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    sparse_file.make(path, chat()["files"][0]["size"])
+    sparse_file.make(path, chat()["files"][0]["size"])    # stores nothing on either system
     s = os.stat(path)
     os.makedirs(os.path.dirname(cache_file()), exist_ok=True)
     with open(cache_file(), "w") as f:
