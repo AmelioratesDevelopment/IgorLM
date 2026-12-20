@@ -191,6 +191,80 @@ def t24_refresh_beside_another_root_needs_force():
         assert current + "/igorlm/server.py" in _read(os.path.join(units, "igorlm.service"))
 
 
+def _task_text(unit: str) -> str:
+    """What the scheduled task of `unit` runs, as one text ("" when there is no such task)."""
+    from igorlm.hostos import services as hostservices
+    text, _error = hostservices.definition(unit)
+    if text is None:
+        return ""
+    task = hostservices.parse_task(text)
+    return " ".join((task.command, task.arguments, task.cwd))
+
+
+def t24w_refresh_registers_real_tasks_on_the_stable_root():
+    """T-24 where a unit is a scheduled task (Windows): a real `--refresh` through <app>/current
+    registers the daemon's and the balancer's tasks naming <app>\\current (never versions\\<v>),
+    starts neither, and says "up to date" the second time; a task of another root under the
+    same name is a collision (exit 2, left as it was) unless --force, which takes it over.
+
+    The tasks are REAL ones in this user's Task Scheduler, named IgorLM-test-p<pid>-... (never
+    IgorLM's own), registered and never started, and deleted in the `finally`."""
+    if UNIT_FILES:
+        raise fx.Skip("a unit is a file under the home here: t24 above reads the unit files")
+    from igorlm.hostos import install as hostinstall
+    from igorlm.hostos import services as hostservices
+    tag = f"IgorLM-test-p{os.getpid()}-t24w"
+    names = {"IGORLM_DAEMON_UNIT": f"{tag}-daemon.service",
+             "IGORLM_BALANCER_UNIT": f"{tag}-balancer.service",
+             "IGORLM_REPORT_UNIT": f"{tag}-report.timer"}
+    daemon, balancer = names["IGORLM_DAEMON_UNIT"], names["IGORLM_BALANCER_UNIT"]
+    saved = {k: os.environ.get(k) for k in (*names, "IGORLM_SERVICE_DIR")}
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = os.path.realpath(tmp)
+            home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
+            os.makedirs(home)
+            current = rif.release_app(app, "0.9.9")
+            script = os.path.join(current, "install.sh")
+            asked = dict(names, IGORLM_APP_DIR=app, IGORLM_SKIP_SERVICES="0",
+                         IGORLM_REPORT_TIMER="off",
+                         IGORLM_SERVICE_DIR=os.path.join(tmp, "services"))
+            os.environ.update({k: asked[k] for k in (*names, "IGORLM_SERVICE_DIR")})
+            r = rif.run_installer(script, home, "--refresh", **asked)
+            assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-1500:]
+            for unit in (daemon, balancer):
+                text = _task_text(unit)
+                assert current + SEP in text, (unit, text)
+                assert SEP + "versions" + SEP not in text, (unit, text)
+                assert not sc.unit_facts(unit).active, f"a refresh started {unit}"
+            assert release_tree.venv_python(current) in _task_text(daemon)
+            assert "unit written" in r.stdout and "confirmed running" not in r.stdout, r.stdout
+            before = (_task_text(daemon), _task_text(balancer))
+            again = rif.run_installer(script, home, "--refresh", **asked)
+            assert again.returncode == 0 and "daemon unit up to date" in again.stdout \
+                and "balancer unit up to date" in again.stdout, again.stdout[-2000:]
+            assert (_task_text(daemon), _task_text(balancer)) == before
+            other = os.path.join(tmp, "IgorLM-checkout")
+            shutil.copytree(os.path.join(ROOT, "systemd"), os.path.join(other, "systemd"))
+            hostinstall.daemon(other)[0].write()          # another root's task, same name
+            foreign = _task_text(daemon)
+            assert other + SEP in foreign, foreign
+            r = rif.run_installer(script, home, "--refresh", **asked)
+            assert r.returncode == 2 and "igorlm.service collision" in r.stdout, \
+                (r.returncode, r.stdout[-2000:])
+            assert _task_text(daemon) == foreign, "another root's task was overwritten"
+            r = rif.run_installer(script, home, "--refresh", "--force", **asked)
+            assert r.returncode == 0, r.stdout[-2000:]
+            assert current + SEP in _task_text(daemon) and other not in _task_text(daemon)
+    finally:
+        left = [u for u in names.values() if not hostservices.unregister(u).ok]
+        for k, v in saved.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+        assert not left, f"scheduled tasks could not be deleted: {left}"
+
+
 def t27_check_from_an_extracted_release_says_it_would_adopt_it():
     with tempfile.TemporaryDirectory() as tmp:
         home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
@@ -691,6 +765,7 @@ def rtm02_an_error_is_a_failure_and_writes_nothing() -> None:
 if __name__ == "__main__":
     fx.run([t24_refresh_through_current_registers_the_stable_root,
             t24_refresh_beside_another_root_needs_force,
+            t24w_refresh_registers_real_tasks_on_the_stable_root,
             t27_check_from_an_extracted_release_says_it_would_adopt_it,
             t27_adopting_beside_a_running_git_install_is_refused,
             rt2_check_from_a_checkout_is_unchanged,

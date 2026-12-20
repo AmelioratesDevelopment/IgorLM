@@ -20,6 +20,7 @@ docs/
 tools/
 tests/
 install.sh
+install.cmd
 requirements*.txt
 requirements.lock
 run-tests.sh
