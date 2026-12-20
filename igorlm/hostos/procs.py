@@ -8,24 +8,88 @@ Facts (each is None, or empty, when the process is gone or may not be read: neve
   alive(pid)           whether `pid` names a process that has not exited
   exe(pid)             the absolute path of the program `pid` runs
   cmdline(pid)         its argument list
-  parent(pid)          its parent's pid
+  environ(pid)         its environment, {name: value}: what it was started with
+  parent(pid)          its parent's pid; None once that parent has exited (see "Parents")
+  parents()            {pid: parent pid} of every process, from one reading
+  children(pid)        the pids whose parent is `pid`
+  orphaned(pid)        whether the process that started `pid` has exited
   started(pid)         when it started: an opaque value that is equal for the same process and
                        differs for another process that later got the same pid
+  running_since(pid)   started(pid) while `pid` still runs; None once it has exited, also
+                       before its parent has collected it (a Linux zombie)
   pids()               every pid on the machine
-  children(pid)        the pids whose parent is `pid`
-  memory()             Memory(total, available, swap_free), in bytes
+  started_with(name, value)
+                       the pids of the other processes whose environment has `name` =
+                       `value`: how a caller finds again the processes it marked
+  lock_holders(path)   the pids holding a whole-file lock; the empty set also means "not
+                       known" where LOCK_HOLDERS_KNOWN is False
 
-Ending processes:
+The host's memory:
+
+  meminfo()            a /proc/meminfo text (`Key:  N kB` lines) with at least MemTotal,
+                       MemAvailable, SwapTotal and SwapFree, or None
+  meminfo_kb(text)     that text as {key: kB}. Pure.
+  memory()             Memory(total, available, swap_free) in bytes, read from meminfo()
+  memory_pressure()    a /proc/pressure/memory text, or None where the system keeps no such
+                       figure (Windows; a Linux kernel without PSI)
+  status(pid)          one process's memory as a /proc/<pid>/status text with at least
+                       VmRSS and VmHWM, or None
+
+Starting and ending processes:
 
   terminate(pid)       ask `pid` to stop (SIGTERM | TerminateProcess: Windows has no polite
                        signal for a process without a window, so there it is immediate)
   kill(pid)            stop `pid` now (SIGKILL | TerminateProcess)
   group_kwargs()       Popen keyword arguments that make the child the head of its own group
   kill_group(proc)     stop a Popen started with group_kwargs(), and everything it started
+  end_group(pid, now)  stop `pid` together with the process group it leads
+  start_tree(argv, **kw)
+                       subprocess.Popen whose whole tree stop_tree() can end
+  stop_tree(proc)      stop a start_tree() process and everything it started, however the
+                       processes are related by then
+  detached_kwargs()    Popen keyword arguments for a child that outlives this process
+  stop_signals()       the signals that ask a process to stop, for one that cleans up first
+  signal_self(sig)     deliver `sig` to this process so that its own handler runs
+
+Reading how a process ended:
+
+  killed(returncode)   whether a Popen return code is that of a process this module stopped
+                       with kill(), kill_group() or stop_tree()
+  died_of(returncode)  the name of what ended a process abnormally ("SIGABRT" |
+                       "STATUS_DLL_NOT_FOUND"), "" for an ordinary exit code
+  KILLED_EXIT          the exit code kill() leaves on Windows
+  ABORTED_EXIT         the return code of a program that called abort()
+
+Pure helpers, the same on both systems: valid_pid(pid), same_exe(a, b), and the parsers of a
+Linux /proc/<pid>/stat line, stat_parent(text) and stat_started(text).
 
 Identity. `me()` and `owner()` return a value to compare with ==, nothing else: a numeric uid
 on Linux, a SID string on Windows. `exe()` paths compare through same_exe(), which resolves
 links and, on Windows, ignores case.
+
+Parents. Linux hands a process whose parent has exited to another process (init, or the
+user's service manager), and parent() names that one. Windows keeps the dead parent's number
+in the child for ever, and may give the number to a new process. There parent() is None for a
+parent that is no longer alive and for one that started after its child, so on neither
+system does it name a process that has exited. orphaned() is the question "has my starter
+gone" with one answer on both.
+
+Marked processes. A caller that starts a tree of programs puts a variable of its own in
+their environment and finds them again with started_with(), whoever their parent is by
+then. On Windows every console program is served by a console host (conhost.exe), which
+the system starts with the program's environment and ends with it; started_with() never
+lists one, because stopping the host of a program that is still starting ends that program
+too (measured: STATUS_DLL_INIT_FAILED), and that program may be one the caller spares.
+
+Memory. Linux: /proc/meminfo as it is. Windows: physical memory from GlobalMemoryStatusEx,
+and swap from the page files themselves (EnumPageFiles: their size and what of it is in use).
+The system's "available commit" figure is NOT free swap: it shrinks with every reservation,
+so on a machine with an empty 4 GiB page file it read 0.
+
+Trees. kill_group() follows process groups on Linux and parent links on Windows, and parent
+links lose a child whose own parent has exited (a Git Bash script's background jobs and
+pipelines). start_tree() therefore puts the process in a Job Object on Windows before it
+runs its first instruction, and stop_tree() ends the job.
 
 Stdlib only (ctypes on Windows; no pywin32, no psutil): the gates and `igorlmctl` import it.
 """
@@ -33,12 +97,14 @@ import collections
 import os
 import signal
 import subprocess
+import weakref
 
 from igorlm.hostos import WINDOWS
 
 Memory = collections.namedtuple("Memory", "total available swap_free")
 KILLED_EXIT = 137            # the exit code kill() gives a process on Windows (128 + SIGKILL)
 DELETED = " (deleted)"       # Linux marks the exe link of a program replaced on disk
+_trees = {}                  # Windows: id(Popen) -> its Job Object; see start_tree()
 
 
 def valid_pid(pid):
@@ -80,6 +146,7 @@ if WINDOWS:
     _adv = ctypes.WinDLL("advapi32", use_last_error=True)
     _ntdll = ctypes.WinDLL("ntdll")
     _shell = ctypes.WinDLL("shell32", use_last_error=True)
+    _psapi = ctypes.WinDLL("psapi", use_last_error=True)
 
     _QUERY_LIMITED = 0x1000              # PROCESS_QUERY_LIMITED_INFORMATION
     _TERMINATE = 0x0001                  # PROCESS_TERMINATE
@@ -141,6 +208,64 @@ if WINDOWS:
     _ntdll.NtQueryInformationProcess.restype = ctypes.c_long
     _shell.CommandLineToArgvW.restype = ctypes.POINTER(wintypes.LPWSTR)
     _shell.CommandLineToArgvW.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int))
+
+    _VM_READ = 0x0010                    # PROCESS_VM_READ
+    _SET_QUOTA = 0x0100                  # PROCESS_SET_QUOTA (to put a process in a job)
+    _SUSPEND_RESUME = 0x0800             # PROCESS_SUSPEND_RESUME
+    _CREATE_SUSPENDED = 0x00000004
+    _BASIC_INFO_CLASS = 0                # ProcessBasicInformation
+    _ENV_MAX = 4 * 1024 * 1024           # bytes of an environment block read at most
+    _WIDE = ctypes.sizeof(ctypes.c_void_p) == 8
+    # Offsets inside the PEB and RTL_USER_PROCESS_PARAMETERS of a process of this Python's
+    # own word size (unchanged from Windows Vista to 11): where the parameters pointer, the
+    # environment pointer and the environment's size in bytes are.
+    _PEB_PARAMS, _PARAMS_ENV, _PARAMS_ENV_SIZE = (0x20, 0x80, 0x3F0) if _WIDE \
+        else (0x10, 0x48, 0x290)
+    # What ends a Windows program abnormally: the NTSTATUS the system gives as exit code.
+    _STATUS_NAMES = {
+        0xC0000005: "STATUS_ACCESS_VIOLATION", 0xC0000006: "STATUS_IN_PAGE_ERROR",
+        0xC0000017: "STATUS_NO_MEMORY", 0xC000001D: "STATUS_ILLEGAL_INSTRUCTION",
+        0xC0000094: "STATUS_INTEGER_DIVIDE_BY_ZERO", 0xC00000FD: "STATUS_STACK_OVERFLOW",
+        0xC0000135: "STATUS_DLL_NOT_FOUND", 0xC0000139: "STATUS_ENTRYPOINT_NOT_FOUND",
+        0xC000013A: "STATUS_CONTROL_C_EXIT", 0xC0000142: "STATUS_DLL_INIT_FAILED",
+        0xC0000374: "STATUS_HEAP_CORRUPTION", 0xC0000409: "STATUS_STACK_BUFFER_OVERRUN",
+        0xC0000420: "STATUS_ASSERTION_FAILURE"}
+
+    class _BasicInfo(ctypes.Structure):
+        _fields_ = [("ExitStatus", ctypes.c_void_p), ("PebBaseAddress", ctypes.c_void_p),
+                    ("AffinityMask", ctypes.c_void_p), ("BasePriority", ctypes.c_void_p),
+                    ("UniqueProcessId", ctypes.c_void_p),
+                    ("InheritedFromUniqueProcessId", ctypes.c_void_p)]
+
+    class _PageFile(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("Reserved", wintypes.DWORD),
+                    ("TotalSize", ctypes.c_size_t), ("TotalInUse", ctypes.c_size_t),
+                    ("PeakUsage", ctypes.c_size_t)]
+
+    class _SystemInfo(ctypes.Structure):
+        _fields_ = [("wProcessorArchitecture", wintypes.WORD), ("wReserved", wintypes.WORD),
+                    ("dwPageSize", wintypes.DWORD), ("lpMinimumApplicationAddress",
+                                                     ctypes.c_void_p),
+                    ("lpMaximumApplicationAddress", ctypes.c_void_p),
+                    ("dwActiveProcessorMask", ctypes.c_void_p),
+                    ("dwNumberOfProcessors", wintypes.DWORD),
+                    ("dwProcessorType", wintypes.DWORD),
+                    ("dwAllocationGranularity", wintypes.DWORD),
+                    ("wProcessorLevel", wintypes.WORD), ("wProcessorRevision", wintypes.WORD)]
+
+    _PageFileCallback = ctypes.WINFUNCTYPE(wintypes.BOOL, ctypes.c_void_p,
+                                           ctypes.POINTER(_PageFile), wintypes.LPCWSTR)
+    _psapi.EnumPageFilesW.argtypes = (_PageFileCallback, ctypes.c_void_p)
+    _psapi.EnumPageFilesW.restype = wintypes.BOOL
+    _k32.GetSystemInfo.argtypes = (ctypes.POINTER(_SystemInfo),)
+    _k32.ReadProcessMemory.argtypes = (wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p,
+                                       ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t))
+    _k32.CreateJobObjectW.restype = wintypes.HANDLE
+    _k32.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+    _k32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+    _k32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
+    _ntdll.NtResumeProcess.argtypes = (wintypes.HANDLE,)
+    _ntdll.NtResumeProcess.restype = ctypes.c_long
 
     class _Handle:
         """A process handle opened with `access`, closed on exit; None when it cannot be
@@ -278,11 +403,11 @@ if WINDOWS:
             return (times[0].dwHighDateTime << 32) | times[0].dwLowDateTime
 
     def parent(pid):
-        """The parent's pid, or None. Windows keeps the number even after the parent has
-        exited and the number was given to another process, so a parent that started after
-        its child is not that child's parent and reads as None."""
+        """The parent's pid, or None. Windows keeps the number after the parent has exited,
+        and may give that number to another process: a parent that is no longer alive, and
+        one that started after its child, is not that child's parent and reads as None."""
         ppid = _snapshot().get(pid) if valid_pid(pid) else None
-        if not ppid:
+        if not ppid or not alive(ppid):
             return None
         born, parent_born = started(pid), started(ppid)
         if born is not None and parent_born is not None and parent_born > born:
@@ -312,16 +437,6 @@ if WINDOWS:
         """The pids whose parent is `pid` (see parent() for a reused number)."""
         snap = _snapshot()
         return sorted(p for p, pp in snap.items() if pp == pid and parent(p) == pid)
-
-    def memory():
-        """Memory(total, available, swap_free) in bytes, or None. `swap_free` is the commit
-        room left beyond physical memory (the page file's share)."""
-        st = _MemoryStatus()
-        st.dwLength = ctypes.sizeof(_MemoryStatus)
-        if not _k32.GlobalMemoryStatusEx(ctypes.byref(st)):
-            return None
-        return Memory(st.ullTotalPhys, st.ullAvailPhys,
-                      max(0, st.ullAvailPageFile - st.ullAvailPhys))
 
     def _end(pid):
         with _Handle(pid, _TERMINATE | _SYNCHRONIZE) as h:
@@ -362,212 +477,6 @@ if WINDOWS:
                 _end(pid)
             except OSError:
                 pass
-else:
-    def me():
-        """This user's identity (the numeric uid)."""
-        return os.getuid()
-
-    def owner(pid):
-        """The identity of the user `pid` runs as, or None."""
-        if not valid_pid(pid):
-            return None
-        try:
-            return os.stat(f"/proc/{pid}").st_uid
-        except OSError:
-            return None
-
-    def alive(pid):
-        """Whether `pid` names a process that has not exited."""
-        return valid_pid(pid) and os.path.exists(f"/proc/{pid}")
-
-    def exe(pid):
-        """The absolute path of the program `pid` runs, or None. A program replaced on disk
-        since it started reads as its old path with DELETED appended, as the kernel says."""
-        if not valid_pid(pid):
-            return None
-        try:
-            return os.readlink(f"/proc/{pid}/exe")
-        except OSError:
-            return None
-
-    def cmdline(pid):
-        """The argument list of `pid`, or None."""
-        if not valid_pid(pid):
-            return None
-        try:
-            with open(f"/proc/{pid}/cmdline", "rb") as f:
-                raw = f.read()
-        except OSError:
-            return None
-        parts = raw.split(b"\0")
-        if parts and parts[-1] == b"":
-            parts.pop()
-        return [p.decode("utf-8", "surrogateescape") for p in parts]
-
-    def _stat(pid):
-        """The text of /proc/<pid>/stat, or None."""
-        if not valid_pid(pid):
-            return None
-        try:
-            with open(f"/proc/{pid}/stat") as f:
-                return f.read()
-        except OSError:
-            return None
-
-    def pids():
-        """Every pid on the machine, sorted."""
-        try:
-            return sorted(int(n) for n in os.listdir("/proc") if n.isdigit())
-        except OSError:
-            return []
-
-    def started(pid):
-        """When `pid` started (clock ticks since boot, field 22 of its stat line), or None."""
-        return stat_started(_stat(pid))
-
-    def parent(pid):
-        """The parent's pid, or None."""
-        return stat_parent(_stat(pid))
-
-    def parents():
-        """{pid: parent pid} of every process that has a parent."""
-        table = {}
-        for pid in pids():
-            ppid = parent(pid)
-            if ppid:
-                table[pid] = ppid
-        return table
-
-    def children(pid):
-        """The pids whose parent is `pid`."""
-        return sorted(p for p, pp in parents().items() if pp == pid)
-
-    def memory():
-        """Memory(total, available, swap_free) in bytes from /proc/meminfo, or None."""
-        try:
-            with open("/proc/meminfo") as f:
-                rows = dict(line.split(":", 1) for line in f if ":" in line)
-            kb = {k: int(v.split()[0]) for k, v in rows.items() if v.split()[:1]}
-            return Memory(kb["MemTotal"] * 1024, kb["MemAvailable"] * 1024,
-                          kb.get("SwapFree", 0) * 1024)
-        except (OSError, KeyError, ValueError):
-            return None
-
-    def terminate(pid):
-        """Ask `pid` to stop (SIGTERM). Raises ProcessLookupError when it is gone,
-        PermissionError when it is not this user's to stop."""
-        os.kill(pid, signal.SIGTERM)
-
-    def kill(pid):
-        """Stop `pid` now (SIGKILL). Raises as terminate() does."""
-        os.kill(pid, signal.SIGKILL)
-
-    def group_kwargs():
-        """Popen keyword arguments that make the child the head of its own process group."""
-        return {"start_new_session": True}
-
-    def kill_group(proc):
-        """Stop a Popen started with group_kwargs() and every process in its group."""
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            pass
-
-
-# ---- what the daemon's own internals need (igorlm/server.py) -----------------------------
-#
-#   killed(returncode)       whether a Popen return code is that of a process this module
-#                            stopped with kill(), kill_group() or stop_tree()
-#   died_of(returncode)      the name of what ended a process abnormally ("SIGABRT" |
-#                            "STATUS_DLL_NOT_FOUND"), "" for an ordinary exit code
-#   running_since(pid)       started(pid) while `pid` still runs; None once it has exited,
-#                            also before its parent has collected it (a Linux zombie)
-#   environ(pid)             its environment, {name: value}, or None
-#   orphaned(pid)            whether the process that started `pid` has exited
-#   lock_holders(path)       the pids holding a whole-file lock (empty when not known)
-#   meminfo()                the host's memory as a /proc/meminfo text, or None
-#   end_group(pid, now)      stop `pid` together with the process group it leads
-#   start_tree(argv, **kw)   subprocess.Popen whose whole tree stop_tree() can end
-#   stop_tree(proc)          stop a start_tree() process and everything it started
-#   detached_kwargs()        Popen keyword arguments for a child that outlives this process
-#   ABORTED_EXIT             the return code of a program that called abort()
-#   LOCK_HOLDERS_KNOWN       whether lock_holders() can know a holder on this system
-import weakref  # noqa: E402  (used by this appended part only)
-
-_trees = {}                  # Windows: id(Popen) -> its Job Object; see start_tree()
-
-
-def killed(returncode):
-    """Whether `returncode` (Popen.returncode) is the one a process gets when this module
-    stops it at once: kill(), kill_group() or stop_tree(). Minus SIGKILL on Linux,
-    KILLED_EXIT on Windows. Popen.kill() itself leaves exit code 1 on Windows, which is
-    also an ordinary exit code, so a caller that must tell a kill from an exit stops the
-    process through this module."""
-    if WINDOWS:
-        return returncode == KILLED_EXIT
-    return returncode == -signal.SIGKILL
-
-
-if WINDOWS:
-    _psapi = ctypes.WinDLL("psapi", use_last_error=True)
-
-    _VM_READ = 0x0010                    # PROCESS_VM_READ
-    _SET_QUOTA = 0x0100                  # PROCESS_SET_QUOTA (to put a process in a job)
-    _SUSPEND_RESUME = 0x0800             # PROCESS_SUSPEND_RESUME
-    _CREATE_SUSPENDED = 0x00000004
-    _BASIC_INFO_CLASS = 0                # ProcessBasicInformation
-    _ENV_MAX = 4 * 1024 * 1024           # bytes of an environment block read at most
-    _WIDE = ctypes.sizeof(ctypes.c_void_p) == 8
-    # Offsets inside the PEB and RTL_USER_PROCESS_PARAMETERS of a process of this Python's
-    # own word size (unchanged from Windows Vista to 11): where the parameters pointer, the
-    # environment pointer and the environment's size in bytes are.
-    _PEB_PARAMS, _PARAMS_ENV, _PARAMS_ENV_SIZE = (0x20, 0x80, 0x3F0) if _WIDE \
-        else (0x10, 0x48, 0x290)
-    # What ends a Windows program abnormally: the NTSTATUS the system gives as exit code.
-    _STATUS_NAMES = {
-        0xC0000005: "STATUS_ACCESS_VIOLATION", 0xC0000006: "STATUS_IN_PAGE_ERROR",
-        0xC0000017: "STATUS_NO_MEMORY", 0xC000001D: "STATUS_ILLEGAL_INSTRUCTION",
-        0xC0000094: "STATUS_INTEGER_DIVIDE_BY_ZERO", 0xC00000FD: "STATUS_STACK_OVERFLOW",
-        0xC0000135: "STATUS_DLL_NOT_FOUND", 0xC0000139: "STATUS_ENTRYPOINT_NOT_FOUND",
-        0xC000013A: "STATUS_CONTROL_C_EXIT", 0xC0000142: "STATUS_DLL_INIT_FAILED",
-        0xC0000374: "STATUS_HEAP_CORRUPTION", 0xC0000409: "STATUS_STACK_BUFFER_OVERRUN",
-        0xC0000420: "STATUS_ASSERTION_FAILURE"}
-
-    class _BasicInfo(ctypes.Structure):
-        _fields_ = [("ExitStatus", ctypes.c_void_p), ("PebBaseAddress", ctypes.c_void_p),
-                    ("AffinityMask", ctypes.c_void_p), ("BasePriority", ctypes.c_void_p),
-                    ("UniqueProcessId", ctypes.c_void_p),
-                    ("InheritedFromUniqueProcessId", ctypes.c_void_p)]
-
-    class _PageFile(ctypes.Structure):
-        _fields_ = [("cb", wintypes.DWORD), ("Reserved", wintypes.DWORD),
-                    ("TotalSize", ctypes.c_size_t), ("TotalInUse", ctypes.c_size_t),
-                    ("PeakUsage", ctypes.c_size_t)]
-
-    class _SystemInfo(ctypes.Structure):
-        _fields_ = [("wProcessorArchitecture", wintypes.WORD), ("wReserved", wintypes.WORD),
-                    ("dwPageSize", wintypes.DWORD), ("lpMinimumApplicationAddress",
-                                                     ctypes.c_void_p),
-                    ("lpMaximumApplicationAddress", ctypes.c_void_p),
-                    ("dwActiveProcessorMask", ctypes.c_void_p),
-                    ("dwNumberOfProcessors", wintypes.DWORD),
-                    ("dwProcessorType", wintypes.DWORD),
-                    ("dwAllocationGranularity", wintypes.DWORD),
-                    ("wProcessorLevel", wintypes.WORD), ("wProcessorRevision", wintypes.WORD)]
-
-    _PageFileCallback = ctypes.WINFUNCTYPE(wintypes.BOOL, ctypes.c_void_p,
-                                           ctypes.POINTER(_PageFile), wintypes.LPCWSTR)
-    _psapi.EnumPageFilesW.argtypes = (_PageFileCallback, ctypes.c_void_p)
-    _psapi.EnumPageFilesW.restype = wintypes.BOOL
-    _k32.GetSystemInfo.argtypes = (ctypes.POINTER(_SystemInfo),)
-    _k32.ReadProcessMemory.argtypes = (wintypes.HANDLE, ctypes.c_void_p, ctypes.c_void_p,
-                                       ctypes.c_size_t, ctypes.POINTER(ctypes.c_size_t))
-    _k32.CreateJobObjectW.restype = wintypes.HANDLE
-    _k32.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
-    _k32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
-    _k32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
-    _ntdll.NtResumeProcess.argtypes = (wintypes.HANDLE,)
-    _ntdll.NtResumeProcess.restype = ctypes.c_long
 
     def died_of(returncode):
         """The name of what ended a process abnormally, "" for an ordinary exit code: the
@@ -719,7 +628,160 @@ if WINDOWS:
             _k32.TerminateJobObject(job, KILLED_EXIT)
             _k32.CloseHandle(job)
         kill_group(proc)                     # a tree without a job, and never an error
+
+    class _MemoryCounters(ctypes.Structure):     # PROCESS_MEMORY_COUNTERS
+        _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                    ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t)]
+
+    _psapi.GetProcessMemoryInfo.argtypes = (wintypes.HANDLE, ctypes.POINTER(_MemoryCounters),
+                                            wintypes.DWORD)
+    _psapi.GetProcessMemoryInfo.restype = wintypes.BOOL
+
+    def status(pid):
+        """The memory of `pid` as a /proc/<pid>/status text (`Key:  N kB` lines), or None
+        when it is gone or may not be read: VmRSS is its working set (the physical memory
+        it holds now) and VmHWM the largest that ever was. Windows keeps no split of the
+        working set into private and file pages a user may read cheaply, so there is no
+        RssAnon line: a reader that wants "what its exit frees" takes VmRSS, which on
+        Windows is that figure (a page in a working set is not available memory)."""
+        with _Handle(pid) as h:
+            if not h or not _running(h):
+                return None
+            counters = _MemoryCounters()
+            counters.cb = ctypes.sizeof(_MemoryCounters)
+            if not _psapi.GetProcessMemoryInfo(h, ctypes.byref(counters), counters.cb):
+                return None
+        rows = (("VmHWM", counters.PeakWorkingSetSize), ("VmRSS", counters.WorkingSetSize))
+        return "".join(f"{key + ':':<8}{value // 1024:>10} kB\n" for key, value in rows)
+
+    def memory_pressure():
+        """The host's memory pressure as a /proc/pressure/memory text. Windows keeps no such
+        figure (the share of time work stalled waiting for memory), so this is always None
+        there: "not known", which every reader of it already takes."""
+        return None
+
+    _CONHOST = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32",
+                            "conhost.exe")
+
+    def _console_host(pid):
+        """Whether `pid` is a console host: the system's own process behind a console
+        program's window, which carries that program's environment."""
+        return same_exe(exe(pid), _CONHOST)
+
+    def signal_self(sig):
+        """Deliver `sig` to this process so that the handler signal.signal() installed for
+        it runs. os.kill() with anything but a console event ends a Windows process on the
+        spot, handler or not, so the signal is raised inside the process instead: the
+        handler runs in the main thread when it next runs Python code (a wait with a
+        timeout first runs out)."""
+        signal.raise_signal(sig)
 else:
+    def me():
+        """This user's identity (the numeric uid)."""
+        return os.getuid()
+
+    def owner(pid):
+        """The identity of the user `pid` runs as, or None."""
+        if not valid_pid(pid):
+            return None
+        try:
+            return os.stat(f"/proc/{pid}").st_uid
+        except OSError:
+            return None
+
+    def alive(pid):
+        """Whether `pid` names a process that has not exited."""
+        return valid_pid(pid) and os.path.exists(f"/proc/{pid}")
+
+    def exe(pid):
+        """The absolute path of the program `pid` runs, or None. A program replaced on disk
+        since it started reads as its old path with DELETED appended, as the kernel says."""
+        if not valid_pid(pid):
+            return None
+        try:
+            return os.readlink(f"/proc/{pid}/exe")
+        except OSError:
+            return None
+
+    def cmdline(pid):
+        """The argument list of `pid`, or None."""
+        if not valid_pid(pid):
+            return None
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                raw = f.read()
+        except OSError:
+            return None
+        parts = raw.split(b"\0")
+        if parts and parts[-1] == b"":
+            parts.pop()
+        return [p.decode("utf-8", "surrogateescape") for p in parts]
+
+    def _stat(pid):
+        """The text of /proc/<pid>/stat, or None."""
+        if not valid_pid(pid):
+            return None
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                return f.read()
+        except OSError:
+            return None
+
+    def pids():
+        """Every pid on the machine, sorted."""
+        try:
+            return sorted(int(n) for n in os.listdir("/proc") if n.isdigit())
+        except OSError:
+            return []
+
+    def started(pid):
+        """When `pid` started (clock ticks since boot, field 22 of its stat line), or None."""
+        return stat_started(_stat(pid))
+
+    def parent(pid):
+        """The parent's pid, or None."""
+        return stat_parent(_stat(pid))
+
+    def parents():
+        """{pid: parent pid} of every process that has a parent."""
+        table = {}
+        for pid in pids():
+            ppid = parent(pid)
+            if ppid:
+                table[pid] = ppid
+        return table
+
+    def children(pid):
+        """The pids whose parent is `pid`."""
+        return sorted(p for p, pp in parents().items() if pp == pid)
+
+    def terminate(pid):
+        """Ask `pid` to stop (SIGTERM). Raises ProcessLookupError when it is gone,
+        PermissionError when it is not this user's to stop."""
+        os.kill(pid, signal.SIGTERM)
+
+    def kill(pid):
+        """Stop `pid` now (SIGKILL). Raises as terminate() does."""
+        os.kill(pid, signal.SIGKILL)
+
+    def group_kwargs():
+        """Popen keyword arguments that make the child the head of its own process group."""
+        return {"start_new_session": True}
+
+    def kill_group(proc):
+        """Stop a Popen started with group_kwargs() and every process in its group."""
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
+
     def died_of(returncode):
         """The name of what ended a process abnormally, "" for an ordinary exit code: the
         signal behind a negative Popen return code ("SIGABRT" for -6)."""
@@ -818,6 +880,97 @@ else:
         """Stop now (SIGKILL) a process started with start_tree() and every process in its
         group (see killed())."""
         kill_group(proc)
+
+    def status(pid):
+        """The memory of `pid` as its /proc/<pid>/status text (`Key:  N kB` lines: VmRSS,
+        VmHWM, and RssAnon and RssShmem where the kernel splits them), or None when it is
+        gone or may not be read."""
+        if not valid_pid(pid):
+            return None
+        try:
+            with open(f"/proc/{pid}/status", encoding="utf-8", errors="replace") as f:
+                return f.read()
+        except OSError:
+            return None
+
+    def memory_pressure():
+        """The host's memory pressure as the /proc/pressure/memory text (the kernel's PSI:
+        the share of time work stalled waiting for memory), or None on a kernel without it:
+        "not known"."""
+        try:
+            with open("/proc/pressure/memory", encoding="ascii", errors="replace") as f:
+                return f.read()
+        except OSError:
+            return None
+
+    def _console_host(pid):
+        """False: Linux has no process that stands behind a program's terminal and carries
+        its environment."""
+        return False
+
+    def signal_self(sig):
+        """Deliver `sig` to this process so that the handler signal.signal() installed for
+        it runs: a real signal (os.kill), which also ends a blocking wait of the main
+        thread."""
+        os.kill(os.getpid(), sig)
+
+
+def started_with(name, value):
+    """The pids, sorted, of every process but this one whose environment has `name` equal
+    to `value`. A process whose environment may not be read (another user's) is not listed,
+    and neither is the system's own console host of a listed program (module docstring)."""
+    found = []
+    for pid in pids():
+        if pid == os.getpid():
+            continue
+        env = environ(pid)
+        if env is not None and env.get(name) == value and not _console_host(pid):
+            found.append(pid)
+    return found
+
+
+def stop_signals():
+    """The signals by which this system asks a process to stop, besides Ctrl-C (SIGINT), for
+    a program that wants to clean up first: SIGTERM and SIGHUP (the terminal closed) on
+    Linux; SIGTERM and SIGBREAK (Ctrl-Break) on Windows, where a console that closes ends
+    its processes without a signal Python can catch. The first is the one terminate()
+    stands for, and the one signal_self() is given to stop this process from inside."""
+    return tuple(getattr(signal, name) for name in ("SIGTERM", "SIGHUP", "SIGBREAK")
+                 if hasattr(signal, name))
+
+
+def meminfo_kb(text):
+    """{key: kB} of every `Key:  N kB` line in a meminfo() text; a line that is not one is
+    skipped. Pure."""
+    found = {}
+    for line in (text or "").splitlines():
+        key, sep, rest = line.partition(":")
+        value = rest.split()
+        if sep and value and value[0].isdigit():
+            found[key.strip()] = int(value[0])
+    return found
+
+
+def memory():
+    """Memory(total, available, swap_free) in bytes, or None when the host's memory cannot
+    be read: meminfo()'s MemTotal, MemAvailable and SwapFree (0 on a host without swap)."""
+    kb = meminfo_kb(meminfo())
+    try:
+        return Memory(kb["MemTotal"] * 1024, kb["MemAvailable"] * 1024,
+                      kb.get("SwapFree", 0) * 1024)
+    except KeyError:
+        return None
+
+
+def killed(returncode):
+    """Whether `returncode` (Popen.returncode) is the one a process gets when this module
+    stops it at once: kill(), kill_group() or stop_tree(). Minus SIGKILL on Linux,
+    KILLED_EXIT on Windows. Popen.kill() itself leaves exit code 1 on Windows, which is
+    also an ordinary exit code, so a caller that must tell a kill from an exit stops the
+    process through this module."""
+    if WINDOWS:
+        return returncode == KILLED_EXIT
+    return returncode == -signal.SIGKILL
 
 
 def detached_kwargs():

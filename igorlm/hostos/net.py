@@ -9,6 +9,11 @@ the same answers from the Windows IP Helper API.
                        every interface, or None when they could not be read
   port_open(port)      whether something accepts a connection on this machine's loopback
                        `port`, answered within a bounded time on both systems
+  loopback_port(url)   (host, port) when `url` names a port of this machine's loopback,
+                       else None
+  loopback_down(url)   port_open() for a URL: True when `url` names a loopback port that
+                       accepts no connection; False for every other address (not probed)
+  refusal()            the error a request to such a port ends in, for a caller to raise
 
 Interfaces. `networks` are the interface's own IP networks ("172.17.0.0/16", "fd00::/64"): a
 server can only listen on an address of this machine, so a listening address lies in the
@@ -37,20 +42,41 @@ tested on either system over text and trees a test writes.
 
 Probing a port. Linux refuses a connection to a closed loopback port in a tenth of a
 millisecond; Windows takes two seconds over it. port_open() gives up after PROBE_TIMEOUT_S, so
-"is it up" costs the same small time on both.
+"is it up" costs the same small time on both. A request to a local service that may be down
+(LM Studio, the balancer, the daemon) asks loopback_down() first and, when it is, raises
+refusal() instead of waiting for the system's own: the same ConnectionRefusedError, with the
+same words on both systems, that the caller already handles. A service that is up accepts
+the probe's connection in well under a millisecond, and then answers the request as before;
+an address that is not this machine's loopback is never probed.
+
+One wait for a burst. A page that asks a dead service four things in a row would still wait
+out four probes on Windows. So a probe that had to WAIT for its "no" (it took half its
+timeout or more: the system did not refuse at once) is remembered by loopback_down() for
+DOWN_MEMO_S, and the next questions about that port inside that time are answered from it.
+A refusal that came at once (every closed port on Linux) is never remembered, so nothing
+changes there; a port that answers clears what was remembered; and a caller that polls for
+a service to come up asks with fresh=True, which never reads the memory.
 
 Stdlib only (ctypes and winreg on Windows). Nothing is written and no command runs.
 """
+import errno
 import ipaddress
 import os
 import socket
 import struct
 import sys
+import time
+import urllib.parse
 
 from igorlm.hostos import WINDOWS
 
 PROBE_TIMEOUT_S = 0.25
 LOOPBACK = "127.0.0.1"
+LOOPBACK_HOSTS = (LOOPBACK, "localhost", "::1")
+REFUSED = "Connection refused"
+DOWN_MEMO_S = 0.3                 # how long a slow "no" stands for the same port
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+_slow_down = {}                   # (host, port) -> the monotonic time its slow "no" lapses
 PROC_TCP = ("/proc/net/tcp", "/proc/net/tcp6")
 SYS_NET = "/sys/class/net"
 PROC_NET = "/proc/net"
@@ -72,6 +98,47 @@ def port_open(port, host=LOOPBACK, timeout=PROBE_TIMEOUT_S):
             return True
     except (OSError, OverflowError, TypeError, ValueError):
         return False
+
+
+def loopback_port(url):
+    """(host, port) when `url` names a port on this machine's loopback (LOOPBACK_HOSTS; the
+    scheme's own port when the URL gives none), else None: another host, or text that names
+    no host and port."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host = parts.hostname
+        port = parts.port or _DEFAULT_PORTS.get(parts.scheme)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return (host, port) if host in LOOPBACK_HOSTS and port else None
+
+
+def loopback_down(url, timeout=PROBE_TIMEOUT_S, fresh=False):
+    """Whether `url` names a loopback port (loopback_port) that accepts no connection within
+    `timeout`. False for any other address: those are not probed, and the request itself
+    gives their answer. A "no" the probe had to wait for stands for DOWN_MEMO_S (module
+    docstring, "One wait for a burst"); `fresh` probes regardless, for a caller that waits
+    for the service to come up."""
+    where = loopback_port(url)
+    if where is None:
+        return False
+    began = time.monotonic()
+    if not fresh and _slow_down.get(where, 0.0) > began:
+        return True
+    host, port = where
+    if port_open(port, host, timeout):
+        _slow_down.pop(where, None)
+        return False
+    ended = time.monotonic()
+    if ended - began >= timeout / 2:
+        _slow_down[where] = ended + DOWN_MEMO_S
+    return True
+
+
+def refusal():
+    """The error of a connection nothing accepted: ConnectionRefusedError with this
+    system's ECONNREFUSED number and the words REFUSED, as Linux words its own."""
+    return ConnectionRefusedError(errno.ECONNREFUSED, REFUSED)
 
 
 def _listen_text(address, port):

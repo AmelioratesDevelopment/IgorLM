@@ -11,7 +11,15 @@ asserts the same thing on both. Pinned:
   * a process that has exited has no facts (None, not alive), even while its Popen is held;
     garbage for a pid (0, -1, True, "7", None) is never a process,
   * pids() holds this process and children() a child we started,
-  * memory() reports sane byte counts,
+  * parent() never names a process that has exited: for a real orphan (its starter has
+    gone) it is None or a live process that took it over, never the dead starter's number,
+  * memory() reports sane byte counts, and its free swap is what the system's own swap
+    table says (the page files on Windows, /proc/swaps on Linux), not a commit figure,
+  * meminfo_kb() reads `Key:  N kB` lines and skips everything else,
+  * started_with() finds exactly the processes a caller marked through their environment
+    (a child and the grandchild that inherits the mark), never this process, and never the
+    console host Windows puts behind each of them: a program whose console host is stopped
+    while it starts dies with it,
   * terminate() and kill() stop one process and raise ProcessLookupError for one that is
     gone; kill_group() stops a child started with group_kwargs() together with the
     grandchild it started,
@@ -36,7 +44,17 @@ WITH_GRANDCHILD = [sys.executable, "-c",
                    "import subprocess, sys, time; "
                    "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)']); "
                    "print(g.pid, flush=True); time.sleep(120)"]
+# A middle process that starts a sleeping grandchild, prints "<grandchild pid>", and exits.
+LEAVES_AN_ORPHAN = [sys.executable, "-c",
+                    "import subprocess, sys; "
+                    "g = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'], "
+                    "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, "
+                    "stderr=subprocess.DEVNULL); print(g.pid, flush=True)"]
 WAIT_S = 20
+TOOL_TIMEOUT_S = 60
+MIB = 2 ** 20
+# How far two readings of free swap, taken a moment apart by different means, may differ.
+SWAP_SLACK = 256 * MIB
 NOT_PIDS = (0, -1, True, False, "7", None, 3.0)
 
 
@@ -164,6 +182,108 @@ def t08_memory_is_sane():
     assert m.swap_free >= 0, m
 
 
+def t10_the_parent_of_an_orphan_is_never_its_dead_starter():
+    """A middle process starts a grandchild and exits. Windows keeps the dead middle's
+    number in the grandchild for ever (parent() used to return it); Linux hands the
+    grandchild to another process. On both, parent() is None or a process that is alive."""
+    middle = subprocess.Popen(LEAVES_AN_ORPHAN, stdout=subprocess.PIPE, text=True)
+    orphan = None
+    try:
+        orphan = int(middle.stdout.readline())
+        middle.wait(timeout=WAIT_S)
+        assert _gone(middle.pid), "the middle process still reads as alive"
+        assert procs.alive(orphan), "the grandchild did not outlive its starter"
+        deadline = time.monotonic() + WAIT_S       # Linux hands it over a moment later
+        while procs.parent(orphan) == middle.pid and time.monotonic() < deadline:
+            time.sleep(0.05)
+        now = procs.parent(orphan)
+        assert now != middle.pid, f"parent() still names the dead starter {middle.pid}"
+        assert now is None or procs.alive(now), now
+        assert orphan not in procs.children(middle.pid)
+        assert procs.parents().get(orphan) != middle.pid
+    finally:
+        if orphan:
+            try:
+                procs.kill(orphan)
+            except OSError:
+                pass
+        _reap(middle)
+
+
+def _system_swap_free():
+    """Free swap in bytes as the system's own swap table has it, read by another means than
+    procs.memory(): /proc/swaps on Linux (Size and Used, in kB), the page files' allocated
+    size and current usage on Windows (Win32_PageFileUsage, in MB). None when unreadable."""
+    if os.path.exists("/proc/swaps"):
+        with open("/proc/swaps") as f:
+            rows = [line.split() for line in f.read().splitlines()[1:]]
+        return sum((int(r[2]) - int(r[3])) * 1024 for r in rows if len(r) >= 4)
+    r = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+         "Get-CimInstance Win32_PageFileUsage | ForEach-Object "
+         "{ '{0} {1}' -f $_.AllocatedBaseSize, $_.CurrentUsage }"],
+        capture_output=True, text=True, timeout=TOOL_TIMEOUT_S)
+    if r.returncode != 0:
+        return None
+    rows = [line.split() for line in r.stdout.splitlines() if line.strip()]
+    return sum((int(a) - int(b)) * MIB for a, b in rows)
+
+
+def t11_free_swap_is_what_the_systems_swap_table_says():
+    """memory().swap_free read 0 on a Windows machine whose 4 GiB page file was nearly
+    empty (it was a commit figure). It is the swap that is free, on both systems."""
+    want = _system_swap_free()
+    assert want is not None, "the system's swap table could not be read"
+    got = procs.memory().swap_free
+    assert abs(got - want) <= SWAP_SLACK, (got, want)
+    kb = procs.meminfo_kb(procs.meminfo())
+    assert kb["SwapFree"] <= kb["SwapTotal"], kb
+    assert abs(kb["SwapFree"] * 1024 - got) <= SWAP_SLACK, (kb, got)
+
+
+def t12_meminfo_kb_reads_the_kb_lines_and_skips_the_rest():
+    text = ("MemTotal:       16000000 kB\nMemAvailable:    8000000 kB\n"
+            "HugePages_Total:       0\nnot a line\nSwapFree:  12 kB\nOdd: x kB\n\n")
+    assert procs.meminfo_kb(text) == {"MemTotal": 16000000, "MemAvailable": 8000000,
+                                      "HugePages_Total": 0, "SwapFree": 12}
+    assert procs.meminfo_kb("") == {} and procs.meminfo_kb(None) == {}
+
+
+def t13_started_with_finds_the_marked_processes_and_nothing_else():
+    """A detached child marked through its environment, and the grandchild that inherits
+    the mark, are found; nothing else is. On Windows each of the two has a console host
+    that carries the same environment: listing it would have it stopped with them, which
+    ends a program that is still starting (and one a caller means to spare)."""
+    mark = f"igorlm-test-mark-{os.getpid()}-{time.monotonic_ns()}"
+    env = dict(os.environ, IGORLM_TEST_MARK=mark)
+    assert procs.started_with("IGORLM_TEST_MARK", mark) == []
+    child = subprocess.Popen(WITH_GRANDCHILD, stdout=subprocess.PIPE, text=True, env=env,
+                             **procs.detached_kwargs())
+    grandchild = None
+    try:
+        grandchild = int(child.stdout.readline())
+        deadline = time.monotonic() + WAIT_S
+        want = sorted((child.pid, grandchild))
+        while procs.started_with("IGORLM_TEST_MARK", mark) != want and \
+                time.monotonic() < deadline:
+            time.sleep(0.05)
+        found = procs.started_with("IGORLM_TEST_MARK", mark)
+        assert found == want, (found, want, [procs.exe(p) for p in found])
+        assert procs.started_with("IGORLM_TEST_MARK", mark + "-other") == []
+        os.environ["IGORLM_TEST_MARK"] = mark              # this process is never listed
+        try:
+            assert os.getpid() not in procs.started_with("IGORLM_TEST_MARK", mark)
+        finally:
+            del os.environ["IGORLM_TEST_MARK"]
+    finally:
+        if grandchild:
+            try:
+                procs.kill(grandchild)
+            except OSError:
+                pass
+        _reap(child)
+
+
 def t09_same_exe_compares_program_files():
     assert procs.same_exe(sys.executable, sys.executable)
     assert procs.same_exe(sys.executable, os.path.join(os.path.dirname(sys.executable), ".",
@@ -180,7 +300,11 @@ TESTS = [t01_the_facts_of_this_process, t02_garbage_is_never_a_process,
          t05_terminate_and_kill_stop_a_process_and_raise_for_one_that_is_gone,
          t06_kill_group_stops_the_child_and_what_it_started,
          t07_kill_group_of_a_finished_child_is_quiet, t08_memory_is_sane,
-         t09_same_exe_compares_program_files]
+         t09_same_exe_compares_program_files,
+         t10_the_parent_of_an_orphan_is_never_its_dead_starter,
+         t11_free_swap_is_what_the_systems_swap_table_says,
+         t12_meminfo_kb_reads_the_kb_lines_and_skips_the_rest,
+         t13_started_with_finds_the_marked_processes_and_nothing_else]
 
 if __name__ == "__main__":
     failed = 0

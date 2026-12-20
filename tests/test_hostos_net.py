@@ -12,7 +12,14 @@ both. Pinned:
     parses, at least one interface carries a network, and two reads agree;
   * port_open() is True for a listening loopback port and False for a closed one, and the
     closed answer comes back within the bound on both systems (Windows takes 2 s to refuse a
-    loopback connection; the probe must not).
+    loopback connection; the probe must not);
+  * loopback_down(url) is that probe for a URL: True for a closed loopback port (by number,
+    by "localhost", with or without a path), False for a listening one, and False WITHOUT
+    probing for an address that is not this machine's loopback and for text that is no URL;
+    refusal() is a ConnectionRefusedError with the same words on both systems;
+  * a burst of questions about one closed loopback port costs about one probe, not one
+    each, and a service that then starts on that port is seen at once with fresh=True and
+    by everyone once DOWN_MEMO_S has passed.
 
 The `linux_` tests pin the Linux tables' parsers and readers over text and trees the test
 writes; they are pure, so they run on Windows too.
@@ -121,6 +128,63 @@ def t05_the_probe_answers_open_and_closed_within_its_bound():
         assert net.port_open(junk) is False, junk
 
 
+def t06_loopback_down_is_the_probe_for_a_url_and_leaves_other_hosts_alone():
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.listen(16)                 # room for each probe below: nothing here accepts them
+    port = sock.getsockname()[1]
+    try:
+        for url in (f"http://127.0.0.1:{port}", f"http://127.0.0.1:{port}/v1/models?x=1",
+                    f"http://localhost:{port}/status"):
+            assert net.loopback_down(url) is False, url
+    finally:
+        sock.close()
+    started = time.monotonic()
+    assert net.loopback_down(f"http://127.0.0.1:{port}/v1/models") is True
+    took = time.monotonic() - started
+    assert took < net.PROBE_TIMEOUT_S + PROBE_SLACK_S, f"a closed port took {took:.2f} s"
+    # Not this machine's loopback: never probed (192.0.2.0/24 is reserved for documentation,
+    # so a probe would wait out its whole timeout; "no answer" here comes back at once).
+    started = time.monotonic()
+    for url in (f"http://192.0.2.1:{port}/v1", f"https://example.invalid:{port}/", "http://",
+                "not a url", "", None, 7, f"127.0.0.1:{port}", "http://127.0.0.1:notaport/"):
+        assert net.loopback_down(url) is False, url
+    assert time.monotonic() - started < 0.2, "an address that is not loopback was probed"
+
+
+def t08_a_burst_about_one_closed_port_waits_once_and_a_started_service_is_seen():
+    sock, port = _listening()
+    sock.close()
+    url = f"http://127.0.0.1:{port}/v1/models"
+    burst = 8
+    started = time.monotonic()
+    assert [net.loopback_down(url) for _ in range(burst)] == [True] * burst
+    took = time.monotonic() - started
+    # One probe's bound (plus slack), where eight probes in a row would be 2 s on Windows.
+    assert took < net.PROBE_TIMEOUT_S + PROBE_SLACK_S, f"{burst} questions took {took:.2f} s"
+    assert net.loopback_port(url) == ("127.0.0.1", port)
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        server.bind(("127.0.0.1", port))
+        server.listen(16)
+        assert net.loopback_down(url, fresh=True) is False, "fresh=True did not probe"
+        time.sleep(net.DOWN_MEMO_S + 0.05)
+        assert net.loopback_down(url) is False, "a started service stayed down past the memo"
+        assert net.loopback_down(url) is False
+    finally:
+        server.close()
+    assert net.loopback_port("http://192.0.2.1:80/") is None
+    assert net.loopback_port("http://localhost/x") == ("localhost", 80)
+
+
+def t07_refusal_is_a_refused_connection_with_one_wording():
+    error = net.refusal()
+    assert isinstance(error, ConnectionRefusedError) and isinstance(error, OSError)
+    assert error.strerror == "Connection refused" == net.REFUSED, error.strerror
+    assert error.errno, "it carries this system's ECONNREFUSED number"
+    assert net.refusal() is not error, "each caller raises an error of its own"
+
+
 # ---- the Linux tables: pure parsers and readers over files the test writes -----------------
 HEADER = ("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  "
           "timeout inode\n")
@@ -168,6 +232,9 @@ def linux_02_sysfs_interfaces_reads_the_tree_it_is_given():
 TESTS = [t01_a_listening_socket_is_listed_and_a_closed_one_is_not,
          t02_ipv6_listeners_are_bracketed, t03_only_listening_sockets_count,
          t04_the_real_interfaces, t05_the_probe_answers_open_and_closed_within_its_bound,
+         t06_loopback_down_is_the_probe_for_a_url_and_leaves_other_hosts_alone,
+         t07_refusal_is_a_refused_connection_with_one_wording,
+         t08_a_burst_about_one_closed_port_waits_once_and_a_started_service_is_seen,
          linux_01_proc_listeners_reads_the_tables_it_is_given,
          linux_02_sysfs_interfaces_reads_the_tree_it_is_given]
 
