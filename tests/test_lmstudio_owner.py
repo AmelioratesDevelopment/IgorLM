@@ -1004,7 +1004,7 @@ def t_port_a_table_that_names_units_is_refused_where_there_is_no_systemd():
     # what such a system's own tables look like: no unit, so nothing to refuse
     for table in ({"owner": "external", "keeper": "on", "protected_identifiers": ["kept-x"],
                    "external_hold_files": [host_abs("/run/lmstudio-hold")],
-                   "recovery": "start LM Studio from its tray icon"},
+                   "recovery": "start LM Studio from the Start menu"},
                   {"owner": "igorlm", "keeper": "on"}, {}):
         cfg = lo.parse(table)
         assert not cfg.problems and lo.on_host(cfg, False) == cfg, table
