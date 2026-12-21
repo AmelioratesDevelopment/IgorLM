@@ -111,6 +111,7 @@ os.environ.update({"PATH": FAKE_BIN + os.pathsep + os.environ.get("PATH", ""),
 from igorlm import launch  # noqa: E402
 from igorlm import service_control  # noqa: E402
 from igorlm import settings_client  # noqa: E402
+from igorlm.release import tree as release_tree  # noqa: E402
 
 BASE = f"http://127.0.0.1:{PORT}"
 # T-66 (FR-24): the page Home opens on names this checkout, url-encoded, so Home can tell a
@@ -285,7 +286,11 @@ def w_daemon_task(kind="real"):
                                 "--port", str(PORT)),
             "silent": uf.env_argv(env, stage.standin, ROOT, stage.out, "silent", "sleep"),
             "broken": (os.path.join(ROOT, "tests", "no-such-program.exe"),),
-            "foreign": (sys.executable, os.path.join(OTHER_TREE, "igorlm", "server.py"),
+            # Every word of it is the other tree's, its interpreter too: this suite's own
+            # interpreter can lie inside THIS tree (a checkout's .venv), and a unit that
+            # names a path in this tree is, rightly, not foreign.
+            "foreign": (release_tree.venv_python(OTHER_TREE),
+                        os.path.join(OTHER_TREE, "igorlm", "server.py"),
                         "--transport", "http")}[kind]
     UNITS.register(DAEMON_UNIT, argv, restart="no")
 
