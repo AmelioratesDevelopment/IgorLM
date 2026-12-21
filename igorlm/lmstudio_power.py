@@ -239,7 +239,7 @@ def app_processes(procs: Iterable[Proc], exe: str, uid: int, helpers: bool = Fal
     def runs_it(running: str) -> bool:
         # As the system compares program files (hostprocs.same_exe). Windows names a running
         # program by the spelling it was started by, in any letter case and with a short
-        # name where one was used (C:\Users\RUNNER~1\...: on a hosted runner the app then
+        # name where one was used (RUNNER~1 for runneradmin: on a hosted runner the app then
         # read as "not running"), so a program of the same file name is resolved first.
         spelled = os.path.normcase(running)
         return spelled == want or (os.path.basename(spelled) == name

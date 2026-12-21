@@ -271,7 +271,7 @@ def _is_main_process(pid, uid, wants):
     if spelled not in wants:
         # The system may name a running program by another spelling of its path than the
         # resolved one in `wants`: Windows keeps the spelling it was started by, a short
-        # name included (C:\Users\RUNNER~1\..., seen on a hosted runner, where LM Studio
+        # name included (RUNNER~1 for runneradmin, seen on a hosted runner, where LM Studio
         # then read as "not running"). Only a program of the same file name is resolved.
         if os.path.basename(spelled) not in {os.path.basename(w) for w in wants} or \
                 os.path.normcase(os.path.realpath(running)) not in wants:
