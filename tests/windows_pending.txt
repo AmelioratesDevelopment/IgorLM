@@ -7,4 +7,3 @@
 # the mechanism around it are deleted.
 #
 # One suite name per line. Recorded 2026-12-19 against 0.10.0 plus the host layer.
-test_catalog_api   # one case left: ec15 (the balancer's /status waits on a closed engine port)
