@@ -1414,6 +1414,16 @@ defers).
   7 days).
 - `disableAllHooks` in your Claude Code settings turns the plugin's hooks off too.
 
+The gates also stand aside by themselves in a session that cannot use the tools they point
+to: while the daemon or the balancer is down, and while Claude Code has no IgorLM server
+registered. The second is read from Claude Code's own `~/.claude.json` (only read, never
+written): when that file names no MCP server at `127.0.0.1:1236`, every call passes and no
+subagent is briefed. That is the state of a machine where the hooks are installed and the
+server is still yours to add (Claude Code as an editor extension, with no `claude` command
+for the installer to run); the gates start working as soon as the server is there. If you
+register the server somewhere that file does not show (a managed configuration), set
+`IGORLM_GATES_REGISTERED=1` in the environment Claude Code starts in.
+
 ### Managed Claude Code settings
 
 If your Claude Code account is managed by your organization, two managed settings matter.

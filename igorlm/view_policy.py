@@ -610,9 +610,10 @@ def _balancer_status(port):
 
 class Health:
     """Is IgorLM there to take the work? The daemon's port (the host layer's bounded probe,
-    hostos.ports.port_open: about a millisecond open or closed, on Linux and on Windows) and
-    the balancer's /status (1 s, asked only when its port is open), each asked at most once
-    and only when a gate is about to deny.
+    hostos.ports.port_open: about a millisecond open or closed, on Linux and on Windows),
+    its server's registration with Claude Code (gates/client.py) and the balancer's /status
+    (1 s, asked only when its port is open), each asked at most once and only when a gate is
+    about to deny.
     Ports from IGORLM_DAEMON_PORT / IGORLM_BALANCER_PORT, the gates' own variables (the
     daemon routes through IGORLM_BALANCER instead; model_select.balancer_base() falls back
     to IGORLM_BALANCER_PORT when that is unset)."""
@@ -625,10 +626,14 @@ class Health:
         self._asked = False
 
     def daemon_up(self):
-        """True when something accepts a TCP connection on the daemon port."""
+        """True when something accepts a TCP connection on the daemon port and Claude Code
+        has IgorLM's server (gates/client.py: a session without the `mcp__igorlm__*` tools
+        cannot follow a redirect to them, so for a gate that is IgorLM being down)."""
         if self._daemon is None:
-            from igorlm.hostos import ports          # deny paths only, like the HTTP client
-            self._daemon = ports.port_open(self.daemon_port)
+            from igorlm.gates import client          # deny paths only, like the HTTP client
+            from igorlm.hostos import ports
+            self._daemon = (ports.port_open(self.daemon_port)
+                            and client.has_server(self.daemon_port))
         return self._daemon
 
     def budget_tokens(self):

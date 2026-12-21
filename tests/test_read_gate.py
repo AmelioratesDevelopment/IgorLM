@@ -188,6 +188,49 @@ def _ranged(path, offset=1, limit=300):
     return {"file_path": path, "offset": offset, "limit": limit}
 
 
+def rt_c1_a_session_without_the_server_is_not_sent_to_its_tools():
+    """A gate redirects to `mcp__igorlm__*` tools only where Claude Code has IgorLM's server
+    (igorlm/gates/client.py). Measured 2026-12-21 in a real session on Windows, after a real
+    install on a machine with Claude Code as an editor extension only: the hooks were live,
+    the server was still the user's to add, and every large read was denied with advice to
+    call a tool the session did not have. Claude Code's own file, read only, decides: one
+    that names no server at the daemon's port lets the read through; the server at user
+    scope, under a project, in the project's .mcp.json, or declared, is gated as before; and
+    a home without the file (every other case in this suite) is gated as before too."""
+    url = f"http://127.0.0.1:{DAEMON}/mcp"
+    server = {"igorlm": {"type": "http", "url": url}}
+
+    def home_with(doc):
+        home = new_home()
+        if doc is not None:
+            with open(os.path.join(home, ".claude.json"), "w", encoding="utf-8") as f:
+                json.dump(doc, f)
+        return home
+
+    whole = {"file_path": LONG}
+    assert run(whole, home=home_with(None))[0] == "DENY", "no file: gated as before"
+    none = home_with({"numStartups": 7, "mcpServers": {}, "projects": {WORK: {}}})
+    before = open(os.path.join(none, ".claude.json"), "rb").read()
+    got, reason, p = run(whole, home=none)
+    assert got == "ALLOW" and not p.stderr.strip(), (got, reason, p.stderr)
+    assert open(os.path.join(none, ".claude.json"), "rb").read() == before, "read only"
+    assert not os.path.exists(os.path.join(state(none), "gate-journal.jsonl")), \
+        "a read that was let through for this reason is no denial"
+    other = home_with({"mcpServers": {"x": {"type": "http", "url": "http://127.0.0.1:9/mcp"}}})
+    assert run(whole, home=other)[0] == "ALLOW", "another server is not IgorLM's"
+    assert run(whole, home=home_with({"mcpServers": server}))[0] == "DENY", "user scope"
+    assert run(whole, home=home_with({"projects": {WORK: {"mcpServers": server}}}))[0] == \
+        "DENY", "project or local scope"
+    assert run(whole, home=none, env_extra={"IGORLM_GATES_REGISTERED": "1"})[0] == "DENY"
+    moved = home_with(None)
+    config = os.path.join(moved, "claude-config")
+    os.makedirs(config)
+    with open(os.path.join(config, ".claude.json"), "w", encoding="utf-8") as f:
+        json.dump({"mcpServers": {}}, f)
+    assert run(whole, home=moved, env_extra={"CLAUDE_CONFIG_DIR": config})[0] == "ALLOW", \
+        "the file is read where Claude Code keeps it"
+
+
 def t_a20_ranged_read_with_the_daemon_down_is_allowed():
     """T-A20: fail open."""
     assert run(_ranged(BIG, 1, 121), daemon=DEAD)[0] == "ALLOW"
@@ -422,6 +465,7 @@ def tm_5a_the_whole_file_text_quotes_the_threshold_for_the_exact_text_reread():
 
 
 TESTS = [rt_a1_whole_file_rule_is_unchanged, t_a8_bad_input_never_breaks_a_read,
+         rt_c1_a_session_without_the_server_is_not_sent_to_its_tools,
          t_a9_allow_paths_are_fast, t_a20_ranged_read_with_the_daemon_down_is_allowed,
          t_a21_a_large_uncited_range_is_denied_to_locate, t_a22_a_range_at_the_threshold_passes,
          t_a23_a_file_being_edited_passes, t_a24_t_a25_cited_and_granted_ranges_pass,

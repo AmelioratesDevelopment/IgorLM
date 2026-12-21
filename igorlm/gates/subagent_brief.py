@@ -51,12 +51,14 @@ def payload(text):
 
 def daemon_up():
     """True when something accepts a TCP connection on the daemon port (the host layer's
-    bounded probe, imported here so that a firing that never probes does not pay for it). A
-    malformed IGORLM_DAEMON_PORT, or a checkout without the probe, is an error main()
-    swallows, so it can never fail the launch."""
+    bounded probe, imported here so that a firing that never probes does not pay for it) and
+    Claude Code has IgorLM's server (gates/client.py: a subagent without the tools gets no
+    briefing about them). A malformed IGORLM_DAEMON_PORT, or a checkout without the probe,
+    is an error main() swallows, so it can never fail the launch."""
     port = int(os.environ.get("IGORLM_DAEMON_PORT") or DEFAULT_DAEMON_PORT)
+    from igorlm.gates import client
     from igorlm.hostos import ports
-    return ports.port_open(port)
+    return ports.port_open(port) and client.has_server(port)
 
 
 def _read_input():

@@ -252,6 +252,28 @@ def tm1_daemon_up_prints_the_briefing_end_to_end():
         sock.close()
 
 
+def tm1b_a_session_without_the_server_gets_no_briefing():
+    """A subagent is briefed about the `mcp__igorlm__*` tools only where Claude Code has
+    IgorLM's server (igorlm/gates/client.py, the gates' own rule): a file of Claude Code's
+    that names no server at the daemon's port means the tools are not there to use, and the
+    briefing would only mislead. With the server in it, the briefing is printed. Uses TM-1's
+    stub daemon."""
+    sock, port = _start_stub_daemon()
+    try:
+        for servers, briefed in (({}, False),
+                                 ({"igorlm": {"type": "http",
+                                              "url": f"http://127.0.0.1:{port}/mcp"}}, True)):
+            with tempfile.TemporaryDirectory() as home:
+                with open(os.path.join(home, ".claude.json"), "w", encoding="utf-8") as f:
+                    json.dump({"mcpServers": servers}, f)
+                r = _run(home, port, _hook_input())
+                assert r.returncode == 0, r.stderr
+                assert bool(r.stdout.strip()) is briefed, (servers, r.stdout)
+                assert _log_lines(home)[0]["briefed"] is briefed, _log_lines(home)
+    finally:
+        sock.close()
+
+
 def ec1_bad_stdin_exits_zero_silently():
     """EC-1: empty, non-JSON or array stdin -> exit 0, no stdout."""
     with tempfile.TemporaryDirectory() as home:
@@ -476,7 +498,8 @@ def t17_the_hook_is_fast_and_imports_only_the_stdlib_and_its_log():
     """T-17 (the daemon-up path, via TM-1 approved 2026-10-13): median wall time <= 100 ms
     over 20 subprocess runs, each under 500 ms; the hook imports the stdlib and
     igorlm.briefing_log only, and that module the stdlib only."""
-    hook_imports = _imports(HOOK) - {"igorlm.briefing_log", "igorlm.hostos.ports"}
+    hook_imports = _imports(HOOK) - {"igorlm.briefing_log", "igorlm.hostos.ports",
+                                     "igorlm.gates.client"}
     assert hook_imports <= STDLIB_OK, f"hook imports beyond the stdlib: {hook_imports - STDLIB_OK}"
     host = {"igorlm.hostos", "igorlm.hostos.files", "igorlm.hostos.locks",
             "igorlm.hostos.WINDOWS"}
@@ -509,6 +532,7 @@ TESTS = [t1_the_briefing_is_one_short_role_aware_source,
          t3_payload_is_exactly_the_documented_json,
          t4_daemon_down_briefs_nothing_and_logs_why,
          tm1_daemon_up_prints_the_briefing_end_to_end,
+         tm1b_a_session_without_the_server_gets_no_briefing,
          ec1_bad_stdin_exits_zero_silently,
          ec2_a_missing_or_empty_doc_briefs_nothing,
          ec3_an_unwritable_state_dir_still_briefs,

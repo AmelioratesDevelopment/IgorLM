@@ -426,6 +426,55 @@ def t_a5g_one_program_reader_for_every_shell():
         ("kind", "text", "script"))
 
 
+def client_has_server_reads_claude_codes_own_file_and_errs_towards_registered():
+    """igorlm/gates/client.py has_server(port): False only when Claude Code's file can be
+    read and holds no server address at this machine's daemon port. A missing or unreadable
+    file, the address anywhere in the file, the project's .mcp.json and the declared switch
+    all read as registered, so a gate does what it always did unless Claude Code itself says
+    the session cannot have the tools."""
+    import json
+    from igorlm.gates import client
+    with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as project:
+        env = {"HOME": home, "USERPROFILE": home}
+        saved = {k: os.environ.get(k) for k in env}
+        os.environ.update(env)                  # `~` is read from the process's own
+        try:
+            path = os.path.join(home, ".claude.json")
+            assert client.has_server(1236, env, project) is True, "no file: unknown"
+            os.mkdir(path)
+            assert client.has_server(1236, env, project) is True, "unreadable: unknown"
+            os.rmdir(path)
+            for doc, want in (({"mcpServers": {}}, False),
+                              ({"mcpServers": {"igorlm": {"url": "http://127.0.0.1:1236/mcp"}}},
+                               True),
+                              ({"mcpServers": {"igorlm": {"url": "http://localhost:1236/mcp"}}},
+                               True),
+                              ({"mcpServers": {"igorlm": {"url": "http://127.0.0.1:1299/mcp"}}},
+                               False),
+                              ({"projects": {"p": {"mcpServers": {
+                                  "igorlm": {"url": "http://127.0.0.1:1236/mcp"}}}}}, True)):
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(doc, f)
+                assert client.has_server(1236, env, project) is want, doc
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump({"mcpServers": {}}, f)
+            assert client.has_server(1236, dict(env, IGORLM_GATES_REGISTERED="1"), project)
+            with open(os.path.join(project, ".mcp.json"), "w", encoding="utf-8") as f:
+                json.dump({"mcpServers": {"igorlm": {"url": "http://127.0.0.1:1236/mcp"}}}, f)
+            assert client.has_server(1236, env, project) is True, "the project's own file"
+            assert client.has_server(1299, env, project) is False, "another port's server"
+            elsewhere = os.path.join(home, "cfg")
+            os.mkdir(elsewhere)
+            assert client.has_server(1299, dict(env, CLAUDE_CONFIG_DIR=elsewhere), home) \
+                is True, "CLAUDE_CONFIG_DIR is where the file is looked for"
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
+
 TESTS = [t_a4_scope_classification, t_a5_read_spans, t_a5b_bash_spans,
          t_a5g_one_program_reader_for_every_shell,
          t_a5c_bash_paths_resolve_like_the_shell,
@@ -436,7 +485,8 @@ TESTS = [t_a4_scope_classification, t_a5_read_spans, t_a5b_bash_spans,
          t_02_a_61_line_3k_span_is_denied_at_the_knob_and_passes_at_the_default,
          ec_01_a_garbage_knob_is_the_default_with_a_note_and_decide_still_decides,
          t_12b_the_gates_cli_shows_sets_and_resets_the_knob,
-         t_14_the_docs_state_the_number_the_code_defaults_to]
+         t_14_the_docs_state_the_number_the_code_defaults_to,
+         client_has_server_reads_claude_codes_own_file_and_errs_towards_registered]
 
 if __name__ == "__main__":
     failed = 0

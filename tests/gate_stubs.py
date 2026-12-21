@@ -95,11 +95,18 @@ def shell_form_argv(command, plugin_root, slashed=False):
     return [sh, "-c", command.replace("${CLAUDE_PLUGIN_ROOT}", root)]
 
 
+# What would point a gate at the real Claude Code configuration of whoever runs the suites
+# (igorlm/gates/client.py reads both): a test's home starts without them.
+CLIENT_VARS = ("CLAUDE_CONFIG_DIR", "IGORLM_GATES_REGISTERED")
+
+
 def home_env(home, base=None, **extra):
     """A copy of `base` (default: this process's environment) whose home directory is
     `home` on either system, plus `extra`."""
     env = dict(os.environ if base is None else base)
     env.update(HOME=home, USERPROFILE=home)
+    for name in CLIENT_VARS:        # Claude Code's own files are looked for under `home`
+        env.pop(name, None)
     env.update(extra)
     return env
 
