@@ -62,6 +62,27 @@ names to the fakes before anything runs. Nothing else is doubled: the daemon is
 igorlm/server.py's own app, the Dashboard, the guard and service_control are the real code,
 and the checkout behind its upstream is a real staged pair of git repositories.
 
+On Windows nothing stands in for the service manager, and the suite is run INSIDE a real unit
+(tests/unit_fixture.py run_inside()): this file is started again as the main process of a real
+supervisor under a daemon unit name of the suite's own, so the Dashboard's "is this the unit's
+main process" is true because it is. What is real there, and what is read instead of the
+recorded calls:
+
+  * an update's run is a REAL transient run (service_control.run_transient(): a supervisor of
+    its own, outside this process's job) of the staged clone's `bin/igorlmctl.cmd update`. That
+    launcher is a stand-in the staged clone carries (tests/standin.py): it records its
+    arguments and its environment and then waits until the test lets it end. The real
+    igorlmctl is never the launcher of a staged clone, and the run's unit is named by
+    update_job and lives in the suite's throwaway service directory;
+  * "what was run" is what the stand-in recorded (update_runs(), run_environment()), which is
+    the command after `--` and the `--setenv` values of the Linux call; "running" is the
+    run's real state; a run is ended (end_runs()) where the Linux case goes on to read a log
+    that has ended, since there the unit's state cannot be read at all;
+  * "a daemon its unit did not start" is this process asked about another unit's name
+    (checked before the request is sent);
+  * the exact systemd-run argument vector, and the user manager's environment being asked
+    first, are systemd's and are asserted only where the manager is systemd.
+
 HERMETIC, as tests/test_dashboard_autostart.py: balancer_stage.stage() points HOME and the
 config files into a throwaway directory before anything is imported; no `lms` exists; LM
 Studio, the balancer and the vision port are closed ports; the unit names are staged ones only
@@ -81,14 +102,26 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
+import bench_fixture as fx  # noqa: E402
+import unit_fixture as uf  # noqa: E402
+
+if uf.TASKS and not uf.inside():
+    # Windows: the suite runs as the main process of a real daemon unit (module docstring).
+    # Nothing below is staged in this outer process.
+    sys.exit(uf.run_inside(os.path.abspath(__file__), "tm9"))
+
 import balancer_stage as st  # noqa: E402
 import ctl_fixture  # noqa: E402
+import standin  # noqa: E402
 
 FILES = st.stage("igorlm-dash-update-")
 FILES.write_toml(st.toml_engine("local", st.closed_url(), "test-local-model"))
 _NOWHERE = os.path.join(tempfile.gettempdir(), "no-such-dir-igorlm-dash-update")
-DAEMON_UNIT = "igorlm-test-tm9.service"
-BALANCER_UNIT = "igorlm-test-tm9-balancer.service"
+# Inside a real unit (Windows) the names are the ones run_inside() made and started.
+DAEMON_UNIT = os.environ["IGORLM_DAEMON_UNIT"] if uf.inside() else "igorlm-test-tm9.service"
+BALANCER_UNIT = (os.environ["IGORLM_BALANCER_UNIT"] if uf.inside()
+                 else "igorlm-test-tm9-balancer.service")
+OTHER_UNIT = "IgorLM-test-another-daemon-unit.service"     # a unit that never ran anything
 os.environ.update({
     "IGORLM_LMS": os.path.join(_NOWHERE, "lms"),
     "IGORLM_NVIDIA_SMI": os.path.join(_NOWHERE, "nvidia-smi"),
@@ -101,6 +134,7 @@ os.environ.update({
     "IGORLM_AUTORESOLVE": "0",
     "IGORLM_EVIDENCE_HOLDOUT": "0",
     "IGORLM_HISTORY_SCAN": "0",
+    "IGORLM_SKIP_SERVICES": "1",      # should an igorlmctl ever run from here: no real unit
 })
 for _k in ("IGORLM_CHAT_MODEL", "IGORLM_CHAT_CTX", "IGORLM_CHAT_PARALLEL",
            "IGORLM_LMS_WAKE_GATE", "IGORLM_BALANCER_PORT", "IGORLM_FOOTER",
@@ -173,7 +207,8 @@ def install_fakes():
     assert shutil.which("systemd-run") == FAKE_SYSTEMD_RUN, shutil.which("systemd-run")
 
 
-install_fakes()                   # before the daemon app exists: nothing can reach the real ones
+if uf.SYSTEMD:
+    install_fakes()               # before the daemon app exists: nothing can reach the real ones
 
 from igorlm import balancer as bal  # noqa: E402
 from igorlm import dashboard_api  # noqa: E402
@@ -205,8 +240,84 @@ CHANGING = {"start", "stop", "restart", "kill", "enable", "disable"}
 
 # ---- the fakes' staged state and logs ---------------------------------------------------------
 def set_mainpid(pid=None):
+    """Whose main process the daemon unit's is: this process (None) or another one. Under the
+    fake, the MainPID it answers. Inside a real unit this process IS the unit's main process,
+    so "another one" is this process asked about a unit that did not start it."""
     with open(os.path.join(FAKE_DIR, "mainpid"), "w") as f:
         f.write(str(os.getpid() if pid is None else pid))
+    if uf.inside():
+        os.environ["IGORLM_DAEMON_UNIT"] = DAEMON_UNIT if pid is None else OTHER_UNIT
+        assert sc.managed_self().managed is (pid is None), sc.managed_self()
+
+
+# ---- Windows: the staged clone's launcher is a stand-in, and the run is real ------------------
+RUNS_LOG = os.path.join(FAKE_DIR, "update-runs.jsonl")
+RELEASE = os.path.join(FAKE_DIR, "let-the-update-runs-end")
+# The stand-in `igorlmctl`: one JSON line (its own path, its arguments, its environment), then
+# it waits until the test lets it end. It runs in the environment the run was given, which is
+# not this suite's, so the two paths it needs are written into it.
+LAUNCHER_SOURCE = f"""
+import json, os, sys, time
+with open({RUNS_LOG!r}, "a", encoding="utf-8") as f:
+    f.write(json.dumps({{"launcher": os.path.abspath(__file__), "argv": sys.argv[1:],
+                        "env": dict(os.environ)}}) + chr(10))
+deadline = time.monotonic() + 600
+while not os.path.exists({RELEASE!r}) and time.monotonic() < deadline:
+    time.sleep(0.05)
+"""
+RUN_WAIT_S = 30.0
+_running = []                     # the units of the update runs started and not yet ended
+
+
+def end_runs():
+    """Let every update run this suite started end, and wait until none is left (Windows; on
+    Linux no run is ever started: the fake systemd-run only records)."""
+    if not uf.inside() or not _running:
+        return
+    with open(RELEASE, "w"):
+        pass
+    try:
+        deadline = time.monotonic() + RUN_WAIT_S
+        for unit in _running:
+            while sc.transient_status(unit).active:
+                assert time.monotonic() < deadline, f"{unit} did not end"
+                time.sleep(0.05)
+        del _running[:]
+    finally:
+        os.remove(RELEASE)
+
+
+def update(dash, body):
+    """dash.update(body). On Windows a 202 is a real run: it is noted for end_runs(), and
+    this returns once its stand-in launcher has recorded that it started."""
+    before = len(_jsonl(RUNS_LOG))
+    reply = dash.update(body)
+    if reply[0] == 202 and uf.inside():
+        _running.append(reply[1]["unit"])
+        deadline = time.monotonic() + RUN_WAIT_S
+        while len(_jsonl(RUNS_LOG)) <= before:
+            assert time.monotonic() < deadline, "the update's run did not start its launcher"
+            time.sleep(0.05)
+    return reply
+
+
+def update_runs():
+    """The command of each update run since clear_logs(), in order: [launcher, arguments...].
+    Linux: the words after `--` of each recorded systemd-run call. Windows: what the staged
+    clone's stand-in launcher recorded when the real run started it."""
+    if uf.inside():
+        # the stand-in's source lies beside the `.cmd` shim the run was given
+        return [[os.path.splitext(r["launcher"])[0] + ".cmd", *r["argv"]]
+                for r in _jsonl(RUNS_LOG)]
+    return [call[call.index("--") + 1:] for call in run_calls()]
+
+
+def run_environment():
+    """The environment the last update run was given: the `--setenv` values of the recorded
+    systemd-run call; on Windows the environment its stand-in launcher really had."""
+    if uf.inside():
+        return _jsonl(RUNS_LOG)[-1]["env"]
+    return setenv_of(run_calls()[-1])
 
 
 def _jsonl(path):
@@ -226,7 +337,8 @@ def systemctl_calls():
 
 
 def clear_logs():
-    for path in (RUN_LOG, SYSTEMCTL_LOG):
+    end_runs()
+    for path in (RUN_LOG, SYSTEMCTL_LOG, RUNS_LOG):
         with open(path, "w"):
             pass
 
@@ -270,6 +382,10 @@ def staged_behind(n=2):
     for i in range(n):
         commit(origin, f"n{i}.txt", f"feat(x) - new {i}")
     git(clone, "fetch", "-q", "origin")
+    if uf.inside():           # the launcher an update of this clone runs: the stand-in
+        os.makedirs(os.path.join(clone, "bin"))
+        made = standin.program(os.path.join(clone, "bin"), "igorlmctl", LAUNCHER_SOURCE)
+        assert made == ctl_fixture.launcher(clone), (made, ctl_fixture.launcher(clone))
     lacks = [tuple(line.split("\t", 1)) for line in
              git(clone, "log", "--format=%h%x09%s", "HEAD..@{u}").splitlines()]
     return clone, lacks
@@ -316,6 +432,9 @@ def no_token_word(reply):
 
 # ---- the tests ----------------------------------------------------------------------------------
 def tm9_the_fakes_are_the_systemctl_and_systemd_run_on_path():
+    if not uf.SYSTEMD:
+        raise fx.Skip("there is no stand-in for the service manager on this system: this "
+                      "suite runs inside a real unit (tests/unit_fixture.py run_inside())")
     assert shutil.which("systemctl") == FAKE_SYSTEMCTL, shutil.which("systemctl")
     assert shutil.which("systemd-run") == FAKE_SYSTEMD_RUN, shutil.which("systemd-run")
 
@@ -346,7 +465,7 @@ def t92_the_update_path_is_a_guarded_get_and_post():
             assert ("token" in said.lower()) == (label == "no token"), (label, said)
     status, _h, body = post(None, tok=tok, ctype="text/plain", raw=b"stash")
     assert status == 415, (status, body[:300])
-    assert run_calls() == [], "a refused request starts nothing"
+    assert update_runs() == [], "a refused request starts nothing"
     assert not os.path.exists(uj.record_path(STATE_DIR)), "and writes no record"
 
 
@@ -361,7 +480,7 @@ def fr52_with_no_record_get_is_idle_and_runs_nothing():
         == {"state": "idle", "log_tail": "", "refused_reason": None, "changed_files": [],
             "unit": None, "failed_reason": None}, got
     assert isinstance(got["pending"], list), got
-    assert run_calls() == [], run_calls()
+    assert update_runs() == [], update_runs()
     assert all(a == ["--user", "show-environment"] for a in systemctl_calls()), \
         "at most the read-only look for an SSH agent"
     assert set(got) >= {"fetched_at", "fetch_note", "fetch_error"}, got
@@ -377,8 +496,9 @@ def fr51_a_daemon_systemd_did_not_start_is_refused_over_http():
         set_mainpid()
     assert status == 409, (status, body[:300])
     said = json.loads(body)["error"]
-    assert "not started by " + DAEMON_UNIT in said and "token" not in said.lower(), said
-    assert run_calls() == [], "nothing started"
+    asked_about = OTHER_UNIT if uf.inside() else DAEMON_UNIT
+    assert "not started by " + asked_about in said and "token" not in said.lower(), said
+    assert update_runs() == [], "nothing started"
 
 
 def fr51_a_checkout_with_no_upstream_or_not_behind_is_refused():
@@ -392,7 +512,7 @@ def fr51_a_checkout_with_no_upstream_or_not_behind_is_refused():
     current, _lacks = staged_behind(0)
     status, payload = no_token_word(dashboard(current).update({"stash": False}))
     assert status == 409 and "up to date" in payload["error"], (status, payload)
-    assert run_calls() == [], "nothing started"
+    assert update_runs() == [], "nothing started"
     status, payload = dashboard(current).update({"stash": "yes"})
     assert status == 400 and "stash" in payload["error"], (status, payload)
 
@@ -410,7 +530,7 @@ def fr51_a_pending_restart_or_stop_refuses_the_update():
     assert dash.stop()[0] == 202
     status, payload = no_token_word(dash.update({"stash": False}))
     assert status == 409 and payload["error"] == dashboard_api.ALREADY_STOPPING, payload
-    assert run_calls() == [] and changes() == [], (run_calls(), changes())
+    assert update_runs() == [] and changes() == [], (update_runs(), changes())
 
 
 def tm9_an_update_runs_in_a_transient_unit_and_ec51_refuses_restart_and_stop():
@@ -419,20 +539,27 @@ def tm9_an_update_runs_in_a_transient_unit_and_ec51_refuses_restart_and_stop():
     set_mainpid()
     clone, lacks = staged_behind(2)
     dash = dashboard(clone)
-    status, payload = no_token_word(dash.update({"stash": False}))
+    status, payload = no_token_word(update(dash, {"stash": False}))
     assert status == 202 and set(payload) == {"unit"}, (status, payload)
     unit = payload["unit"]
     assert uj.valid_unit(unit), unit
     log = uj.log_path(STATE_DIR)
-    want = sc.transient_argv(unit, [ctl_fixture.launcher(clone), "update"],
-                             log_path=log, description=uj.DESCRIPTION,
-                             properties=uj.properties(),
-                             env=uj.environment(os.environ.get("PATH", ""),
-                                                os.path.expanduser("~")))
-    assert run_calls() == [want[1:]], (run_calls(), want)
-    assert "--collect" in want and f"--unit={unit}" in want, want
+    if uf.SYSTEMD:
+        want = sc.transient_argv(unit, [ctl_fixture.launcher(clone), "update"],
+                                 log_path=log, description=uj.DESCRIPTION,
+                                 properties=uj.properties(),
+                                 env=uj.environment(os.environ.get("PATH", ""),
+                                                    os.path.expanduser("~")))
+        assert run_calls() == [want[1:]], (run_calls(), want)
+        assert "--collect" in want and f"--unit={unit}" in want, want
+    else:                     # a real run, in a unit of its own, outside this process's job
+        status_now = sc.transient_status(unit)
+        assert status_now.active and status_now.error is None, status_now
+        assert "inside the caller's job" not in uj.read_record(STATE_DIR).get("message", "")
+    assert update_runs() == [[ctl_fixture.launcher(clone), "update"]], update_runs()
     assert uj.read_record(STATE_DIR)["unit"] == unit, uj.read_record(STATE_DIR)
     # FR-52: the unit's status cannot be read (TM-6 refuses it) and the log has not ended.
+    # (On Windows the status is read, and says the run is active.)
     got = dash.update_state()
     assert got["state"] == "running" and got["unit"] == unit, got
     assert got["pending"] == [{"sha": s, "subject": t} for s, t in lacks], (got, lacks)
@@ -448,15 +575,16 @@ def tm9_an_update_runs_in_a_transient_unit_and_ec51_refuses_restart_and_stop():
     home = dash.home()
     assert home["power"]["stop"] == {"available": False, "reason": "an update is running",
                                      "pending": False, "error": None}, home["power"]
-    assert len(run_calls()) == 1 and changes() == [], (run_calls(), changes())
+    assert len(update_runs()) == 1 and changes() == [], (update_runs(), changes())
 
 
 def fr52_a_new_daemon_after_the_restart_reads_done_and_frees_restart():
     # Carries on from the run above: the update restarted IgorLM, so a new process reads it.
+    end_runs()                # Windows: the real run has ended, as it has once it wrote this
     rec = uj.read_record(STATE_DIR)
     assert rec and rec.get("final") is None, rec
     log = uj.log_path(STATE_DIR)
-    with open(log, "a") as f:
+    with open(log, "a", encoding="utf-8", newline="\n") as f:   # as igorlmctl writes its lines
         f.write("  restarting units\n  updated (was 3245479)\n")
     clone = os.path.dirname(os.path.dirname(rec["command"][0]))
     after = dashboard(clone)
@@ -477,8 +605,9 @@ def fr52_a_refusal_shows_the_files_and_stash_runs_update_stash():
     set_mainpid()
     clone, _lacks = staged_behind(1)
     dash = dashboard(clone)
-    assert dash.update({"stash": False})[0] == 202
-    with open(uj.log_path(STATE_DIR), "a") as f:
+    assert update(dash, {"stash": False})[0] == 202
+    end_runs()                # Windows: the real run has ended, as it has once it refused
+    with open(uj.log_path(STATE_DIR), "a", encoding="utf-8", newline="\n") as f:
         f.write(f"── update ({clone})\n"
                 "  REFUSING: you have local changes that a pull could clobber:\n"
                 "     M igorlm/settings_page.py\n"
@@ -489,10 +618,10 @@ def fr52_a_refusal_shows_the_files_and_stash_runs_update_stash():
     assert got["state"] == "refused", got
     assert got["refused_reason"] == "you have local changes that a pull could clobber", got
     assert got["changed_files"] == ["igorlm/settings_page.py", "laptop-notes.txt"], got
-    status, payload = no_token_word(dash.update({"stash": True}))
+    status, payload = no_token_word(update(dash, {"stash": True}))
     assert status == 202, (status, payload)
-    last = run_calls()[-1]
-    assert last[-3:] == [ctl_fixture.launcher(clone), "update", "--stash"], last
+    last = update_runs()[-1]
+    assert last == [ctl_fixture.launcher(clone), "update", "--stash"], last
     assert dash.update_state()["state"] == "running", "the new run's log starts afresh"
 
 
@@ -505,7 +634,7 @@ def fr51_a_log_that_cannot_be_written_is_503():
         f.write("not a directory\n")
     status, payload = no_token_word(dashboard(clone, state_dir=blocked).update({"stash": False}))
     assert status == 503 and payload["error"], (status, payload)
-    assert run_calls() == [], "nothing started"
+    assert update_runs() == [], "nothing started"
 
 
 # ---- the SSH agent, the fetch note, and Check for updates ---------------------------------------
@@ -537,16 +666,19 @@ def fetch_the_update_unit_gets_the_ssh_agent():
     try:
         with_agent("/run/user/1000/test-agent.sock")
         dash = dashboard(clone)
-        assert dash.update({"stash": False})[0] == 202
-        env = setenv_of(run_calls()[-1])
-        assert env["GIT_ASKPASS"] == "" and env["GIT_TERMINAL_PROMPT"] == "0", env
+        assert update(dash, {"stash": False})[0] == 202
+        env = run_environment()
+        # (a variable set to nothing does not reach a Windows program: there it is absent)
+        assert env.get("GIT_ASKPASS", "") == "" and env["GIT_TERMINAL_PROMPT"] == "0", env
+        assert uf.inside() or "GIT_ASKPASS" in env, env
         assert "GIT_SSH_COMMAND" not in env, env
         assert env["SSH_AUTH_SOCK"] == "/run/user/1000/test-agent.sock", env
         assert env["SSH_AGENT_PID"] == "4242", env
         got = dash.update_state()
         assert got["fetch_note"] is None, "an agent: no note"
-        assert ["--user", "show-environment"] in systemctl_calls(), \
-            "the user manager's environment is asked first"
+        if uf.SYSTEMD:
+            assert ["--user", "show-environment"] in systemctl_calls(), \
+                "the user manager's environment is asked first"
     finally:
         with_agent(None)
         if saved[0]:
@@ -556,6 +688,10 @@ def fetch_the_update_unit_gets_the_ssh_agent():
 
 
 def fetch_with_no_agent_the_log_and_the_answer_say_so():
+    if uf.inside() and "SSH_AUTH_SOCK" in sc.manager_environment()[0]:
+        raise fx.Skip("this user's logon environment names an SSH agent, which every update "
+                      "run is given: 'no agent' cannot be staged for a real run here (under "
+                      "the stand-in for systemctl the manager's environment reads as unknown)")
     clear_logs()
     clear_record()
     set_mainpid()
@@ -569,8 +705,8 @@ def fetch_with_no_agent_the_log_and_the_answer_say_so():
         assert idle_note and idle_note.startswith(
             "may not reach origin (no SSH agent in IgorLM's environment): the update stops "
             "if its fetch cannot reach origin (last fetched "), idle_note    # RT-12
-        assert dash.update({"stash": False})[0] == 202
-        assert "SSH_AUTH_SOCK" not in setenv_of(run_calls()[-1])
+        assert update(dash, {"stash": False})[0] == 202
+        assert "SSH_AUTH_SOCK" not in run_environment()
         got = dash.update_state()
         assert got["fetch_note"] == idle_note, got
         assert idle_note in got["log_tail"], got["log_tail"]
@@ -616,7 +752,7 @@ def check_fetches_origin_and_answers_the_fresh_pending_list():
     assert payload["pending"][0]["subject"] == "feat(x) - fetched by the check", payload
     assert abs(payload["fetched_at"] - time.time()) < 60, payload
     assert dash.update_state()["fetched_at"] == payload["fetched_at"]
-    assert run_calls() == [] and changes() == [], "a check starts and restarts nothing"
+    assert update_runs() == [] and changes() == [], "a check starts and restarts nothing"
 
 
 def check_a_failed_fetch_is_503_with_gits_reason():
@@ -657,7 +793,7 @@ def rt10_a_failed_check_is_remembered_until_a_check_works():
     got = dash.update_state()
     assert got["fetch_error"] is None and abs(got["fetched_at"] - time.time()) < 60, got
     assert dashboard(clone).update_state()["fetch_error"] is None
-    assert run_calls() == [] and changes() == [], "a check starts and restarts nothing"
+    assert update_runs() == [] and changes() == [], "a check starts and restarts nothing"
 
 
 def check_and_update_never_overlap():
@@ -674,7 +810,7 @@ def check_and_update_never_overlap():
         assert status == 409 and payload["error"] == dashboard_api.CHECK_RUNNING, payload
     finally:
         dash._check_lock.release()
-    assert run_calls() == [], "no update started during the check"
+    assert update_runs() == [], "no update started during the check"
     assert dash._updater.claim()                        # an update being started (the gate's L1)
     try:
         status, payload = no_token_word(dash.check_updates({}))
@@ -689,9 +825,10 @@ def check_is_refused_while_an_update_runs():
     set_mainpid()
     clone, _lacks = staged_behind(1)
     dash = dashboard(clone)
-    assert dash.update({"stash": False})[0] == 202
+    assert update(dash, {"stash": False})[0] == 202
     status, payload = no_token_word(dash.check_updates({}))
     assert status == 409 and payload["error"] == dashboard_api.UPDATE_RUNNING, payload
+    end_runs()
     clear_record()
 
 
@@ -715,6 +852,6 @@ TESTS = [tm9_the_fakes_are_the_systemctl_and_systemd_run_on_path,
          check_is_refused_while_an_update_runs]
 
 if __name__ == "__main__":
-    st.run(TESTS, cleanup=(DAEMON.stop, BAL_SRV.shutdown,
+    fx.run(TESTS, cleanup=(end_runs, DAEMON.stop, BAL_SRV.shutdown,
                            lambda: shutil.rmtree(FAKE_DIR, True),
                            lambda: shutil.rmtree(STAGE, True)))

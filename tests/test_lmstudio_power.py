@@ -78,11 +78,15 @@ from igorlm import lmstudio_power as lp  # noqa: E402
 from igorlm import service_control as sc  # noqa: E402
 from igorlm.hostos import procs as hostprocs  # noqa: E402
 
-APP = "/opt/LM-Studio/lm-studio"
+APP = "/opt/LM-Studio/lm-studio"            # the app's path, as LM Studio's own file names it
+# What the system says a process of the app runs: the resolved path, in this system's own
+# spelling (on Linux the same text; on Windows a drive and its separators).
+APP_RUNS = os.path.realpath(APP)
 ME, OTHER = 1000, 1001
 LMS_HOME = "/home/user/.lmstudio"
-BACKENDS = LMS_HOME + "/extensions/backends"
-ENGINE = BACKENDS + "/llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.73.0/llama-server"
+BACKENDS = os.path.join(LMS_HOME, "extensions", "backends")
+ENGINE = os.path.join(BACKENDS, "llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.73.0",
+                      "llama-server")
 
 
 def _rows(name):
@@ -125,7 +129,7 @@ def t73_parse_rows_reads_lms_json_and_refuses_anything_else():
 
 
 # ---- T-75: process selection -------------------------------------------------------------------
-def _p(pid, uid=ME, exe=APP, helper=False, ppid=1):
+def _p(pid, uid=ME, exe=APP_RUNS, helper=False, ppid=1):
     return lp.Proc(pid=pid, uid=uid, exe=exe, helper=helper, ppid=ppid)
 
 

@@ -100,7 +100,9 @@ from igorlm import catalog
 from igorlm import catalog_jobs
 from igorlm import lmstudio
 from igorlm import lmstudio_manage
+from igorlm import service_control
 from igorlm import setup_fixes
+from igorlm.hostos import terminal as hostterminal
 
 START_SERVER, LINK_OFF, LINK_ON = (setup_fixes.START_SERVER, setup_fixes.LINK_OFF,
                                    setup_fixes.LINK_ON)
@@ -232,8 +234,11 @@ def _start_will_run(facts: Mapping) -> str:
                 "system owns LM Studio here)")
     elif plan == "launch-app":
         app = _lm(facts).get("app") or "the LM Studio app"
-        what = (f"IgorLM starts {app} in your desktop session (systemd-run --user "
-                f"--unit={lmstudio.UNIT}, or directly where there is no user manager)")
+        # the service manager's own words for the run: `systemd-run --user --unit=...` on
+        # Linux, a supervised run of that name on Windows
+        how = service_control.transient_text(lmstudio.UNIT)
+        what = (f"IgorLM starts {app} in your desktop session ({how}, or directly where "
+                "there is no user manager)")
     else:
         what = "IgorLM asks its launcher to start LM Studio"
     return f"{what}, {_LAUNCH_WAIT}"
@@ -862,7 +867,9 @@ def fix_from_terminal(ident: str, write: bool = True) -> int:
     Returns:
         0 when the action ran and worked; 1 otherwise (refused, declined or failed).
     """
-    if not sys.stdin.isatty():
+    # hostterminal.interactive, not isatty(): on Windows isatty() is true of NUL too, and a
+    # command started with no input would then ask a question nobody can answer.
+    if not hostterminal.interactive(sys.stdin):
         refuse_without_terminal(ident, briefing_log.state_dir)
         print(NEEDS_TERMINAL)
         return 1

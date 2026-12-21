@@ -6218,7 +6218,8 @@ def search(pattern: str, paths: list[str], question: str, regex: bool = True,
         # false negative. Engine complaints must surface as errors, never as results.
         # The raw file is capped at RAW_MAX_BYTES (FR-9): _run_engine stops the engine there.
         def _run(c):
-            return _run_engine(c, rawfile, cap)
+            run = _run_engine(c, rawfile, cap)
+            return run if rg else _grep_notices_apart(run, rawfile)
         r = _run(cmd)
         stderr = (r.stderr or "").strip()
         # An ERE engine that meets PCRE syntax only WARNS, matches nothing and exits 1 —
@@ -6341,6 +6342,42 @@ def _grep_walk_skips(targets):
     """_GREP_WALK_SKIPS, unless the caller named a .pyc: --exclude also skips a file named on
     the command line, and a file the caller named is always searched."""
     return [] if any(t.endswith(".pyc") for t in targets) else list(_GREP_WALK_SKIPS)
+
+
+# An older grep's notice of a binary file that matched, which it writes among its results.
+_OLD_BINARY_NOTICE = re.compile(rb"^Binary file (.+) matches\r?\n", re.M)
+
+
+def _grep_notices_apart(run, rawfile):
+    """`run` with an older grep's binary-file notices taken out of `rawfile` and put where a
+    newer grep writes them: on stderr, in its words (`grep: <file>: binary file matches`).
+
+    grep 3.5 and later reports a binary file that matched on stderr, and search then flags
+    the result PARTIAL. Before 3.5 the line `Binary file <file> matches` goes to stdout,
+    among the hits: it reached the model as a search result and nothing was flagged. Git for
+    Windows ships grep 3.0, so that is every grep-fallback search on Windows (and on a Linux
+    whose grep is that old). Only a line that is exactly that notice and names an existing
+    file is moved (a hit line starts `<file>:<line>:`); a grep that words it in another
+    language is left as it was. Raises OSError when the raw file cannot be rewritten."""
+    with open(rawfile, "rb") as f:
+        data = f.read()
+    if b"Binary file " not in data:
+        return run
+    notices = []
+
+    def _take(m):
+        name = m.group(1).decode(errors="replace")
+        if not os.path.isfile(name):
+            return m.group(0)
+        notices.append(f"grep: {name}: binary file matches\n")
+        return b""
+
+    kept = _OLD_BINARY_NOTICE.sub(_take, data)
+    if not notices:
+        return run
+    with open(rawfile, "wb") as f:
+        f.write(kept)
+    return run._replace(stderr=run.stderr + "".join(notices))
 
 
 def _kill_engine(proc):

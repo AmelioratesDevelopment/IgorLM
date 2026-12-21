@@ -49,6 +49,9 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import bench_fixture as fx  # noqa: E402  (home_vars: what names the home on this system)
+import file_trouble  # noqa: E402  (unlistable: a directory nobody can read, on both systems)
 
 _CONFIG = tempfile.NamedTemporaryFile("w", suffix=".toml", delete=False)
 _CONFIG.write('[engine.local]\nurl = "http://127.0.0.1:1234"\nmodel = "test-local-model"\n'
@@ -64,14 +67,15 @@ PATH_TOOLS = {"digest": "paths", "locate": "paths", "draft": "context_paths"}
 
 @contextlib.contextmanager
 def isolated(home_env=True, path=None):
-    """A temp tree; with `home_env` HOME points into it, and the ledger (also the gate
-    journal's dir) lives in it. `path` replaces PATH for the block."""
-    saved_env = {k: os.environ.get(k) for k in ("HOME", "PATH")}
+    """A temp tree; with `home_env` the home directory is in it (HOME, and where the system
+    names the home in USERPROFILE, which is what `~` reads on Windows, that too), and the
+    ledger (also the gate journal's dir) lives in it. `path` replaces PATH for the block."""
+    saved_env = {k: os.environ.get(k) for k in (*fx.HOME_VARS, "PATH")}
     saved = (server.LEDGER_DIR, server.LEDGER, server._TRANSPORT)
     with tempfile.TemporaryDirectory() as tmp:
         tmp = os.path.realpath(tmp)
         if home_env:
-            os.environ["HOME"] = tmp
+            os.environ.update(fx.home_vars(tmp))
         if path is not None:
             os.environ["PATH"] = path
         state = os.path.join(tmp, ".local", "state", "igorlm")
@@ -249,18 +253,15 @@ def rt_05b_skip_details_are_exact():
         put(os.path.join(locked, "y.py"), "Y = 1\n")
         bins = os.path.join(tmp, "bins")
         put(os.path.join(bins, "z.bin"), data=b"\0" * 4)
-        os.chmod(locked, 0)
-        try:
+        with file_trouble.unlistable(locked) as kept_out:
             _, note, fed = read([d, bins, d + "/./x.py"])
             closed = server._gather([locked], True, BIG, model_key=None)[2]
-        finally:
-            os.chmod(locked, 0o700)
     assert fed == [x], fed
     assert "2 hidden entries" in note and "1 unreadable dir" in note, note
     assert note.count("1 binary file") == 1, note
     assert f"{bins!r} is a directory with no readable text files (1 skipped: 1 binary file)" \
         in note, note
-    if os.geteuid() != 0:                       # root reads a mode-000 directory anyway
+    if kept_out:                                # root reads a mode-000 directory anyway
         assert "(1 skipped: 1 unreadable dir)" in closed and "(empty)" not in closed, closed
 
 
@@ -322,7 +323,9 @@ def rt_08_the_tools_read_the_files_the_corpus_means():
         want = list(dict.fromkeys(f for rel in rels for f in files.files_under(rel)))
         content, _, note, fed = server._gather([os.path.join(root, r) for r in rels], True,
                                                BIG, model_key=None)
-        got = [] if content is None else [os.path.relpath(fp, root) for fp in fed]
+        # corpus-relative names are written with `/` on every system (bc._Files.files_under)
+        got = [] if content is None else [os.path.relpath(fp, root).replace(os.sep, "/")
+                                          for fp in fed]
         if sorted(got) != sorted(want) or (content is not None and "matched NO" in note):
             wrong.append(task.id)
     assert checked >= 10, checked

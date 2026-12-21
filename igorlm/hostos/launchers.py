@@ -8,6 +8,8 @@ desktop's list of applications.
                            (`install.sh` | `install.cmd` beside it)
   script_argv(path)        the argument vector that starts that script, or None when this
                            system cannot start it
+  typed(path, *args)       the command line a person types (or pastes) on this system to
+                           start that script with the option words `args`
   python_utf8(env)         make the Python programs started with `env` read and write UTF-8
   CTL_NAME                 the name of the `igorlmctl` entry in ~/.local/bin
   NOT_A_LINK               the words for a file there that is no entry of IgorLM's
@@ -36,6 +38,22 @@ extension. script_argv() is how a program starts one without a shell: the script
 Linux, when this user may execute it; on Windows the `.cmd` beside it, and for a script that
 has none (a test's stand-in, an older tree) Git for Windows' bash with the script, which is
 the bash IgorLM's scripts run in there (hostos.tools.bash()). None when neither is there.
+
+A launcher as a person types it (typed(): the advice "run: <installer> --refresh --force").
+Linux: the script's path and the arguments as shell words (shlex.join: a word is left as it
+is when it holds nothing a shell reads, and put in single quotes otherwise). Windows has two
+shells a person pastes into, cmd and PowerShell, and they agree only about a plain path
+(letters, digits, `\ / : . _ - ~ +`): that one is typed as it is, arguments after it. Any
+other path (a space in the user's name is the common one) has to be quoted, and a quoted
+program is a command in cmd but a string in PowerShell (measured: `"C:\a b\install.cmd"
+--refresh` is a parse error there; PowerShell's own `& "..."` is an error in cmd; and
+`cmd /c "..."` loses its quotes when the path holds `&` or a bracket). The one spelling all
+of them run, measured with a space, an apostrophe, `&` and brackets in the path, in cmd, in
+Windows PowerShell and in PowerShell 7, is `powershell -c "& '<path>' <arguments>"`, so that
+is what a path that is not plain gets. The arguments are option words (`--refresh`); one
+that is not plain is refused there (ValueError) rather than written wrongly. A `%` in a path
+cannot be protected from cmd, nor a `$` or a backtick from PowerShell; no install folder
+IgorLM makes has one.
 
 UTF-8 for the programs a command starts. IgorLM's programs print "—" and "⚠" and read each
 other's output as UTF-8. A Linux Python writes UTF-8 in every locale this project supports
@@ -70,6 +88,7 @@ extra package). Nothing has to be refreshed there.
 Stdlib only (ctypes on Windows); importing it runs nothing and reads nothing.
 """
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -93,6 +112,9 @@ REFRESH_TOOL = "update-desktop-database"
 REFRESH_TIMEOUT_S = 30.0
 _EXEC_PREFIXES = "-@+!"                     # systemd's ExecStart= prefixes
 _CLAIM_KEYS = ("ExecStart=", "WorkingDirectory=")
+# A Windows path cmd and PowerShell both take as one word, unquoted (typed()).
+_PLAIN_PATH = re.compile(r"[\w\\/:.~+-]+")
+_PLAIN_WORD = re.compile(r"[\w./:=+-]+")
 
 
 def home():
@@ -191,6 +213,20 @@ if WINDOWS:
         if shell and os.path.isfile(path):
             return [shell, hosttools.slashed(path)]
         return None
+
+    def typed(path, *args):
+        """The command line a person types in cmd or in PowerShell to start the tree's
+        shell script `path` with the option words `args`: its launcher's path and the
+        words when the path is a plain one, else `powershell -c "& '<launcher>' <words>"`
+        (module docstring). ValueError for an argument that is not a plain word."""
+        launcher = script(path)
+        odd = [a for a in args if not _PLAIN_WORD.fullmatch(a)]
+        if odd:
+            raise ValueError(f"not a plain option word: {odd[0]!r}")
+        if _PLAIN_PATH.fullmatch(launcher):
+            return " ".join([launcher, *args])
+        quoted = launcher.replace("'", "''")
+        return "powershell -c \"& '" + " ".join([quoted + "'", *args]) + '"'
 
     def python_utf8(env=None):
         """Make the Python programs started with `env` (default: this process's own
@@ -295,6 +331,11 @@ else:
         """The argument vector that starts the tree's shell script `path`: the script, when
         this user may execute it; else None."""
         return [path] if hosttools.is_program(path) else None
+
+    def typed(path, *args):
+        """The command line a person types in a shell to start the tree's shell script
+        `path` with the arguments `args`: each as one shell word."""
+        return shlex.join([path, *args])
 
     def python_utf8(env=None):
         """Nothing to set: a Python here writes UTF-8 already (module docstring). Returns

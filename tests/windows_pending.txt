@@ -7,43 +7,18 @@
 # the mechanism around it are deleted.
 #
 # One suite name per line. Recorded 2026-12-19 against 0.10.0 plus the host layer.
-test_balancer_no_engine
-test_balancer_reach
-test_bench_engine   # one case left: tm3 (the real server's locate answer in a staged worker)
 test_catalog   # three cases left: they spawn /usr/bin/python3 (t_09, t_09b, t_28)
 test_catalog_api
 test_catalog_jobs
-test_context_overflow
-test_daemon_budget
-test_daemon_selection
-test_dashboard_api
-test_dashboard_autostart
-test_dashboard_power
-test_dashboard_restart
-test_dashboard_stop_order
-test_dashboard_stop_pending
-test_dashboard_update
-test_doctor_balancer_line
 test_eff_classify
 test_eff_events
 test_effectiveness
-test_gather_directories
 test_history_scan
 test_history_scan_api
 test_index_rebuild
-test_launch   # two cases left: a release layout's path forms (rt03, fr15)
-test_launch_execute
 test_ledger_stats
-test_lmstudio_power
 test_model_profiles
 test_model_selection
-test_profiles_api
-test_profiles_routes
 test_scan_cadence
-test_settings_api
-test_setup_actions
-test_setup_api
-test_setup_cli
-test_setup_verify_chat
 test_tier_candidates
 test_transcripts

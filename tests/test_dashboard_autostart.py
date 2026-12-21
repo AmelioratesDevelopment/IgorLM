@@ -32,6 +32,22 @@ and service_control are the real code. Why a fake: the real call would enable or
 live user units, which the hard rules forbid in tests. The test checks that PATH resolves
 `systemctl` to the fake before anything runs.
 
+On Windows the units are real and nothing stands in for the manager (tests/unit_fixture.py).
+Both units are real scheduled tasks under names of this suite's own; "starts at login" is each
+task's real logon trigger, read back from Task Scheduler. The unit-managed daemon is the real
+igorlm/server.py, started through the daemon unit's task (`schtasks /Run`) under its real
+supervisor, in this suite's staged environment (tests/unit_env.py); the balancer's task runs a
+stand-in that only sleeps and is never started. Each case above has a twin (`...w`) that reads
+what happened: the two triggers, and that the daemon's supervisor was asked nothing, still
+runs the same process, and the balancer's unit was not started. There:
+
+  * a unit that cannot be changed (Linux: a masked unit) is a unit whose task is not installed;
+  * a daemon its unit did not start is the daemon app this test process runs itself;
+  * units that cannot be read are the same app with no schtasks.exe on PATH;
+  * the one rule with no twin is "the undo fails too": no real task can be made to accept one
+    change and refuse the next, and the words for it are service_control._undo()'s, one piece
+    of code for both managers, which the Linux case pins.
+
 HERMETIC, as tests/test_dashboard_api.py: balancer_stage.stage() points HOME and the config
 files into a throwaway directory before anything is imported; no `lms` exists; LM Studio, the
 balancer and the vision port are closed ports; the unit names are staged ones only the fake
@@ -45,17 +61,22 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
+import bench_fixture as fx  # noqa: E402
 
 FILES = st.stage("igorlm-dash-autostart-")
 FILES.write_toml(st.toml_engine("local", st.closed_url(), "test-local-model"))
 _NOWHERE = os.path.join(tempfile.gettempdir(), "no-such-dir-igorlm-dash-autostart")
-DAEMON_UNIT = "igorlm-test-tm5.service"
-BALANCER_UNIT = "igorlm-test-tm5-balancer.service"
+import unit_fixture as uf  # noqa: E402  (after stage(): the units are made in the staged home)
+
+UNITS_W = uf.Units("tm5") if uf.TASKS else None    # Windows: real units of this suite's own
+DAEMON_UNIT = UNITS_W.daemon_unit if UNITS_W else "igorlm-test-tm5.service"
+BALANCER_UNIT = UNITS_W.balancer_unit if UNITS_W else "igorlm-test-tm5-balancer.service"
 os.environ.update({
     "IGORLM_LMS": os.path.join(_NOWHERE, "lms"),
     "IGORLM_NVIDIA_SMI": os.path.join(_NOWHERE, "nvidia-smi"),
@@ -140,12 +161,14 @@ def install_fake():
     assert shutil.which("systemctl") == FAKE_SYSTEMCTL, shutil.which("systemctl")
 
 
-install_fake()                    # before the daemon app exists: nothing can reach the real one
+if uf.SYSTEMD:
+    install_fake()                # before the daemon app exists: nothing can reach the real one
 
 from igorlm import balancer as bal  # noqa: E402
 from igorlm import dashboard_state as ds  # noqa: E402
 from igorlm import server  # noqa: E402
 from igorlm import settings_page as sp  # noqa: E402
+from igorlm import service_control as sc_  # noqa: E402
 import settings_daemon as sd  # noqa: E402
 
 BAL_SRV, BAL_BASE = st.serve(bal.Handler)
@@ -221,8 +244,11 @@ def no_now_and_nothing_stopped():
 
 
 # ---- requests -----------------------------------------------------------------------------------
-def request(method, path, host=HOST, **kw):
-    return sd.request(DAEMON.port, method, path, host, **kw)
+TARGET = {"port": DAEMON.port, "host": HOST}       # the daemon the requests below go to
+
+
+def request(method, path, host=None, **kw):
+    return sd.request(TARGET["port"], method, path, host or TARGET["host"], **kw)
 
 
 def token():
@@ -234,8 +260,9 @@ def token():
     return m.group(1).decode()
 
 
-def post(payload, tok=None, host=HOST, origin=None, ctype="application/json", headers=None,
+def post(payload, tok=None, host=None, origin=None, ctype="application/json", headers=None,
          raw=None):
+    host = host or TARGET["host"]
     return request("POST", AUTOSTART, host=host, origin=origin or f"http://{host}",
                    ctype=ctype, token=token() if tok is None else tok,
                    body=raw if raw is not None else json.dumps(payload).encode(),
@@ -252,12 +279,26 @@ def error(body):
     return json.loads(body)["error"]
 
 
+def needs_systemd():
+    if not uf.SYSTEMD:
+        raise fx.Skip(uf.NOT_SYSTEMD)
+
+
+def needs_tasks():
+    if not uf.TASKS:
+        raise fx.Skip(uf.NOT_HERE)
+
+
 # ---- the tests ----------------------------------------------------------------------------------
 def tm5_the_fake_is_the_systemctl_on_path():
+    if not uf.SYSTEMD:
+        raise fx.Skip("there is no stand-in for the service manager on this system: the "
+                      "units are real ones of this suite's own (tests/unit_fixture.py)")
     assert shutil.which("systemctl") == FAKE_SYSTEMCTL, shutil.which("systemctl")
 
 
 def t65_the_route_is_a_guarded_post_and_a_refused_request_runs_nothing():
+    needs_systemd()
     assert sp.ROUTES.get(AUTOSTART) == "POST", sp.ROUTES.get(AUTOSTART)
     stage()
     tok = token()
@@ -283,6 +324,7 @@ def t65_the_route_is_a_guarded_post_and_a_refused_request_runs_nothing():
 
 
 def tm5_home_shows_the_switch_and_a_round_trip_enables_then_disables_both_units():
+    needs_systemd()
     stage()
     before = home()
     a = before["autostart"]
@@ -317,6 +359,7 @@ def tm5_home_shows_the_switch_and_a_round_trip_enables_then_disables_both_units(
 
 
 def tm5_turning_on_when_one_unit_is_already_enabled_enables_the_other():
+    needs_systemd()
     stage(enabled=(BALANCER_UNIT,))
     a = home()["autostart"]
     assert a["enabled"] is False and a["available"], "on only when every unit is enabled"
@@ -327,6 +370,7 @@ def tm5_turning_on_when_one_unit_is_already_enabled_enables_the_other():
 
 
 def ec32_a_failed_enable_shows_the_error_and_leaves_the_state_unchanged():
+    needs_systemd()
     stage(masked=(DAEMON_UNIT,))
     status, _h, body = post({"enabled": True})
     assert status == 503, (status, body[:300])
@@ -342,6 +386,7 @@ def ec32_a_failed_enable_shows_the_error_and_leaves_the_state_unchanged():
 
 
 def ec32_a_failed_disable_changes_the_first_unit_back_on():
+    needs_systemd()
     stage(enabled=UNITS, masked=(DAEMON_UNIT,))
     status, _h, body = post({"enabled": False})
     assert status == 503 and "masked" in error(body), (status, body[:300])
@@ -353,6 +398,11 @@ def ec32_a_failed_disable_changes_the_first_unit_back_on():
 def ec32_a_unit_that_cannot_be_changed_back_is_named():
     """The worst case: enabling the daemon fails, and disabling the balancer again fails too.
     The answer says the balancer is left enabled, and Home shows it so."""
+    if not uf.SYSTEMD:
+        raise fx.Skip("no real scheduled task can be made to accept one change and refuse "
+                      "the next; the words for a unit left changed are "
+                      "service_control._undo()'s, one piece of code for both managers, which "
+                      "this case pins where the manager is the approved stand-in")
     stage(masked=(DAEMON_UNIT,), fail_disable=(BALANCER_UNIT,))
     status, _h, body = post({"enabled": True})
     assert status == 503, (status, body[:300])
@@ -369,6 +419,7 @@ def ec32_a_unit_whose_state_was_not_read_changes_nothing():
     """service_control.set_start_at_login() given an AtLogin with a read error (or no units)
     returns before any call: the undo bookkeeping needs every unit's state. Under TM-5, so a
     regression would show in the argv log instead of reaching a real systemctl."""
+    needs_systemd()
     from igorlm import service_control as sc
     stage()
     unread = sc.at_login_of((sc.Enabled(BALANCER_UNIT, "enabled", True),
@@ -385,6 +436,7 @@ def ec32_a_unit_whose_state_was_not_read_changes_nothing():
 
 
 def fr23_a_daemon_systemd_did_not_start_cannot_change_it():
+    needs_systemd()
     stage(mainpid=1)
     a = home()["autostart"]
     assert a["available"] is False and a["reason"] == ds.AUTOSTART_UNMANAGED, a
@@ -396,6 +448,7 @@ def fr23_a_daemon_systemd_did_not_start_cannot_change_it():
 
 
 def fr23_units_that_cannot_be_read_cannot_be_changed():
+    needs_systemd()
     stage(no_manager=True)
     try:
         a = home()["autostart"]
@@ -408,6 +461,216 @@ def fr23_units_that_cannot_be_read_cannot_be_changed():
         os.environ.pop("FAKE_NO_MANAGER", None)
 
 
+# ---- the same rules on real units (Windows) ----------------------------------------------------
+W_PORT = int(st.closed_url().rsplit(":", 1)[1])
+_W = {}
+
+
+def w_task(unit, kind):
+    """Register `unit`'s task, not at login: the real daemon in the staged environment
+    ("daemon") or the stand-in that only sleeps ("sleeper")."""
+    stage_ = UNITS_W.stage
+    argv = (uf.env_argv(_W["env"], uf.SERVER, "--transport", "http", "--host", "127.0.0.1",
+                        "--port", str(W_PORT)) if kind == "daemon" else
+            uf.env_argv(_W["env"], stage_.standin, ROOT, stage_.out, "balancer", "sleep"))
+    UNITS_W.register(unit, argv, restart="no")
+
+
+def w_managed():
+    """The unit-managed daemon: started once, through the daemon unit's real task; requests
+    go to it from here on. Returns its main pid."""
+    if not _W:
+        env = dict(os.environ, IGORLM_DAEMON_PORT=str(W_PORT))
+        _W["env"] = uf.write_env(os.path.join(UNITS_W.stage.dir, "environment.json"), env)
+        w_task(BALANCER_UNIT, "sleeper")
+        w_task(DAEMON_UNIT, "daemon")
+        out = sc_.start(DAEMON_UNIT)
+        assert out.ok, out
+        _W["pid"] = UNITS_W.main_pid(DAEMON_UNIT)
+        TARGET.update(port=W_PORT, host=f"127.0.0.1:{W_PORT}")
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                if request("GET", "/settings/api/home")[0] == 200:
+                    break
+            except OSError:
+                pass
+            assert time.monotonic() < deadline and UNITS_W.active(DAEMON_UNIT), \
+                f"the unit's daemon does not answer:\n{UNITS_W.log(DAEMON_UNIT)}"
+            time.sleep(0.2)
+    TARGET.update(port=W_PORT, host=f"127.0.0.1:{W_PORT}")
+    return _W["pid"]
+
+
+def w_stage(*, enabled=(), not_installed=()):
+    """The real tasks' state for one case: which start at login, and which are not installed
+    (a unit that cannot be changed). The daemon's supervisor runs on either way."""
+    w_managed()
+    for unit, kind in ((BALANCER_UNIT, "sleeper"), (DAEMON_UNIT, "daemon")):
+        w_task(unit, kind)                       # installed, not at login
+        if unit in enabled:
+            assert sc_.set_enabled(unit, True).ok
+        if unit in not_installed:
+            UNITS_W.unregister(unit)
+
+
+def w_states():
+    return {u: sc_.is_enabled(u).state for u in UNITS}
+
+
+def w_nothing_started_or_stopped():
+    """The switch never starts or stops a unit: the daemon's unit runs the process it ran,
+    its supervisor was asked nothing, and the balancer's unit was never started."""
+    assert UNITS_W.main_pid(DAEMON_UNIT) == _W["pid"], UNITS_W.notes(DAEMON_UNIT)
+    assert UNITS_W.asked(DAEMON_UNIT) == [] and len(UNITS_W.started(DAEMON_UNIT)) == 1, \
+        UNITS_W.notes(DAEMON_UNIT)
+    assert not UNITS_W.active(BALANCER_UNIT) and UNITS_W.started(BALANCER_UNIT) == [], \
+        UNITS_W.notes(BALANCER_UNIT)
+
+
+def t65w_the_route_is_a_guarded_post_and_a_refused_request_changes_nothing():
+    needs_tasks()
+    assert sp.ROUTES.get(AUTOSTART) == "POST", sp.ROUTES.get(AUTOSTART)
+    w_stage()
+    tok = token()
+    body = json.dumps({"enabled": True}).encode()
+    cases = {
+        "foreign Host": post(None, tok=tok, host="evil.example:1236", raw=body),
+        "foreign Origin": post(None, tok=tok, origin="http://evil.example", raw=body),
+        "X-Forwarded-For": post(None, tok=tok, raw=body,
+                                headers={"X-Forwarded-For": "127.0.0.1"}),
+        "cross-site": post(None, tok=tok, raw=body, headers={"Sec-Fetch-Site": "cross-site"}),
+        "no token": post(None, tok="", raw=body),
+        "wrong token": post(None, tok="x" + tok, raw=body),
+        "not JSON": post(None, tok=tok, ctype="text/plain", raw=body),
+    }
+    for label, (status, h, resp) in cases.items():
+        assert status in (403, 415), (label, status, resp[:300])
+        assert h.get("x-frame-options") == "DENY" and "error" in json.loads(resp), (label, h)
+    for bad in ({}, {"enabled": "yes"}, {"enabled": 1}, {"enabled": None}, [True]):
+        status, _h, resp = post(bad, tok=tok)
+        assert status == 400, (bad, status, resp[:300])
+    assert w_states() == {u: "disabled" for u in UNITS}, w_states()
+    w_nothing_started_or_stopped()
+
+
+def tm5w_home_shows_the_switch_and_a_round_trip_enables_then_disables_both_tasks():
+    needs_tasks()
+    w_stage()
+    before = home()
+    assert before["daemon"]["managed"] is True, before["daemon"]
+    a = before["autostart"]
+    assert a == {"available": True, "reason": None, "enabled": False,
+                 "units": [{"unit": BALANCER_UNIT, "state": "disabled"},
+                           {"unit": DAEMON_UNIT, "state": "disabled"}]}, a
+    status, _h, body = post({"enabled": True})
+    assert status == 200, (status, body[:300])
+    doc = json.loads(body)
+    assert doc["autostart"]["enabled"] is True and doc["autostart"]["available"], doc
+    assert [s["state"] for s in doc["autostart"]["units"]] == ["enabled", "enabled"], doc
+    assert w_states() == {u: "enabled" for u in UNITS}, w_states()
+    w_nothing_started_or_stopped()
+    status, _h, body = post({"enabled": False})
+    assert status == 200, (status, body[:300])
+    assert json.loads(body)["autostart"]["enabled"] is False
+    assert w_states() == {u: "disabled" for u in UNITS}, w_states()
+    w_nothing_started_or_stopped()
+    after = home()
+    assert after["boot_id"] == before["boot_id"], "the same daemon still answers"
+
+
+def tm5w_turning_on_when_one_task_is_already_enabled_enables_the_other():
+    needs_tasks()
+    w_stage(enabled=(BALANCER_UNIT,))
+    a = home()["autostart"]
+    assert a["enabled"] is False and a["available"], "on only when every unit is enabled"
+    status, _h, body = post({"enabled": True})
+    assert status == 200 and json.loads(body)["autostart"]["enabled"] is True, body[:300]
+    assert w_states() == {u: "enabled" for u in UNITS}, w_states()
+    w_nothing_started_or_stopped()
+
+
+def ec32w_a_failed_enable_shows_the_error_and_leaves_the_state_unchanged():
+    needs_tasks()
+    w_stage(not_installed=(DAEMON_UNIT,))
+    status, _h, body = post({"enabled": True})
+    assert status == 503, (status, body[:300])
+    msg = error(body)
+    assert "not installed" in msg and DAEMON_UNIT in msg and "as they were" in msg, msg
+    assert w_states() == {BALANCER_UNIT: "disabled", DAEMON_UNIT: "not-found"}, \
+        "the balancer was changed back"
+    a = home()["autostart"]
+    assert a["enabled"] is False and a["available"], a
+    w_nothing_started_or_stopped()
+
+
+def ec32w_a_failed_disable_changes_the_first_task_back_on():
+    needs_tasks()
+    w_stage(enabled=(BALANCER_UNIT,), not_installed=(DAEMON_UNIT,))
+    status, _h, body = post({"enabled": False})
+    assert status == 503 and "not installed" in error(body), (status, body[:300])
+    assert "as they were" in error(body), body[:300]
+    assert w_states() == {BALANCER_UNIT: "enabled", DAEMON_UNIT: "not-found"}, w_states()
+    w_nothing_started_or_stopped()
+
+
+def ec32w_a_unit_whose_state_was_not_read_changes_nothing():
+    needs_tasks()
+    w_stage(enabled=(BALANCER_UNIT,))
+    unread = sc_.at_login_of((sc_.Enabled(BALANCER_UNIT, "enabled", True),
+                              sc_.Enabled(DAEMON_UNIT, "", False, "the task was not read")))
+    for on in (True, False):
+        o = sc_.set_start_at_login(on, unread)
+        assert o.ok is False and "the task was not read" in o.message, o
+        assert "nothing was changed" in o.message, o
+        empty = sc_.set_start_at_login(on, sc_.at_login_of(()))
+        assert empty.ok is False and "nothing was changed" in empty.message, empty
+    assert w_states() == {BALANCER_UNIT: "enabled", DAEMON_UNIT: "disabled"}, w_states()
+
+
+def fr23w_a_daemon_its_unit_did_not_start_cannot_change_it():
+    needs_tasks()
+    w_stage()
+    TARGET.update(port=DAEMON.port, host=HOST)   # the app this process runs: no unit's
+    a = home()["autostart"]
+    assert a["available"] is False and a["reason"] == ds.AUTOSTART_UNMANAGED, a
+    assert "Task Scheduler task" in a["reason"], a
+    assert a["enabled"] is False, "the units' state is still shown"
+    assert [u["state"] for u in a["units"]] == ["disabled", "disabled"], a
+    status, _h, body = post({"enabled": True})
+    assert status == 409 and error(body) == ds.AUTOSTART_UNMANAGED, (status, body[:300])
+    assert w_states() == {u: "disabled" for u in UNITS}, w_states()
+
+
+def fr23w_units_that_cannot_be_read_cannot_be_changed():
+    needs_tasks()
+    w_stage()
+    TARGET.update(port=DAEMON.port, host=HOST)   # this process's app: its PATH is ours
+    path = os.environ["PATH"]
+    without = [d for d in path.split(os.pathsep)
+               if d and not os.path.isfile(os.path.join(d, "schtasks.exe"))]
+    tok = token()
+    os.environ["PATH"] = os.pathsep.join(without)
+    try:
+        assert shutil.which("schtasks.exe") is None, shutil.which("schtasks.exe")
+        a = home()["autostart"]
+        assert a["available"] is False and a["enabled"] is None, a
+        assert "schtasks.exe not found" in a["reason"], a
+        status, _h, body = post({"enabled": True}, tok=tok)
+        assert status == 409 and "schtasks.exe not found" in error(body), body[:300]
+    finally:
+        os.environ["PATH"] = path
+    assert w_states() == {u: "disabled" for u in UNITS}, w_states()
+
+
+def stop_everything():
+    DAEMON.stop()
+    BAL_SRV.shutdown()
+    shutil.rmtree(FAKE_DIR, True)
+    if UNITS_W:
+        UNITS_W.close()
+
+
 TESTS = [tm5_the_fake_is_the_systemctl_on_path,
          t65_the_route_is_a_guarded_post_and_a_refused_request_runs_nothing,
          tm5_home_shows_the_switch_and_a_round_trip_enables_then_disables_both_units,
@@ -417,7 +680,15 @@ TESTS = [tm5_the_fake_is_the_systemctl_on_path,
          ec32_a_unit_that_cannot_be_changed_back_is_named,
          ec32_a_unit_whose_state_was_not_read_changes_nothing,
          fr23_a_daemon_systemd_did_not_start_cannot_change_it,
-         fr23_units_that_cannot_be_read_cannot_be_changed]
+         fr23_units_that_cannot_be_read_cannot_be_changed,
+         t65w_the_route_is_a_guarded_post_and_a_refused_request_changes_nothing,
+         tm5w_home_shows_the_switch_and_a_round_trip_enables_then_disables_both_tasks,
+         tm5w_turning_on_when_one_task_is_already_enabled_enables_the_other,
+         ec32w_a_failed_enable_shows_the_error_and_leaves_the_state_unchanged,
+         ec32w_a_failed_disable_changes_the_first_task_back_on,
+         ec32w_a_unit_whose_state_was_not_read_changes_nothing,
+         fr23w_a_daemon_its_unit_did_not_start_cannot_change_it,
+         fr23w_units_that_cannot_be_read_cannot_be_changed]
 
 if __name__ == "__main__":
-    st.run(TESTS, cleanup=(DAEMON.stop, BAL_SRV.shutdown, lambda: shutil.rmtree(FAKE_DIR, True)))
+    fx.run(TESTS, cleanup=(stop_everything,))

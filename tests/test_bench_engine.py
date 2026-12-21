@@ -45,6 +45,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_fixture as fx  # noqa: E402
 from igorlm import bench_run as br  # noqa: E402
 from igorlm import bench_stage  # noqa: E402
+from igorlm.hostos import paths as hostpaths  # noqa: E402
 
 DIGEST_ANSWER = "The retry limit is 7, set as RETRY_LIMIT in notes.py."
 EVENT_TIMEOUT_S = 120
@@ -177,7 +178,8 @@ def tm3_the_real_server_answers_in_a_staged_worker_with_its_own_ledger_rows():
                          "done"], (kinds, events[-1])
         results = {e["id"]: e for e in events if e["event"] == "result"}
         loc = results["run-loc-1"]
-        notes = os.path.join(corpus, "sources", "notes.py")
+        # as an answer prints a path (hostpaths.shown: one spelling on both systems)
+        notes = hostpaths.shown(os.path.join(corpus, "sources", "notes.py"))
         assert re.search(re.escape(f"{notes}:") + r"\d+-8\b", loc["answer"]), loc["answer"]
         for tid, tool in (("run-loc-1", "locate"), ("run-dig-1", "digest"),
                           ("run-rad-1", "run_and_digest")):

@@ -49,7 +49,6 @@ import http.client
 import json
 import os
 import re
-import shlex
 import sys
 import tempfile
 import time
@@ -63,8 +62,10 @@ if __package__ in (None, ""):          # run as a file: make `igorlm` importable
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from igorlm import favicon  # noqa: E402
 from igorlm import service_control  # noqa: E402
+from igorlm.hostos import launchers as hostlaunchers  # noqa: E402
 from igorlm.hostos import net as hostnet  # noqa: E402
 from igorlm.hostos import procs as hostprocs  # noqa: E402
+from igorlm.hostos import services as hostservices  # noqa: E402
 from igorlm.release import layout  # noqa: E402
 
 PAGE = "/dashboard?checkout={checkout}#home"   # FR-24: the checkout, url-encoded
@@ -86,7 +87,7 @@ ERROR_PAGE_NAME = "launch-error.html"
 LOCK_NAME = "launch"           # statefile.state_lock adds ".lock"
 PREFIX = "igorlm open: "
 INSTALL_FIX = "igorlmctl install --force"             # a checkout's fix (and the fallback)
-RELEASE_FIX = "{installer} --refresh --force"   # a release's: <app>/current/install.sh, quoted
+RELEASE_FIX_ARGS = ("--refresh", "--force")     # a release's: <app>/current's installer with these
 
 START = "start"
 FOREIGN_UNIT = "foreign-unit"
@@ -197,14 +198,16 @@ def install_noun(repo: str) -> str:
 
 def install_fix(repo: str) -> str:
     """The command that makes the units serve the install at `repo` (FR-15): a release's
-    <app>/current/install.sh --refresh --force (the path shell-quoted), else INSTALL_FIX: for a
-    checkout, an unknown tree, or a release whose `current` does not resolve (EC-7: never
-    advice naming a missing file)."""
+    <app>/current/install.sh --refresh --force, the installer written as a person types it on
+    this system (hostlaunchers.typed: the path shell-quoted on Linux; install.cmd on Windows,
+    in the one spelling cmd and PowerShell both run), else INSTALL_FIX: for a checkout, an
+    unknown tree, or a release whose `current` does not resolve (EC-7: never advice naming a
+    missing file)."""
     app = layout.release_app_dir(repo) if _is_release(repo) else None
     current = os.path.join(app, layout.CURRENT) if app else None
     if current is None or not os.path.isdir(current):
         return INSTALL_FIX
-    return RELEASE_FIX.format(installer=shlex.quote(os.path.join(current, "install.sh")))
+    return hostlaunchers.typed(os.path.join(current, "install.sh"), *RELEASE_FIX_ARGS)
 
 
 def state_dir() -> str:
@@ -399,11 +402,24 @@ code,pre{{background:#2a2a2a}}}}</style></head>
 <p>The step that failed: <strong>{step}</strong></p>
 <pre>{detail}</pre>
 {notes}<p>To see why, run in a terminal:</p>
-<pre>journalctl --user -u igorlm -n 50 --no-pager
+<pre>{log}
 igorlmctl status</pre>
 <p>When it runs, the dashboard is at <a href="{url}">{url}</a>.</p>
 </body></html>
 """
+
+
+JOURNAL_COMMAND = "journalctl --user -u igorlm -n 50 --no-pager"
+LOGS_COMMAND = "igorlmctl logs"
+
+
+def log_command(manager: str | None) -> str:
+    """The terminal command the failure page gives for reading why the daemon did not start,
+    under the service manager `manager` (hostservices.manager()'s answer): systemd's journal
+    where the units are systemd's (the page's words since it exists), and `igorlmctl logs`
+    under any other, which has no journalctl: that verb shows the unit's own log there (on
+    Windows, the file its supervisor keeps). Pure."""
+    return JOURNAL_COMMAND if manager == hostservices.SYSTEMD else LOGS_COMMAND
 
 
 def _render_error_page(step: str, detail: str, url: str, notes: list[str]) -> str:
@@ -411,6 +427,7 @@ def _render_error_page(step: str, detail: str, url: str, notes: list[str]) -> st
     items = "".join(f"<li>{html.escape(n)}</li>" for n in notes)
     return ERROR_TEMPLATE.format(step=html.escape(step), detail=html.escape(detail),
                                  url=html.escape(url, quote=True), icon=favicon.link_tag(),
+                                 log=html.escape(log_command(hostservices.manager())),
                                  notes=f"<p>What the launcher saw:</p><ul>{items}</ul>\n"
                                  if notes else "")
 

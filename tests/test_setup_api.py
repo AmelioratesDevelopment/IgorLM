@@ -64,6 +64,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
+import setup_tables  # noqa: E402
 
 
 PRE_04, V04, SILENT = "older than 0.4", "0.4 or later", "silent"
@@ -127,6 +128,8 @@ class StandInLMStudio:
 
 
 FILES = st.stage("igorlm-setup-api-")
+if "USERPROFILE" in os.environ:        # Windows: `~` reads this; stage() moved HOME
+    os.environ["USERPROFILE"] = os.environ["HOME"]
 OLD = StandInLMStudio(PRE_04)
 ONE_OLD_ENGINE = st.toml_engine("local", OLD.base, "old-studio-model", budget=65536)
 FILES.write_toml(ONE_OLD_ENGINE)
@@ -155,6 +158,7 @@ from igorlm import briefing_log  # noqa: E402
 from igorlm import catalog_panel as cp  # noqa: E402
 from igorlm import model_select as ms  # noqa: E402
 from igorlm import server  # noqa: E402
+from igorlm import service_control  # noqa: E402
 from igorlm import settings_page as sp  # noqa: E402
 import settings_daemon as sd  # noqa: E402
 from igorlm import lmstudio  # noqa: E402
@@ -194,6 +198,16 @@ def setup_payload():
 
 def by_id(payload):
     return {c["id"]: c for c in payload["setup"]["checks"]}
+
+
+def every_fix(payload):
+    """The checks, by id, of the real daemon's checklist in `payload` (read just now), judged
+    again from the daemon Panel's own facts with every fix row shown (tests/setup_tables.py:
+    this system's own table may still hold drafts, which are never shown). What a case says
+    about a fix it says about these; statuses and details are the daemon's own, which
+    every_fix() asserts."""
+    result = setup_tables.every_fix(server._SETTINGS.panel, payload["setup"])
+    return {c["id"]: c for c in result["checks"]}
 
 
 # ---- T-S19 (payload half) -------------------------------------------------------------------
@@ -245,7 +259,10 @@ def tm_s2_ec_s13_a_pre_04_lm_studio_fails_s7_with_the_update_guidance():
     assert checks["S6"]["fix"] is None, "a server that answers is never offered a start"
     s7 = checks["S7"]
     assert s7["status"] == "fail" and "older than 0.4" in s7["detail"], s7
-    assert s7["fix"]["kind"] == "guide" and "Update LM Studio" in s7["fix"]["text"], s7["fix"]
+    fix = every_fix(payload)["S7"]["fix"]
+    assert fix["kind"] == "guide" and "Update LM Studio" in fix["text"], fix
+    assert s7["fix"] == (fix if setup_tables.shows(payload["setup"], "S7") else None), \
+        "this system's own S7 row, or nothing where that row is still a draft"
     assert s7["blocking"] is True and payload["setup"]["ready"] is False
 
 
@@ -309,10 +326,12 @@ class Engines:
 
 def view_only_checklist():
     """(result, checks by id, facts) from a fresh Panel given `applies` False, whose runner is
-    the real FR-S9 refusal (it never calls the None it wraps). Nothing is written."""
+    the real FR-S9 refusal (it never calls the None it wraps). Nothing is written. The
+    result is the Panel's own checklist judged with every fix row shown
+    (tests/setup_tables.py), so what a case says about a fix holds on either system."""
     panel = cp.Panel(sf.gated_runner(None, lambda: False), lambda: False)
     facts = panel.facts()
-    result = panel.checklist(write=False)
+    result = setup_tables.every_fix(panel, panel.checklist(write=False))
     return result, {c["id"]: c for c in result["checks"]}, facts
 
 
@@ -596,13 +615,23 @@ def ec_s7_the_route_refuses_start_with_the_opt_out_text():
         assert os.environ["IGORLM_LMSTUDIO_AUTOSTART"] == "0", "the suite's opt-out"
         status, payload = post_act({"action": "A1", "fingerprint": ZERO_FP})
         want = lmstudio.plan_detail("refuse:disabled", {}, 0, _LMS_HOME)
-        assert status == 409 and payload["outcome"]["why"] == "disabled", payload
-        assert payload["outcome"]["detail"] == want, payload["outcome"]
         s6 = by_id(payload)["S6"]
-        fix = s6["fix"]
-        assert s6["status"] == "fail" and fix["action"] == "A1", s6
+        assert status == 409 and s6["status"] == "fail", (status, s6)
+        # The start action as the checklist shows it: disabled, with the opt-out's text.
+        fix = every_fix(payload)["S6"]["fix"]
+        assert fix["action"] == "A1", fix
         assert fix["enabled"] is False and fix["reason"] == want, fix
         assert fix["will_run"] and fix["undo"] and len(fix["fingerprint"]) == 64, fix
+        if setup_tables.shows(payload["setup"], "S6"):
+            assert s6["fix"] == fix, "the daemon's own checklist shows it so"
+            assert payload["outcome"]["why"] == "disabled", payload
+            assert payload["outcome"]["detail"] == want, payload["outcome"]
+        else:
+            # This system's S6 row is still a draft (setup_fixes): the daemon shows no start
+            # action at all, so the POST is refused one step earlier, and nothing can run.
+            assert s6["fix"] is None, s6
+            assert payload["outcome"]["why"] == "not-offered", payload
+        assert actions_journal()[-1]["outcome"] == f"refused:{payload['outcome']['why']}"
         assert launch_state_absent(), "the opt-out holds: nothing was launched"
 
 
@@ -615,6 +644,10 @@ def tm_s3_the_handler_runs_start_through_the_launcher_port_once():
         stub = LauncherStub()
         ports = sa.Ports(ensure_lmstudio=stub, lms=None, applies=server._lmstudio_applies_here,
                          state_dir=briefing_log.state_dir)
+        # The handler asks its Panel for the fresh checklist: with every fix row shown
+        # (tests/setup_tables.py), so the start action is confirmed through the real runner
+        # on a system whose own S6 row is still a draft.
+        panel = setup_tables.EveryFix(panel)
         settings = sp.Settings(runner, panel, actions=ports)
         os.environ.pop("IGORLM_LMSTUDIO_AUTOSTART")    # this handler's launcher is the stub
         try:
@@ -628,7 +661,8 @@ def _tm_s3_handler_cases(panel, settings, stub, runner):
     """The TM-S3 handler test's body, with the opt-out lifted and the stub as launcher."""
     fix = {c["id"]: c for c in panel.fresh_checklist(write=False)["checks"]}["S6"]["fix"]
     assert fix["action"] == "A1" and fix["enabled"] is True, fix
-    assert "systemd-run --user" in fix["will_run"], fix
+    assert service_control.transient_text(lmstudio.UNIT) in fix["will_run"], \
+        f"the service manager's words for the run: {fix}"
     status, payload = settings.act({"action": "A1", "fingerprint": ZERO_FP})
     assert status == 409 and payload["outcome"]["why"] == "stale" and stub.calls == 0
     status, payload = settings.act({"action": "A1", "fingerprint": fix["fingerprint"]})
