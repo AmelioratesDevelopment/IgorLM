@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from typing import IO, Any, Literal
 
 from igorlm import scan_cadence
+from igorlm.hostos import procs as hostprocs
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 THREAD_NAME = "history-scan"
@@ -180,12 +181,23 @@ def run_child(limit_s: float, cwd: str = REPO, env: Mapping[str, str] | None = N
             started(None)
 
 
+def _kill(child: subprocess.Popen[str]) -> None:
+    """Stop the scan child now, through the host layer, so that its return code says "killed"
+    on both systems (hostprocs.killed): Popen.kill() leaves exit code 1 on Windows, which is
+    also what a scan that failed exits with. A child that has just exited is left alone."""
+    if child.poll() is None:
+        try:
+            hostprocs.kill(child.pid)
+        except OSError:                             # it has just exited
+            pass
+
+
 def _wait(proc: subprocess.Popen[str], limit_s: float) -> RunResult:
     with proc:
         try:
             out, err = proc.communicate(timeout=limit_s)
         except subprocess.TimeoutExpired:
-            proc.kill()
+            _kill(proc)
             proc.communicate()
             return RunResult(TIMEOUT, f"{JOURNAL_PREFIX} FAILED: killed after its "
                                       f"{limit_s:g} s limit", proc.pid, proc.returncode)
@@ -269,10 +281,7 @@ class Scheduler:
         with self._lock:
             child = self._child
         if child is not None:
-            try:
-                child.kill()
-            except OSError:                         # it has just exited
-                pass
+            _kill(child)
         thread = self._thread
         if thread is not None:
             thread.join(timeout)
@@ -299,7 +308,7 @@ class Scheduler:
         with self._lock:
             self._child = child
             if child is not None and self._stop.is_set():
-                child.kill()                        # stop() ran just before this child started
+                _kill(child)                        # stop() ran just before this child started
 
     def _check(self) -> RunResult:
         try:
@@ -424,10 +433,7 @@ class OnDemand:
             self._stopped = True
             child, thread = self._child, self._thread
         if child is not None:
-            try:
-                child.kill()
-            except OSError:                         # it has just exited
-                pass
+            _kill(child)
         if thread is not None:
             thread.join(timeout)
 
@@ -435,7 +441,7 @@ class OnDemand:
         with self._lock:
             self._child = child
             if child is not None and self._stopped:
-                child.kill()                        # stop() ran just before this child started
+                _kill(child)                        # stop() ran just before this child started
 
     def _run(self) -> None:
         try:

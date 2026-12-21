@@ -38,10 +38,12 @@ import tempfile
 import threading
 import time
 
-import fcntl
-
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import bench_fixture  # noqa: E402  home_vars: every variable that names the home here
+import file_trouble  # noqa: E402  a directory that refuses new files, on both systems
+import system_python  # noqa: E402  the system's Python, as igorlmctl runs this script
 _ENV_DIR = tempfile.mkdtemp(prefix="eff-test-env-")
 os.environ["IGORLM_CLAUDE_SETTINGS"] = os.path.join(_ENV_DIR, "absent-settings.json")
 for _var in ("IGORLM_EFF_INDEX", "IGORLM_USAGE_INDEX", "IGORLM_EVIDENCE_HOLDOUT_END"):
@@ -52,6 +54,9 @@ from igorlm import eff_events as ev
 from igorlm import effectiveness as eff
 from igorlm import statefile as sf
 from igorlm import transcripts as tx
+from igorlm.hostos import files as hostfiles
+from igorlm.hostos import launchers as hostlaunchers
+from igorlm.hostos import locks as hostlocks
 
 MS = "mcp__igorlm__"
 EFF_SCRIPT = os.path.join(ROOT, "igorlm", "effectiveness.py")
@@ -105,9 +110,15 @@ class Tx:
 
 def write_rows(path, rows, mode="w"):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, mode) as f:
+    with open(path, mode, encoding="utf-8", newline="\n") as f:     # Claude Code's own bytes
         f.write("".join(json.dumps(r) + "\n" for r in rows))
     return path
+
+
+def private(path):
+    """Whether `path` is the user's alone, where a mode is what says so (hostfiles: Windows
+    keeps a state file private by its place under the profile, not by a mode)."""
+    return not hostfiles.MODES_ENFORCED or stat.S_IMODE(os.stat(path).st_mode) == 0o600
 
 
 def age(path, seconds):
@@ -194,15 +205,15 @@ def t35_chunked_scans_equal_one_pass():
         cuts = [1, 5, 9, len(lines)]                  # 1: a tool_use without its result
         done = 0
         for k, cut in enumerate(cuts):
-            with open(path, "a") as f:
+            with open(path, "a", encoding="utf-8", newline="\n") as f:
                 f.write("".join(lines[done:cut]))
                 if cut < len(lines):                  # a trailing partial line
                     f.write(lines[cut][:25])
             report(d, settle_s=10 ** 9)
             done = cut
             if cut < len(lines):                      # drop the partial line again
-                with open(path, "r+") as f:
-                    f.truncate(sum(len(x) for x in lines[:cut]))
+                with open(path, "rb+") as f:
+                    f.truncate(sum(len(x.encode()) for x in lines[:cut]))
         assert load_index(d)["days"] == {}, "nothing settles while the file is active"
         last = report(d)
         assert load_index(d)["days"] == one_days, "chunked != one pass"
@@ -378,7 +389,7 @@ def t39_a_corrupt_or_old_schema_index_is_kept_aside_and_rebuilt():
         data = report(d)
         assert any("upgraded from schema 0" in w for w in data["index"]["warnings"])
         assert os.path.exists(idx + ".v0.bak") and calls_of(data) == 1
-        assert stat.S_IMODE(os.stat(idx + ".v0.bak").st_mode) == 0o600
+        assert private(idx + ".v0.bak")
 
 
 def t39b_concurrent_scanners_equal_one_scan():
@@ -390,8 +401,8 @@ def t39b_concurrent_scanners_equal_one_scan():
         more.digest("/w/b.c", "b")
         write_rows(os.path.join(root, "p", "c.jsonl"), more.rows, mode="a")
         before = read_bytes(idx)
-        with open(idx + ".lock", "a") as held:
-            fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+        with open(idx + ".lock", "a", encoding="utf-8") as held:
+            hostlocks.acquire(held.fileno())              # the lock a running scan holds
             _, info = eff.update_index(roots=[root], index_path=idx, ledger_path=led,
                                        settle_s=0, lock_timeout=0.2)
         assert read_bytes(idx) == before and any("lock" in w for w in info["warnings"])
@@ -420,11 +431,12 @@ def t39c_a_read_only_state_dir_reports_from_memory():
         more = Tx("late")
         more.digest("/w/b.c", "b")
         write_rows(path, more.rows, mode="a")
-        os.chmod(state, 0o555)
-        try:
+        with file_trouble.refusing(state) as refused:
+            if not refused:
+                print("  SKIP t39c: this user (root) writes into a directory that refuses "
+                      "files; the case runs for every other user")
+                return
             data = report(d)
-        finally:
-            os.chmod(state, 0o755)
         assert any("not saved" in w for w in data["index"]["warnings"]), data["index"]
         assert calls_of(data) == 2, "figures come from this run's in-memory index"
 
@@ -456,12 +468,12 @@ def t41_the_saved_index_holds_no_text_and_is_private():
         late.digest("/w/secret_dir/b.c", "b")
         write_rows(os.path.join(paths(d)[0], "proj", "s.jsonl"), late.rows, mode="a")
         report(d)                                     # a second save: the .bak exists
-        assert stat.S_IMODE(os.stat(paths(d)[1] + ".bak").st_mode) == 0o600
-        with open(paths(d)[1]) as f:
+        assert private(paths(d)[1] + ".bak")
+        with open(paths(d)[1], encoding="utf-8") as f:
             raw = f.read()
         for s in secret + ("zebra", "secret_dir", "ANSWER_TEXT"):
             assert s not in raw, f"{s!r} persisted"
-        assert stat.S_IMODE(os.stat(paths(d)[1]).st_mode) == 0o600
+        assert private(paths(d)[1])
 
 
 def t42_report_shape_windows_and_unknown_days():
@@ -488,15 +500,17 @@ def cli_env(d):
     root, idx, led = paths(d)
     home = os.path.join(d, "home")
     os.makedirs(home, exist_ok=True)
-    return dict(os.environ, IGORLM_CLAUDE_PROJECTS=root, IGORLM_EFF_INDEX=idx,
-                IGORLM_LEDGER=led, IGORLM_EFF_SETTLE_S="0", HOME=home,
-                IGORLM_USAGE_INDEX=os.path.join(d, "usage.json"))
+    env = dict(os.environ, IGORLM_CLAUDE_PROJECTS=root, IGORLM_EFF_INDEX=idx,
+               IGORLM_LEDGER=led, IGORLM_EFF_SETTLE_S="0",
+               IGORLM_USAGE_INDEX=os.path.join(d, "usage.json"), **bench_fixture.home_vars(home))
+    return hostlaunchers.python_utf8(env)            # UTF-8 output, as igorlmctl starts it
 
 
 def run_cli(d, *args):
-    py = "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else "python3"
-    return subprocess.run([py, EFF_SCRIPT, *args], env=cli_env(d), capture_output=True,
-                          text=True, timeout=120, cwd=d)
+    """The script on the system's Python (python3 | python: tests/system_python.py), the
+    interpreter `igorlmctl effectiveness` runs it on."""
+    return subprocess.run([system_python.exe(), EFF_SCRIPT, *args], env=cli_env(d),
+                          capture_output=True, text=True, encoding="utf-8", timeout=120, cwd=d)
 
 
 def t43_the_json_cli_runs_as_a_script_on_system_python():
@@ -609,7 +623,7 @@ def rich_tree(d, project="p1"):
 
 def t46_views_fit_the_width_escape_and_add_no_hues():
     with tempfile.TemporaryDirectory() as d:
-        rich_tree(d, project="p<b>x")
+        rich_tree(d, project="p&b;x")      # a directory name both systems allow (no `<`)
         data = report(d, days=30)
         for colour in (False, True):
             lines = eff.terminal_lines(data, width=100, colour=colour)
@@ -620,9 +634,9 @@ def t46_views_fit_the_width_escape_and_add_no_hues():
             # feature_offset_gaps_phase5.
             assert any("answer value" in x for x in plain) and len(lines) <= 27, plain
         html = eff.html_section(data)
-        for bad in ("http://", "https://", "//cdn", "<script", "<b>x"):
+        for bad in ("http://", "https://", "//cdn", "<script", "p&b;x"):
             assert bad not in html, f"found {bad!r}"
-        assert "p&lt;b&gt;x" in html and "<table" in html and "Effectiveness" in html
+        assert "p&amp;b;x" in html and "<table" in html and "Effectiveness" in html
         assert not eff.HEX_RE.findall(html), "colours come from the cost report's CSS roles"
         quiet = eff.report_data(days=30, roots=[paths(d)[0]], index_path=os.path.join(d, "x.json"))
         line = eff.terminal_lines(quiet)
@@ -718,8 +732,8 @@ def t39d_a_busy_index_gives_the_cost_path_its_saved_figures_fast():
         small_tree(d)
         report(d)
         root, idx, led = paths(d)
-        with open(idx + ".lock", "a") as held:
-            fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+        with open(idx + ".lock", "a", encoding="utf-8") as held:
+            hostlocks.acquire(held.fileno())              # the lock a running scan holds
             t0 = time.monotonic()
             data = eff.report_data(days=None, roots=[root], index_path=idx, ledger_path=led)
             elapsed = time.monotonic() - t0
@@ -732,14 +746,17 @@ def t39d_a_busy_index_gives_the_cost_path_its_saved_figures_fast():
 def t42b_one_rule_for_the_effectiveness_index_path():
     saved = {k: os.environ.pop(k, None) for k in ("IGORLM_EFF_INDEX", "IGORLM_USAGE_INDEX")}
     try:
-        assert eff.index_path_for("/x/e.json", "/u/usage.json") == "/x/e.json"
-        os.environ["IGORLM_EFF_INDEX"] = "/env/e.json"
-        assert eff.index_path_for(None, "/u/usage.json") == "/u/" + eff.INDEX_NAME, \
+        top = os.path.abspath(os.sep)                    # `/` | the current drive's root
+        x, u, env, v = (os.path.join(top, name) for name in ("x", "u", "env", "v"))
+        given, usage = os.path.join(x, "e.json"), os.path.join(u, "usage.json")
+        assert eff.index_path_for(given, usage) == given
+        os.environ["IGORLM_EFF_INDEX"] = os.path.join(env, "e.json")
+        assert eff.index_path_for(None, usage) == os.path.join(u, eff.INDEX_NAME), \
             "an explicit usage index wins: a cost run on temp state stays on temp state"
-        assert eff.index_path_for(None, None) == "/env/e.json"
+        assert eff.index_path_for(None, None) == os.path.join(env, "e.json")
         del os.environ["IGORLM_EFF_INDEX"]
-        os.environ["IGORLM_USAGE_INDEX"] = "/v/usage.json"
-        assert eff.index_path_for(None, None) == "/v/" + eff.INDEX_NAME, \
+        os.environ["IGORLM_USAGE_INDEX"] = os.path.join(v, "usage.json")
+        assert eff.index_path_for(None, None) == os.path.join(v, eff.INDEX_NAME), \
             "the CLI and the scan follow IGORLM_USAGE_INDEX like the cost path"
     finally:
         for k, v in saved.items():
@@ -773,9 +790,11 @@ def t43c_the_cli_runs_get_a_scratch_home():
     """bug_install_check_reads_live_host Task 2.2 (owner decision D-6): run_cli gives the
     script a HOME inside the test's own directory, never the home of whoever started the suite."""
     with tempfile.TemporaryDirectory() as d:
-        home = cli_env(d)["HOME"]
-        assert home != os.environ.get("HOME"), home
-        assert os.path.isdir(home) and home.startswith(d + os.sep), home
+        env = cli_env(d)
+        for var in bench_fixture.home_vars(""):          # HOME, and USERPROFILE where it is
+            home = env[var]
+            assert home != os.environ.get(var), (var, home)
+            assert os.path.isdir(home) and home.startswith(d + os.sep), (var, home)
 
 
 def t43b_the_cli_rejects_bad_arguments_and_honours_no_color():
@@ -2085,6 +2104,89 @@ def fab_04_the_window_comes_from_the_footers_own_stamp_and_bounds_the_arms():
         assert "stamp unreadable" in eff.footer_ab_summary(f)
 
 
+# --- a transcript in this system's own spellings (what Windows adds) ------------------------
+def _taken_for(path):
+    """The spellings THIS system's file system takes for the real path `path`: its own, and
+    on Windows also `/` separators, another letter case and a lower-case drive (the case VS
+    Code starts Claude Code with). On Linux only the first."""
+    cands = (path, path.replace(os.sep, "/"), path.swapcase(), path[:1].lower() + path[1:])
+    return [p for p in dict.fromkeys(cands) if os.path.exists(p) and os.path.samefile(p, path)]
+
+
+def tw20_the_project_dir_rule_and_its_display_name():
+    """T-W20: Claude Code names a project's transcript directory after the project's path,
+    with every character that is no ASCII letter or digit turned into `-`. The names under a
+    real ~/.claude/projects on both systems follow it (`-home-me-proj` on Linux;
+    `C--Users-me-proj` and, for a session VS Code started, `c--Projects-x` on Windows). The
+    report shows a project under the home directory without the home's prefix, whatever
+    letter case the system that ignores case recorded the home in."""
+    assert eff.project_dir("/home/me/my_proj.v2") == "-home-me-my-proj-v2"
+    assert eff.project_dir("C:\\Users\\me\\My Proj") == "C--Users-me-My-Proj"
+    assert eff.project_dir("c:\\Projects\\IgorLM") == "c--Projects-IgorLM"
+    assert eff.project_dir("C:/Users/me/proj") == "C--Users-me-proj"
+    home = os.path.expanduser("~")
+    for spelled in _taken_for(home):
+        under = eff.project_dir(os.path.join(spelled, "work", "proj"))
+        assert eff.project_display(under) == "work-proj", (spelled, under)
+    assert eff.project_display(eff.project_dir(home)) == eff.project_dir(home), "the home itself"
+    elsewhere = eff.project_dir(os.path.join(os.path.dirname(home) or home, "zz-other", "proj"))
+    assert eff.project_display(elsewhere) == elsewhere, "not under the home: shown whole"
+    assert eff.project_display("p1") == "p1"
+
+
+def tw21_a_session_recorded_in_this_systems_spellings_is_measured_end_to_end():
+    """T-W21: the report's own question, on a transcript as Claude Code writes it here. The
+    session's working directory, the digest's path, the Read that follows, a Bash view and a
+    PowerShell view each spell the same real file another way this system takes for it (on
+    Windows: backslashes, `/`, a lower-case drive, another letter case, Git Bash's `/c/...`).
+    The scan finds the transcript in the directory Claude Code names after the project,
+    counts every one of those follow-ups as a re-read of the answered file, and shows the
+    project by its name."""
+    import gate_stubs                                  # bash_spelling: Git Bash's drive form
+    with tempfile.TemporaryDirectory() as d:
+        d = os.path.realpath(d)
+        proj = os.path.join(d, "work", "My.Proj_1")
+        path = os.path.join(proj, "Src", "Main.c")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write("int main(void) { return 0; }\n")
+        ways = _taken_for(path)
+        follow_ups = [lambda t, p: t.read(p), lambda t, p: t.bash(f"cat {p.replace(os.sep, '/')}"),
+                      lambda t, p: t.bash(f'sed -n "1,9p" "{p}"'),
+                      lambda t, p: t.bash(f"head -5 {gate_stubs.bash_spelling(path)}"),
+                      lambda t, p: t.use("PowerShell", {"command": f"Get-Content {p}"})]
+        n = 0
+        for cwd in _taken_for(proj):
+            for asked in ways:
+                for spelled in ways:
+                    for follow in follow_ups:
+                        t = Tx(f"w{n}", cwd=cwd)
+                        t.digest(asked, "Main.c:1 defines main")
+                        follow(t, spelled)
+                        write_rows(os.path.join(paths(d)[0], eff.project_dir(cwd),
+                                                f"s{n}.jsonl"), t.rows)
+                        n += 1
+        t = Tx("other", cwd=proj)                      # the control: another file is no re-read
+        t.digest(path, "Main.c:1 defines main")
+        t.read(os.path.join(proj, "Src", "Other.c"))
+        write_rows(os.path.join(paths(d)[0], eff.project_dir(proj), "other.jsonl"), t.rows)
+        data = report(d)
+        row = data["per_tool"]["digest"]
+        assert (row["calls"], row["ok"]) == (n + 1, n + 1), row
+        assert row["rr_k"] == round(100.0 * n / (n + 1), 2), (n, row["rr_k"])
+        assert row["acted_directly"] == round(100.0 / (n + 1), 2), row
+        assert data["index"]["status"] == "ok" and not data["index"]["warnings"], data["index"]
+        shown = {name: v["calls"] for name, v in data["breakdowns"]["project"].items()}
+        assert sum(shown.values()) == n + 1, shown
+        # A file system that ignores case keeps ONE directory for the names that differ only
+        # in case (the first one made), so the names are compared as that system compares.
+        named = {eff.project_display(eff.project_dir(cwd)).lower() for cwd in _taken_for(proj)}
+        assert {name.lower() for name in shown} == named and len(shown) == len(named), shown
+        assert all(name.lower().endswith("work-my-proj-1") for name in shown), shown
+        idx = load_index(d)
+        assert not idx["stats"].get("unclassifiable"), idx["stats"]
+
+
 TESTS = [band_01_reads_by_span_band_and_edited_later_are_in_the_gate_retune_block,
          band_02_an_empty_ledger_renders_every_block_and_says_so,
          fab_01_exposures_go_to_the_preceding_footers_arm_and_off_rows_count_for_neither,
@@ -2150,7 +2252,9 @@ TESTS = [band_01_reads_by_span_band_and_edited_later_are_in_the_gate_retune_bloc
          rt04_an_error_status_shows_the_real_error_not_the_build_hint,
          t01_the_isolation_helper_skips_counts_and_keeps_the_first_signature,
          tm01_a_block_whose_summary_raises_is_skipped_counted_and_shown,
-         rt06_html_section_is_the_join_of_its_named_parts_and_unchanged]
+         rt06_html_section_is_the_join_of_its_named_parts_and_unchanged,
+         tw20_the_project_dir_rule_and_its_display_name,
+         tw21_a_session_recorded_in_this_systems_spellings_is_measured_end_to_end]
 
 if __name__ == "__main__":
     failed = 0

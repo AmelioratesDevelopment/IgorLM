@@ -52,14 +52,19 @@ TWO = engine("local", budget=172032) + engine("remote", url="http://127.0.0.1:12
 TWO_ALL1 = engine("local", budget=172032) + engine("remote", url="http://127.0.0.1:1238",
                                                    budget=150016)
 
-os.environ.update({"HOME": HOME, "IGORLM_MODELS_FILE": MODELS, "IGORLM_MODE_FILE": MODE_FILE,
-                   "IGORLM_BACKENDS": _write(TWO_ALL1)})
+import bench_fixture                 # noqa: E402  beside this file; it imports no igorlm module
+# The home is named by HOME, and by USERPROFILE where the system has one (`~` reads that one
+# on Windows): both point at the throwaway directory.
+os.environ.update({**bench_fixture.home_vars(HOME), "IGORLM_MODELS_FILE": MODELS,
+                   "IGORLM_MODE_FILE": MODE_FILE, "IGORLM_BACKENDS": _write(TWO_ALL1)})
 os.environ.pop("IGORLM_MODE", None)
 sys.path.insert(0, ROOT)
+import file_trouble                  # noqa: E402  a file, a directory this user may not read
 from igorlm import backends          # noqa: E402  (after the environment above)
 from igorlm import balancer as bal   # noqa: E402
 from igorlm import routing_mode      # noqa: E402
 from igorlm import statefile         # noqa: E402
+from igorlm.hostos import paths as hostpaths     # noqa: E402  two spellings of one path
 
 assert routing_mode.STATE_FILE == MODE_FILE, "the mode file must be the throwaway one"
 
@@ -235,27 +240,24 @@ def t3_a_clash_or_an_unreadable_file_fails_closed_too():
             assert "same url and model" in eff.note, eff.note
     with state(pair, models=selection(ref("local"))):
         assert backends.effective().selection.get("fail_closed") is None
-    if os.geteuid() == 0:
-        print("  SKIPPED unreadable cases: root reads a mode-000 file")
-        return
+    # A file, then its whole directory, that this user may not read (tests/file_trouble.py:
+    # mode 000 on Linux, a deny entry on Windows).
     with state(TWO, raw=raw) as path:
-        os.chmod(path, 0)
-        try:
+        with file_trouble.unreadable(path) as refused:
+            if not refused:
+                print("  SKIPPED unreadable cases: root reads a file whatever its permissions")
+                return
             eff = assert_fail_closed(path, "unreadable file", "corrupt:unreadable")
             assert "unreadable" in eff.note, eff.note
-        finally:
-            os.chmod(path, 0o600)
     with state(TWO, raw=raw) as path:
         toml = os.environ["IGORLM_BACKENDS"]
         moved = os.path.join(SAFE, "closed-dir.toml")
         os.replace(toml, moved)                 # the TOML must stay readable, outside the dir
-        os.chmod(os.path.dirname(path), 0)
         try:
-            with env(IGORLM_BACKENDS=moved):
+            with file_trouble.unreadable(os.path.dirname(path)), env(IGORLM_BACKENDS=moved):
                 assert backends.selection_source() == "saved"
                 assert_fail_closed(path, "closed directory", "corrupt:unreadable")
         finally:
-            os.chmod(os.path.dirname(path), 0o700)
             os.replace(moved, toml)
 
 
@@ -364,7 +366,8 @@ def t3_explicit_backends_without_models_file_ignores_models_json():
         f.write(TWO)
     with open(default, "w") as f:
         json.dump(selection(ref("remote")), f)
-    assert backends.DEFAULT_PATH == toml, "backends read the throwaway HOME at import"
+    assert hostpaths.same(backends.DEFAULT_PATH, toml), \
+        "backends read the throwaway HOME at import"
     try:
         with env(IGORLM_MODELS_FILE=None, IGORLM_BACKENDS=toml):
             assert backends.models_path() is None
@@ -378,17 +381,25 @@ def t3_explicit_backends_without_models_file_ignores_models_json():
             assert backends.effective(other).source == "migrated"
             alias = os.path.join(HOME, ".config", "igorlm", "..", "igorlm", "backends.toml")
             for same in (toml, backends.DEFAULT_PATH, alias):
-                assert backends.models_path(same) == default, same
+                assert hostpaths.same(backends.models_path(same), default), same
                 eff = backends.effective(same)
                 assert eff.source == "saved" and names(eff.engines) == ["remote"], (same, eff)
             link = os.path.join(SAFE, "link-to-default.toml")
-            os.symlink(toml, link)
             try:
-                assert backends.models_path(link) == default, "a symlink to the default"
-            finally:
-                os.remove(link)
+                os.symlink(toml, link)
+            except OSError as e:
+                # Windows without the right to create symbolic links: no link to the default
+                # config can exist for this user. "However it is spelled" is covered by the
+                # alias above.
+                print(f"  SKIPPED the symlink spelling: this user may not create one ({e})")
+            else:
+                try:
+                    assert hostpaths.same(backends.models_path(link), default), \
+                        "a symlink to the default"
+                finally:
+                    os.remove(link)
         with env(IGORLM_MODELS_FILE=None, IGORLM_BACKENDS=None):
-            assert backends.models_path() == default
+            assert hostpaths.same(backends.models_path(), default)
             eff = backends.effective()
             assert eff.source == "saved" and names(eff.engines) == ["remote"], eff
     finally:

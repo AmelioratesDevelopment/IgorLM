@@ -38,8 +38,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
+import bench_fixture  # noqa: E402  home_vars: every variable that names the home here
 
 FILES = st.stage("igorlm-scan-api-")
+# stage() names the home by HOME; Python's `~` reads USERPROFILE on Windows, so that one is
+# pointed at the staged home too, before anything of igorlm's is imported.
+os.environ.update(bench_fixture.home_vars(os.environ["HOME"]))
 FILES.write_toml(st.toml_engine("local", st.closed_url(), "test-local-model"))
 _NOWHERE = os.path.join(tempfile.gettempdir(), "no-such-dir-igorlm-scan-api")
 os.environ.update({
@@ -121,7 +125,7 @@ def cadence_file():
 
 def read(path):
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8", newline="") as f:
             return f.read()
     except FileNotFoundError:
         return None
@@ -156,7 +160,7 @@ def stage_transcripts(files, rows=40, result_lines=20):
                           "message": {"content": [{"type": "tool_result", "tool_use_id": tid,
                                                    "content": "line\n" * result_lines}]}})
         path = os.path.join(proj, f"s{k:04d}.jsonl")
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write("".join(json.dumps(r) + "\n" for r in lines))
         os.utime(path, (t0 + 3600, t0 + 3600))
 

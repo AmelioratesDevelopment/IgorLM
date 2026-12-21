@@ -444,7 +444,10 @@ KILL_SITES = {("hostos/procs.py", "terminate"), ("hostos/procs.py", "kill"),
               ("bench_stage.py", "_stop_stage_processes"),
               # feature_igorlm_bench EC-C13: a lost session lease stops the bench CLI's own
               # run (SIGTERM to its own pid, which bench_cli._interruptible() catches)
-              ("bench_session_client.py", "_interrupt_main")}
+              ("bench_session_client.py", "_interrupt_main"),
+              # the history scan's own child, at its time limit and at stop(): through the host
+              # layer so that its return code says "killed" on Windows too (hostprocs.killed)
+              ("history_scan.py", "_kill")}
 
 
 SIGNAL_CALLS = {"kill", "killpg", "send_signal", "pthread_kill"}

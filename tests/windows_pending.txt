@@ -7,18 +7,4 @@
 # the mechanism around it are deleted.
 #
 # One suite name per line. Recorded 2026-12-19 against 0.10.0 plus the host layer.
-test_catalog   # three cases left: they spawn /usr/bin/python3 (t_09, t_09b, t_28)
-test_catalog_api
-test_catalog_jobs
-test_eff_classify
-test_eff_events
-test_effectiveness
-test_history_scan
-test_history_scan_api
-test_index_rebuild
-test_ledger_stats
-test_model_profiles
-test_model_selection
-test_scan_cadence
-test_tier_candidates
-test_transcripts
+test_catalog_api   # one case left: ec15 (the balancer's /status waits on a closed engine port)

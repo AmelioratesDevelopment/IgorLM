@@ -12,6 +12,7 @@ Run: python3 igorlm/ledger_stats.py --savings   (what `igorlmctl savings` prints
 """
 import collections
 import datetime as _dt
+import errno
 import json
 import math
 import os
@@ -39,11 +40,15 @@ def ledger_path(path=None):
 def read_rows(path):
     """Every parsed ledger row (a JSON object); blank and unparseable lines are skipped. A
     missing ledger is []; any other failure to read it (a directory, no permission) raises,
-    so a report shows the error instead of zeros."""
+    so a report shows the error instead of zeros. A directory is named as one on every
+    system (IsADirectoryError, Linux's own answer: opening one on Windows says "Permission
+    denied", which sends the reader after the wrong fault)."""
     if not os.path.lexists(path):
         return []
+    if os.path.isdir(path):
+        raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), path)
     rows = []
-    with open(path, errors="replace") as f:
+    with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             try:
                 r = json.loads(line) if line.strip() else None

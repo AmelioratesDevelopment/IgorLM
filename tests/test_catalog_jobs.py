@@ -8,7 +8,8 @@ port), T-28's catalog_jobs half (a stdlib import on system python3), T-30 (two R
 state directory; a read-only Runner), T-44 (the pure watcher, watch_verdict()), T-46 (the
 on_verified refresh into a real Settings over a real Panel), TM-1 (the download flow on the
 approved stand-in) and the edge cases EC-02, EC-03, EC-04, EC-05, EC-07, EC-11, EC-13, EC-21,
-EC-26, EC-27, EC-29, EC-30 and EC-31.
+EC-26, EC-27, EC-29, EC-30 and EC-31, and that a request to an LM Studio that is down (a
+closed loopback port) is refused at once on both systems.
 
 HERMETIC: `balancer_stage.stage()` points HOME (so the state directory) into a throwaway
 directory before anything is imported. IGORLM_LMS and IGORLM_NVIDIA_SMI name missing files,
@@ -50,8 +51,6 @@ import hashlib
 import json
 import os
 import shutil
-import stat
-import subprocess
 import sys
 import tempfile
 import threading
@@ -62,6 +61,8 @@ FIXTURES = os.path.join(ROOT, "tests", "fixtures")
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
+import file_trouble  # noqa: E402  a directory that refuses files, a file that cannot be read
+import system_python  # noqa: E402  the system's own Python, in a throwaway home
 from catalog_fakes import FakeLMStudio  # noqa: E402  TM-1's approved stand-in
 
 FILES = st.stage("igorlm-catalog-jobs-")
@@ -429,8 +430,11 @@ def t15_an_unwritable_state_dir_is_named_not_busy():
     s = Stage()
     locked = os.path.join(s.root, "locked")
     os.makedirs(locked)
-    os.chmod(locked, stat.S_IRUSR | stat.S_IXUSR)
-    try:
+    with file_trouble.refusing(locked) as refused:
+        if not refused:
+            print("   (this user is not refused by a directory's permissions (root): the "
+                  "case cannot be made here)")
+            return
         r = s.runner(statedir=lambda: os.path.join(locked, "state"))
         try:
             r.start(CHAT_ID)
@@ -439,8 +443,6 @@ def t15_an_unwritable_state_dir_is_named_not_busy():
             raise AssertionError("an unwritable directory is not Busy")
         except cj.Unwritable as e:
             assert "not writable" in str(e) and locked in str(e), str(e)
-    finally:
-        os.chmod(locked, stat.S_IRWXU)
 
 
 # ---- T-16: persistence and resume (closed port, no stand-in) ---------------------------------
@@ -581,7 +583,9 @@ def ec27_a_symlinked_pinned_file_is_hashed_through_the_link():
     assert finished(r)["state"] == cj.VERIFIED
     cache = s.cache()
     assert list(cache) == [s.path], "keyed by the models-folder path, never the realpath"
-    assert os.path.islink(s.path) and os.readlink(s.path) == target, "the link is untouched"
+    # (where it leads, not readlink's text: Windows spells that with a prefix of its own)
+    assert os.path.islink(s.path) and os.path.realpath(s.path) == os.path.realpath(target), \
+        "the link is untouched"
     got = catalog.state_of(s.entry, {"models_dir": s.models, "hash_cache": cache})
     assert got["state"] == catalog.VERIFIED, got
 
@@ -614,18 +618,16 @@ def ec21_a_models_folder_that_does_not_exist_yet_never_raises():
 
 
 def ec21_a_worker_exception_fails_internal_and_can_be_dismissed():
-    if os.geteuid() == 0:
-        print("   (root reads a mode-0 file: the real read failure is skipped)")
-        return
     s = Stage()
     path = s.write()
-    os.chmod(path, 0)                  # a real failure: the real sha256_file cannot open it
-    try:
+    with file_trouble.unreadable(path) as refused:   # a real failure: the real sha256_file
+        if not refused:                              # cannot open it
+            print("   (root reads a file whatever its permissions: the real read failure is "
+                  "skipped)")
+            return
         r = s.runner()
         r.start(CHAT_ID)
         job = finished(r)
-    finally:
-        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
     assert job["state"] == cj.FAILED and job["error"].startswith("internal: "), job
     assert "Permission denied" in job["error"], job["error"]
     r.dismiss()
@@ -866,15 +868,42 @@ def _capture_stderr(fn):
         return f.read()
 
 
+# ---- a request to an LM Studio that is down -------------------------------------------------
+REFUSAL_BUDGET_S = 0.5      # Windows takes two seconds over refusing a loopback connection
+
+
+def a_request_to_a_closed_loopback_port_is_refused_at_once():
+    """Every poll of an LM Studio that is down asks a loopback port nothing listens on. The
+    request ends in the refused connection's own error (URLError over ConnectionRefusedError,
+    an OSError, which every caller handles) within REFUSAL_BUDGET_S on Linux and on Windows:
+    the host layer's one answer to "is this local service down" (hostnet.loopback_down) is
+    asked first, and no connection is waited for. The gate port over that port says the API
+    is not answering, as promptly."""
+    import urllib.error
+    for method, path, body in (("GET", "/api/v1/models", None),
+                               ("POST", "/api/v1/models/download", {"model": "x"})):
+        t0 = time.monotonic()
+        try:
+            cj.http_json(method, st.closed_url() + path, body)
+            raise AssertionError("a closed port answered")
+        except urllib.error.URLError as e:
+            assert isinstance(e.reason, ConnectionRefusedError), repr(e)
+            assert "Connection refused" in str(e), str(e)
+        took = time.monotonic() - t0
+        assert took < REFUSAL_BUDGET_S, f"{method} took {took:.2f} s"
+    t0 = time.monotonic()
+    ok, reason = cj.lmstudio_gate(lambda: True)(st.closed_url())
+    assert ok is False and catalog.API_DOWN in reason, (ok, reason)
+    assert time.monotonic() - t0 < REFUSAL_BUDGET_S, time.monotonic() - t0
+
+
 # ---- T-28: stdlib import on system python3 ---------------------------------------------------
 def t28_catalog_jobs_imports_on_system_python():
     code = ("import sys; sys.path.insert(0, sys.argv[1]); import igorlm.catalog_jobs; "
             "bad = [m for m in ('starlette', 'anyio', 'mcp', 'uvicorn', 'httpx') "
             "if m in sys.modules]; print(bad); sys.exit(1 if bad else 0)")
     with tempfile.TemporaryDirectory() as home:
-        r = subprocess.run(["/usr/bin/python3", "-I", "-c", code, ROOT], cwd=ROOT,
-                           env={"PATH": "/usr/bin:/bin", "HOME": home}, capture_output=True,
-                           text=True, timeout=30)
+        r = system_python.run(["-I", "-c", code, ROOT], home)
     assert r.returncode == 0, (r.stdout, r.stderr)
 
 
@@ -1199,6 +1228,7 @@ TESTS = [t11_step_follows_every_arrow_of_the_state_machine,
          t44_no_verdict_follows_from_the_status_word_alone,
          t16_windows_start_at_resume_and_restart_after_a_gap,
          t46_on_verified_refreshes_the_last_checklist_and_the_summary_file,
+         a_request_to_a_closed_loopback_port_is_refused_at_once,
          t28_catalog_jobs_imports_on_system_python,
          tm1_download_progress_completion_verify_verified,
          tm1_already_downloaded_with_the_file_present_skips_to_verify,

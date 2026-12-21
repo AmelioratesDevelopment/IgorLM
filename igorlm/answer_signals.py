@@ -384,14 +384,17 @@ def citations(text, limit=CITED_LIMIT):
     return out
 
 
-def cited_lines(text, path):
+def cited_lines(text, path, name_flags=0):
     """Line numbers the answer cites for the file `path` (M2), from the whole answer.
 
     `<basename>:N` / `<basename>-N` cite that file directly; `line N`, `lines N-M`, `file: N`
-    and `(N-M)` cite whichever file is under discussion (the first number of a range)."""
+    and `(N-M)` cite whichever file is under discussion (the first number of a range).
+    `name_flags` are the `re` flags the basename is matched under: the caller's rule for how
+    this system compares file names (igorlm.hostos.spelling.NAME_FLAGS)."""
     text = strip_footer(text)
     base = re.escape(os.path.basename(path or ""))
-    nums = ({int(m.group(1)) for m in re.finditer(rf"{base}[:\-]{_LINE_NO}", text)}
+    nums = ({int(m.group(1))
+             for m in re.finditer(rf"{base}[:\-]{_LINE_NO}", text, name_flags)}
             if base else set())
     for rx in _LINE_PATTERNS:
         nums.update(int(m.group(1)) for m in rx.finditer(text))

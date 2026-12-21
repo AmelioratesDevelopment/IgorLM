@@ -26,11 +26,9 @@ Run: python3 tests/test_index_rebuild.py
 """
 import atexit
 import datetime as dt
-import fcntl
 import json
 import os
 import shutil
-import signal
 import stat
 import subprocess
 import sys
@@ -39,6 +37,9 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import bench_fixture  # noqa: E402  home_vars: every variable that names the home here
+import file_trouble  # noqa: E402  a directory that refuses new files, on both systems
 SAFE = tempfile.mkdtemp(prefix="igorlm-rebuild-test-")
 atexit.register(shutil.rmtree, SAFE, True)
 SETTINGS = os.path.join(SAFE, "settings.json")
@@ -51,6 +52,9 @@ from igorlm import cost  # noqa: E402
 from igorlm import effectiveness as eff  # noqa: E402
 from igorlm import performance as perf  # noqa: E402
 from igorlm import statefile as sf  # noqa: E402
+from igorlm.hostos import files as hostfiles  # noqa: E402
+from igorlm.hostos import locks as hostlocks  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
 
 TODAY = dt.date.today()
 PERF = os.path.join(ROOT, "igorlm", "performance.py")
@@ -58,7 +62,7 @@ PERF = os.path.join(ROOT, "igorlm", "performance.py")
 
 def retention(days):
     """Claude Code's cleanupPeriodDays for the next call (cost reads the file each time)."""
-    with open(SETTINGS, "w") as f:
+    with open(SETTINGS, "w", encoding="utf-8") as f:
         json.dump({"cleanupPeriodDays": days}, f)
 
 
@@ -106,7 +110,7 @@ class Tx:
 
 def write_rows(path, rows):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "a") as f:
+    with open(path, "a", encoding="utf-8", newline="\n") as f:      # Claude Code's own bytes
         f.write("".join(json.dumps(r) + "\n" for r in rows))
     return path
 
@@ -146,7 +150,7 @@ def rich_tree(root):
 
 
 def load(path):
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -331,7 +335,8 @@ def t06_one_pre_rebuild_backup_a_rebuilt_record_and_a_clean_reopen():
         eff_rebuild(root, e_idx, reason="code changed")
         assert raw(u_idx + ".pre-rebuild.bak") == old_u
         assert raw(e_idx + ".pre-rebuild.bak") == old_e
-        assert stat.S_IMODE(os.stat(e_idx + ".pre-rebuild.bak").st_mode) == eff.STATE_MODE
+        if hostfiles.MODES_ENFORCED:        # where a mode is what keeps a file private
+            assert stat.S_IMODE(os.stat(e_idx + ".pre-rebuild.bak").st_mode) == eff.STATE_MODE
         for path, spec, fp in ((u_idx, cost._INDEX_SPEC, cost.usage_fingerprint()),
                                (e_idx, eff._SPEC, eff.code_fingerprint())):
             rec = load(path)["rebuilt"]
@@ -424,9 +429,11 @@ def t09_the_fingerprint_is_stable_and_follows_every_byte():
     # classifies come from it, so a change there must rebuild the index.
     # pwsh_grammar.py: eff_events reads a PowerShell tool call with the gate's parser, so a
     # change to what that parser recognises changes what the index holds.
+    # spelling.py and shell.py (igorlm/hostos): the one text a summary keeps for a path, and
+    # the shell's spelling it is read from, decide which reads are the same file.
     assert names == {"transcripts.py", "effectiveness.py", "eff_classify.py", "eff_events.py",
                      "answer_signals.py", "briefing_log.py", "evidence.py", "gate_kinds.py",
-                     "pwsh_grammar.py"}, names
+                     "pwsh_grammar.py", "spelling.py", "shell.py"}, names
     assert all(os.path.isfile(p) for p in cost.USAGE_CODE + eff.CODE_FILES)
 
 
@@ -441,8 +448,8 @@ def ec01_a_held_lock_aborts_the_rebuild_and_touches_nothing():
         eff_update(root, e_idx)
         before = raw(u_idx), raw(e_idx)
         for path in (u_idx, e_idx):
-            with open(path + ".lock", "a") as held:
-                fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+            with open(path + ".lock", "a", encoding="utf-8") as held:
+                hostlocks.acquire(held.fileno())          # the lock a running scan holds
                 t0 = time.monotonic()
                 if path == u_idx:
                     out = usage_rebuild(root, path, lock_timeout=0.3)
@@ -468,7 +475,8 @@ def ec02_a_killed_rebuild_leaves_the_old_or_the_new_index_never_a_partial_one():
         u_idx, e_idx = os.path.join(state, "u.json"), os.path.join(state, "e.json")
         env = dict(os.environ, IGORLM_USAGE_INDEX=u_idx, IGORLM_EFF_INDEX=e_idx,
                    IGORLM_CLAUDE_PROJECTS=root, IGORLM_LEDGER=os.path.join(state, "l.jsonl"),
-                   IGORLM_PRICING=os.path.join(d, "absent.toml"), HOME=d)
+                   IGORLM_PRICING=os.path.join(d, "absent.toml"),
+                   **bench_fixture.home_vars(d))
         cost._scan_index([root], u_idx)
         eff_update(root, e_idx)
         old = {u_idx: raw(u_idx), e_idx: raw(e_idx)}
@@ -476,7 +484,11 @@ def ec02_a_killed_rebuild_leaves_the_old_or_the_new_index_never_a_partial_one():
             child = subprocess.Popen([sys.executable, PERF, "--full", "--json"], env=env,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             time.sleep(delay)
-            child.send_signal(signal.SIGKILL)
+            try:
+                if child.poll() is None:
+                    hostprocs.kill(child.pid)             # SIGKILL | TerminateProcess
+            except OSError:                               # it ended on its own just now
+                pass
             child.wait(timeout=30)
             for path, spec in ((u_idx, cost._INDEX_SPEC), (e_idx, eff._SPEC)):
                 state_ = sf.read_state(path, spec)
@@ -494,9 +506,6 @@ def ec02_a_killed_rebuild_leaves_the_old_or_the_new_index_never_a_partial_one():
 
 # ---- EC-03: a read-only state dir ------------------------------------------------------------
 def ec03_a_read_only_state_dir_is_not_saved_and_the_old_index_stays():
-    if os.geteuid() == 0:
-        print("  SKIP ec03: running as root, permissions are not enforced")
-        return
     retention(30)
     with tempfile.TemporaryDirectory() as d:
         root = os.path.join(d, "projects")
@@ -507,12 +516,13 @@ def ec03_a_read_only_state_dir_is_not_saved_and_the_old_index_stays():
         cost._scan_index([root], u_idx)
         eff_update(root, e_idx)
         before = raw(u_idx), raw(e_idx)
-        os.chmod(state, 0o500)
-        try:
+        with file_trouble.refusing(state) as refused:
+            if not refused:
+                print("  SKIP ec03: this user (root) writes into a directory that refuses "
+                      "files; the case runs for every other user")
+                return
             out = usage_rebuild(root, u_idx)
             _, info = eff_rebuild(root, e_idx)
-        finally:
-            os.chmod(state, 0o700)
         assert out["status"] == "not saved", out
         assert any("not saved" in w for w in out["warnings"]), out["warnings"]
         assert info["rebuild"] == "not saved" and info["status"] == "ok", info

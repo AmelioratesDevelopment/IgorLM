@@ -68,7 +68,6 @@ import hashlib
 import json
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 
@@ -76,11 +75,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 _SANDBOX = tempfile.mkdtemp(prefix="igorlm-tier-candidates-")
-os.environ["HOME"] = os.path.join(_SANDBOX, "home")
-os.makedirs(os.environ["HOME"])
+_HOME = os.path.join(_SANDBOX, "home")
+os.makedirs(_HOME)
 os.environ["IGORLM_BALANCER"] = "http://127.0.0.1:9/v1"     # never the user's balancer
 for _knob in ("IGORLM_VISION_PLACEMENT", "IGORLM_VISION_CTX", "IGORLM_CATALOG_FILE"):
     os.environ.pop(_knob, None)
+import system_python  # noqa: E402  the system's own Python, in a throwaway home
+os.environ.update(system_python.home_vars(_HOME))   # HOME, and USERPROFILE where `~` reads it
 import profile_fixtures as pf  # noqa: E402
 from igorlm import bench_session  # noqa: E402
 from igorlm import catalog  # noqa: E402
@@ -340,9 +341,9 @@ def c8_candidates_stay_behind_the_setting():
 
 # ---- C9 ---------------------------------------------------------------------------------------
 def _system_python_pins():
-    env = {"PATH": "/usr/bin:/bin", "HOME": os.environ["HOME"], "LC_ALL": "C.UTF-8"}
-    r = subprocess.run(["/usr/bin/python3", "-m", "igorlm.catalog", "installer-pins"],
-                       cwd=ROOT, env=env, capture_output=True, text=True, timeout=30)
+    """`installer-pins` on the system's own Python (tests/system_python.py), in this suite's
+    home."""
+    r = system_python.run(["-m", "igorlm.catalog", "installer-pins"], _HOME)
     assert r.returncode == 0, r.stderr
     return r.stdout
 

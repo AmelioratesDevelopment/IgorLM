@@ -43,18 +43,30 @@ An index built before this (schema unchanged, no new key) holds such a call as `
 igorlm/effectiveness.py's code fingerprint covers this file and the parser, so the next
 performance run rebuilds the index from the transcripts still on disk.
 
-Pure functions apart from `isfile`/`isdir`; stdlib only (`igorlmctl` runs it on the system
-python3).
+PATHS, on Linux and on Windows. A summary keeps every path as ONE text, whatever spelled it
+(igorlm/hostos/spelling.py, `recorded`): the path as it is on Linux; on Windows the system's
+comparison key written with `/` (`c:/dir/f.py`), so `C:\\dir\\f.py`, `C:/dir/f.py`, another
+letter case and Git Bash's `/c/dir/f.py` are one file to the classifier, whose rules ("lies
+under", "the answer cites this basename") stay plain text rules. What is compared with those
+texts is read the same way: the basenames kept from a grep's output are folded (`folded`), a
+word of a shell command is read in this system's spelling (`shell_word`), and a `file:line:`
+line of tool output by `listed_file`. A transcript is read on the kind of system that
+recorded it: a Linux transcript on Linux gives exactly the summaries it always gave.
+
+Pure functions apart from `isfile`/`isdir` (and, on Windows, shell_word's look for a
+relative backslash name); stdlib only (`igorlmctl` runs it on the system python3).
 """
 import datetime as dt
 import itertools
 import json
 import os
+import posixpath
 import re
 import shlex
 
 from igorlm import answer_signals as sig
 from igorlm import gate_kinds
+from igorlm.hostos import spelling
 
 MS_PREFIX = "mcp__igorlm__"
 BASH, POWERSHELL = "Bash", "PowerShell"
@@ -103,7 +115,7 @@ _RANGED_PIPE_RE = re.compile(r"\|\s*(head|tail|grep|sed|awk|wc|cut)\b")
 _BOUNDED_PIPE_RE = re.compile(r"\|\s*(head|tail|wc|sort|uniq|cut|awk|jq)\b")
 _COUNT_LIST_RE = re.compile(r"grep\s+(-\w*[lc]\w*\s)")
 _GITDIFF_RE = re.compile(r"git (diff|show)")
-_PATHISH_RE = re.compile(r"\S*/\S*")      # a reason's path-like words never reach the index
+_PATHISH_RE = re.compile(spelling.PATH_WORD)   # a reason's path-like words never reach the index
 REASON_CAP = 80
 _SED_RANGE_RE = re.compile(r"sed -n\s+['\"]?(\d+),(\d+)p")
 _HEAD_RE = re.compile(r"head -n?\s*(\d+)|head -(\d+)")
@@ -113,7 +125,10 @@ _Q_CITE = re.compile(r"(?i)(line numbers|line citations?|line cites?|file:line|\
                      r"citations?)")
 _Q_PARTS = re.compile(r"(?:^|\s|\()\(?([1-9a-h])\)")
 _BASENAME_WORD = re.compile(r"[\w.+\-]+\.[A-Za-z0-9]{1,6}\b")
-_GATE_TARGETS = (re.compile(r'paths: \["([^"]+)"'), re.compile(r"^(/\S+) is \d+ lines"))
+# The path a denial names: quoted in the call it suggests (JSON), or bare at the text's start.
+_GATE_QUOTED = re.compile(r'paths: \["([^"]+)"')
+_GATE_BARE = re.compile(rf"^({spelling.ABS_START}\S+) is \d+ lines")
+_DEVICES = "/dev/"            # the shell's own devices (`/dev/null`), on both systems
 # The gates' kinds and their needles: gate_kinds, the one vocabulary the gates print from
 # (feature_igorlm_share_boost A.8); every pre-2026-10-19 phrase is still in it.
 _GATE_KINDS = gate_kinds.KINDS
@@ -142,14 +157,12 @@ def is_globlike(path):
 
 
 def absp(path, cwd):
-    """Absolute, normalized form of `path` against `cwd`, `~` expanded. Globs are normalized
-    too (normpath leaves `*?[` alone), so `./src/*.c` covers `src/x.c` (deviation 13)."""
+    """The one text a summary keeps for `path` (spelling.recorded: module docstring): taken
+    from `cwd` when relative, normalized, `~` expanded. Globs are normalized too (`*?[` are
+    left alone), so `./src/*.c` covers `src/x.c` (deviation 13)."""
     if not isinstance(path, str) or not path:
         return None
-    path = os.path.expanduser(path.strip())
-    if not os.path.isabs(path):
-        path = os.path.join(cwd or "/", path)
-    return os.path.normpath(path)
+    return spelling.recorded(os.path.expanduser(path.strip()), cwd or "/")
 
 
 # --- Bash -----------------------------------------------------------------------------------
@@ -209,6 +222,7 @@ def _arg_path(arg, cwd):
         return None
     if "=" in arg and arg.startswith("--"):
         arg = arg.split("=", 1)[1]
+    arg = spelling.shell_word(arg, cwd)
     if PATHTOK.match(arg) and not arg.startswith("http"):
         return absp(arg, cwd)
     return None
@@ -244,14 +258,15 @@ def _cwd_target(here):
     """The target of a command given no path: its cwd, as a one-item list, when the row
     recorded one. A row with no cwd (the `api-request-blob` rows Claude Code writes since
     2026-10-16) has no knowable target, so the command has none, never [None]."""
-    return [here] if here else []
+    return [absp(here, None)] if here else []
 
 
 def _grep_targets(simple, pattern):
     """Path arguments other than one ending in /<pattern>; a recursive grep with none that
     does not read a pipe searches its cwd (when the row has one)."""
     program, argv, here, piped = simple
-    targets = [p for p in bash_paths(argv, here) if not (pattern and p.endswith("/" + pattern))]
+    tail = "/" + spelling.folded(pattern) if pattern else None
+    targets = [p for p in bash_paths(argv, here) if not (tail and p.endswith(tail))]
     if targets or piped or not _recursive(program, argv):
         return targets
     return _cwd_target(here)
@@ -266,11 +281,19 @@ def _grep_event(simple):
     return [targets, (pattern or "")[:PATTERN_CAP], any(os.path.isdir(t) for t in targets)]
 
 
+def _device(name, path):
+    """True when a redirect's target is one of the shell's devices: `/dev/...` as the command
+    names it (Git Bash has them on Windows too, where the recorded path is another text)."""
+    return path.startswith(_DEVICES) or (
+        name.startswith("/") and posixpath.normpath(name).startswith(_DEVICES))
+
+
 def _redirect_targets(segment, cwd):
     out = []
     for m in _REDIRECT_RE.finditer(segment):
-        p = absp(m.group(1).strip("'\""), cwd)
-        if p and not p.startswith("/dev/"):
+        name = m.group(1).strip("'\"")
+        p = absp(name, cwd)
+        if p and not _device(name, p):
             out.append(p)
     return out
 
@@ -437,13 +460,13 @@ def powershell_events(cmd, cwd):
         kind = type(fact).__name__
         if kind == "View":
             whole = fact.steps == [[(1, None)]]
-            found["read"].append([fact.path, not whole])
+            found["read"].append([spelling.recorded(fact.path), not whole])
             span = [1, BIG_LINE] if whole else _view_range(fact.steps)
             ranges += [span] if span else []
-        elif kind == "Dump" and fact.path not in [r[0] for r in found["read"]]:
-            found["read"].append([fact.path, True])
+        elif kind == "Dump" and spelling.recorded(fact.path) not in [r[0] for r in found["read"]]:
+            found["read"].append([spelling.recorded(fact.path), True])
         elif kind == "Sweep":
-            targets = [os.path.normpath(t) for t in fact.targets]
+            targets = [spelling.recorded(t) for t in fact.targets]
             found["grep"].append([targets, fact.pattern[:PATTERN_CAP],
                                   any(os.path.isdir(t) for t in targets)])
         elif kind == "tuple":
@@ -613,29 +636,42 @@ def gate_kind(text):
     return gate_kinds.gate_kind(text)
 
 
+def _unquoted(text):
+    """A path as the gate wrote it between double quotes (JSON: a backslash and a character
+    outside ASCII are escaped there), read back; the text itself when it is no JSON string."""
+    if "\\" not in text:
+        return text
+    try:
+        value = json.loads(f'"{text}"')
+    except ValueError:
+        return text
+    return value if isinstance(value, str) else text
+
+
 def gate_target(text):
-    """The path a denial names, normalized, or None."""
-    for rx in _GATE_TARGETS:
-        m = rx.search(text)
-        if m:
-            return os.path.normpath(m.group(1))
-    return None
+    """The path a denial names, as a summary keeps paths (absp), or None."""
+    m = _GATE_QUOTED.search(text)
+    if m:
+        return spelling.recorded(_unquoted(m.group(1)))
+    m = _GATE_BARE.search(text)
+    return spelling.recorded(m.group(1)) if m else None
 
 
 def _line_heads(text):
     for line in text.splitlines():
-        head = line.split(":", 1)[0].strip()
+        head = spelling.listed_file(line)
         if head and PATHTOK.match(head):
             yield head
 
 
 def grep_tokens(text):
     """Basenames a grep output names (M10), first seen first, at most GREP_TOKEN_CAP: the
-    file part of each `path:line:text` line, then basename-like words in the text."""
+    file part of each `path:line:text` line, then basename-like words in the text. Kept as
+    the classifier compares them with a recorded path's basename (spelling.folded)."""
     found = {}
     words = _BASENAME_WORD.findall(text[:GREP_TEXT_SCAN])
     for cand in itertools.chain(_line_heads(text), words):
-        base = os.path.basename(cand.rstrip("/"))
+        base = spelling.folded(os.path.basename(cand.rstrip("/")))
         if len(base) >= MIN_CITED_BASENAME and base not in found:
             found[base] = None
             if len(found) >= GREP_TOKEN_CAP:
