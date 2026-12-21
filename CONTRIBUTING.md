@@ -47,8 +47,8 @@ A security problem is not an issue: report it privately as [SECURITY.md](SECURIT
    Linux and on Windows: the pull request's checks run every suite on Ubuntu and on Windows,
    on Python 3.11 and 3.13. What differs between the systems (services, processes, paths,
    how a program is started) lives in `igorlm/hostos/`: a module outside it does not grow a
-   Windows branch of its own. `tests/windows_pending.txt` lists the suites that do not pass on
-   Windows yet: a suite on it is not run there, and one that starts to pass must come off it.
+   Windows branch of its own. There is no list of suites excused on one system: a suite
+   that fails on either fails the pull request.
 6. Keep the gate-side modules (the hooks Claude Code runs, listed in `tests/test_repo_layout.py`)
    to the Python standard library: they run on the system Python (`python3`; `python` on
    Windows), not the venv.

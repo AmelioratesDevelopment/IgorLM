@@ -1,9 +1,0 @@
-# Suites that do not pass on Windows yet (tests/run_all.py reads this on Windows only).
-#
-# IgorLM is one code base for Linux and Windows. Every suite NOT listed here must pass on
-# both, so a new feature's suite fails the Windows run until the feature works there.
-# This list only shrinks: python tests/run_all.py --pending exits 1 when a listed suite
-# passes, and that suite is then removed. An empty list means full parity, and this file and
-# the mechanism around it are deleted.
-#
-# One suite name per line. Recorded 2026-12-19 against 0.10.0 plus the host layer.

@@ -22,14 +22,11 @@ Every suite sees IGORLM_MODELS_FILE pointed at a file that never exists
 (feature_lmstudio_multi_engine FR-2, T-39), so no suite reads the user's own selection.
 
 Windows. IgorLM is one code base for Linux and Windows, and this runner is what holds it to
-that: on both systems every suite must pass. While the Windows port is under way,
-tests/windows_pending.txt lists the suites that do not pass there yet. On Windows a listed
-suite is not run and the verdict counts it ("N PENDING ON WINDOWS"); every other suite must
-pass, so a suite written for a new feature fails the run until the feature works on Windows.
-`--pending` runs only the listed suites and exits 1 when one of them passes, naming it: a
-suite that works is taken off the list, so the list can only shrink. A listed name that is
-no suite is a configuration error (exit 2). On Linux the list is never read. Suites run in
-Python's UTF-8 mode on Windows, as every IgorLM launcher there runs Python.
+that: on both systems every suite must pass, so a suite written for a new feature fails the
+run on a system where the feature does not work yet. There is no list of exceptions (while
+Windows support was being built there was one, tests/windows_pending.txt; it was emptied on
+2026-12-21 and removed with the code that read it). Suites run in Python's UTF-8 mode on
+Windows, as every IgorLM launcher there runs Python.
 
 Retry. A suite that fails is run once more (unless --no-retry). If the second run passes, the
 suite counts as passed, and the run says so three times, so that nobody takes it for fine: a
@@ -40,7 +37,6 @@ or a hosted machine; a suite that passes on retry again and again has a real fau
 be fixed, not ignored. A suite that fails both runs fails the run as before.
 """
 import argparse
-import concurrent.futures
 import os
 import platform
 import subprocess
@@ -82,9 +78,6 @@ VENV_ENV = "IGORLM_VENV"
 EXIT_PASSED, EXIT_FAILED, EXIT_INCOMPLETE = 0, 1, 2
 HOW_TO_GET_A_VENV = (f"set {VENV_ENV}=<venv dir>, or build one: "
                      "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt")
-PENDING_FILE = "windows_pending.txt"     # beside this file: suites not yet passing on Windows
-PENDING_TIMEOUT = 120                    # --pending: a listed suite that hangs still fails
-PENDING_JOBS = 4                         # --pending: suites checked at a time
 ACTIONS_ENV = "GITHUB_ACTIONS"           # "true" on a GitHub Actions machine
 ANNOTATION_LINES = 6                     # failing cases named per suite in an annotation
 
@@ -193,25 +186,6 @@ def resolve_venv(env, root: Path, main_root: Path | None, system: str,
     return _main_checkout_venv(root, main_root, system, check)
 
 
-def pending_suites(tests_dir: Path, system: str, suites: list[str]) -> frozenset[str]:
-    """The suites PENDING_FILE lists as not yet passing on `system` (windows only; empty
-    elsewhere and when there is no file). One name per line; `#` starts a comment.
-
-    Raises VenvError (a configuration error, exit 2) for a listed name that is not a suite.
-    """
-    if system != "windows":
-        return frozenset()
-    try:
-        text = (tests_dir / PENDING_FILE).read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return frozenset()
-    names = {line.split("#", 1)[0].strip() for line in text.splitlines()} - {""}
-    unknown = sorted(names - set(suites))
-    if unknown:
-        raise VenvError(f"{PENDING_FILE} lists names that are not suites: {', '.join(unknown)}")
-    return frozenset(names)
-
-
 def failing_cases(lines: list[str]) -> list[str]:
     """One entry per failing case in a suite's output: its FAIL or ERROR line, and when the
     case's message runs over several lines (an assertion that shows a whole usage text) also
@@ -260,28 +234,21 @@ def run_one(python: str, suite: Path, env: dict[str, str]) -> tuple[int, str | N
 
 class Tally(NamedTuple):
     """How a run went: how many suites ran, which failed, which venv suites could not run,
-    how many were left out as pending on Windows, and which passed only on their second run."""
+    and which passed only on their second run."""
     ran: int
     failed: list[str]
     not_run: list[str]
-    pending: int = 0
     retried: tuple[str, ...] = ()
 
 
 def run_suites(suites: list[Path], venv: Venv | None, env: dict[str, str],
-               skip_word: str, pending: frozenset[str] = frozenset(),
-               retry: bool = True) -> Tally:
-    """Run each suite on its interpreter; a venv suite with no venv is listed, not run, and
-    neither is a suite in `pending`. With `retry` a suite that fails is run once more (module
-    docstring, "Retry")."""
-    ran, failed, not_run, left_out, retried = 0, [], [], 0, []
+               skip_word: str, retry: bool = True) -> Tally:
+    """Run each suite on its interpreter; a venv suite with no venv is listed, not run. With
+    `retry` a suite that fails is run once more (module docstring, "Retry")."""
+    ran, failed, not_run, retried = 0, [], [], []
     annotate = env.get(ACTIONS_ENV) == "true"
     for suite in suites:
         name = suite.stem
-        if name in pending:
-            print(f"── {name} PENDING (not yet passing on Windows: tests/{PENDING_FILE})")
-            left_out += 1
-            continue
         python = sys.executable
         if name in VENV_SUITES:
             if venv is None:
@@ -306,52 +273,8 @@ def run_suites(suites: list[Path], venv: Venv | None, env: dict[str, str],
             failed.append(name)
             if annotate:
                 print(annotation(name, output or "", code))
-    return Tally(ran, failed, not_run, left_out, tuple(retried))
+    return Tally(ran, failed, not_run, tuple(retried))
 
-
-def _passes(python: str, suite: Path, env: dict[str, str]) -> bool:
-    """Whether one pending suite exits 0 within PENDING_TIMEOUT. One that outlasts it is
-    stopped with everything it started (pending suites are Windows-only, so taskkill)."""
-    p = subprocess.Popen([python, str(suite)], env=env, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
-    try:
-        return p.wait(timeout=PENDING_TIMEOUT) == 0
-    except subprocess.TimeoutExpired:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
-        p.kill()
-        p.wait()
-        return False
-
-
-def run_pending(suites: list[Path], venv: Venv | None, env: dict[str, str]) -> int:
-    """--pending: run the listed suites, PENDING_JOBS at a time; exit 1 naming those that
-    pass (take them off the list), else 0. A venv suite with no venv, and one that outlasts
-    PENDING_TIMEOUT, counts as not passing."""
-    def check(suite: Path) -> tuple[str, bool | None]:
-        name = suite.stem
-        if name in VENV_SUITES and venv is None:
-            return name, None
-        python = str(venv.python) if name in VENV_SUITES else sys.executable
-        return name, _passes(python, suite, env)
-
-    passing = []
-    with concurrent.futures.ThreadPoolExecutor(PENDING_JOBS) as pool:
-        for name, ok in pool.map(check, suites):
-            if ok:
-                passing.append(name)
-            state = "PASSES NOW" if ok else "still pending" + (" (no venv found)" if ok is None
-                                                               else "")
-            print(f"── {name} {state}")
-    print(f"pending suites: {len(suites)} listed, {len(passing)} pass now")
-    if passing:
-        print(f"REMOVE FROM tests/{PENDING_FILE}: {', '.join(passing)}")
-        if env.get(ACTIONS_ENV) == "true":      # readable without the log (see annotation())
-            print(f"::warning title={len(passing)} pending suites pass on this machine::"
-                  + ", ".join(passing))
-        return EXIT_FAILED
-    print("NO PENDING SUITE PASSES YET")
-    return EXIT_PASSED
 
 def verdict(tally: Tally, allow_skip: bool) -> int:
     """Print the counts and the final line, and return the exit code (module docstring)."""
@@ -367,14 +290,11 @@ def verdict(tally: Tally, allow_skip: bool) -> int:
             print(f"NOT RUN: {n} venv suites (no venv found)")
         print("SUITE FAILURES — see above")
         return EXIT_FAILED
-    waiting = f", {tally.pending} PENDING ON WINDOWS (tests/{PENDING_FILE})" if tally.pending else ""
     if not n:
-        print((f"ALL PORTED SUITES PASSED{waiting}" if tally.pending else "ALL SUITES PASSED")
-              + again)
+        print("ALL SUITES PASSED" + again)
         return EXIT_PASSED
     if allow_skip:
-        print(f"PASSED, {n} SKIPPED (venv suites; no venv found — {HOW_TO_GET_A_VENV})"
-              f"{waiting}{again}")
+        print(f"PASSED, {n} SKIPPED (venv suites; no venv found — {HOW_TO_GET_A_VENV}){again}")
         return EXIT_PASSED
     print(f"NOT RUN: {n} venv suites (no venv found — {HOW_TO_GET_A_VENV}) — RESULT: INCOMPLETE")
     return EXIT_INCOMPLETE
@@ -385,9 +305,6 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Run every IgorLM test suite.")
     parser.add_argument("--allow-skip", action="store_true",
                         help="exit 0 even when venv suites could not run (never in CI)")
-    parser.add_argument("--pending", action="store_true",
-                        help=f"Windows: run only the suites tests/{PENDING_FILE} lists; exit 1 "
-                             "when one passes (take it off the list)")
     parser.add_argument("--no-retry", action="store_true",
                         help="a suite that fails is not run a second time")
     args = parser.parse_args(argv)
@@ -399,7 +316,6 @@ def main(argv: list[str]) -> int:
     suites = sorted((root / "tests").glob("test_*.py"))
     system = platform.system().lower()
     try:
-        pending = pending_suites(root / "tests", system, [s.stem for s in suites])
         venv = resolve_venv(os.environ, root, main_worktree(root), system)
     except VenvError as e:
         print(f"run-tests: {e}", file=sys.stderr)
@@ -418,9 +334,7 @@ def main(argv: list[str]) -> int:
         # on Windows really opens their browser). A test that must observe an open clears
         # this for its own child and uses a stand-in opener.
         env["IGORLM_NO_OPEN"] = "1"
-        if args.pending:
-            return run_pending([s for s in suites if s.stem in pending], venv, env)
-        tally = run_suites(suites, venv, env, "SKIPPED" if allow_skip else "NOT RUN", pending,
+        tally = run_suites(suites, venv, env, "SKIPPED" if allow_skip else "NOT RUN",
                            retry=not args.no_retry)
     return verdict(tally, allow_skip)
 

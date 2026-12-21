@@ -2,9 +2,8 @@
 #
 # IgorLM is one code base for both systems, and this is where that is enforced: the same
 # runner (tests/run_all.py, what ./run-tests.sh and run-tests.cmd start) must pass on both.
-# While the Windows port is under way, tests/windows_pending.txt lists the suites that do
-# not pass there yet; every suite that is not listed must pass, so a new feature's suite
-# fails the Windows job until the feature works on Windows.
+# Every suite runs on both, with no list of exceptions: a new feature's suite fails the job
+# of a system the feature does not work on yet.
 #
 # What this cannot check: the hosted machines have no GPU and no LM Studio, so nothing here
 # talks to a model. `igorlmctl bench` and the live_*.py checks stay with a real machine.
@@ -35,7 +34,9 @@ jobs:
   suite:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Every suite on a hosted Windows machine takes about 35 minutes; the limit only stops a
+    # run that hangs.
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -64,25 +65,3 @@ jobs:
 
       - name: Run every suite
         run: python tests/run_all.py
-
-  # The ratchet: a suite on the pending list that passes on Windows must come off the list.
-  # A job of its own, because checking 130 suites that mostly fail or hang takes far longer
-  # than the gate above, and not blocking until the list has been checked against a hosted
-  # machine once (it was recorded on a developer's Windows 11 machine).
-  pending:
-    name: windows pending list (not blocking)
-    runs-on: windows-latest
-    timeout-minutes: 40
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.13"
-
-      - name: Build the venv
-        run: python -m venv .venv; .venv\Scripts\python.exe -m pip install --disable-pip-version-check -r requirements.txt
-
-      - name: Pending suites that pass now
-        run: python tests/run_all.py --pending
