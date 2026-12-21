@@ -265,8 +265,17 @@ def _is_main_process(pid, uid, wants):
     os.path.normcase spells them), and not one of Electron's helper processes
     (`--type=renderer` etc.). A process whose facts cannot be read is not one."""
     running = hostprocs.exe(pid)
-    if running is None or os.path.normcase(running) not in wants:
+    if running is None:
         return False
+    spelled = os.path.normcase(running)
+    if spelled not in wants:
+        # The system may name a running program by another spelling of its path than the
+        # resolved one in `wants`: Windows keeps the spelling it was started by, a short
+        # name included (C:\Users\RUNNER~1\..., seen on a hosted runner, where LM Studio
+        # then read as "not running"). Only a program of the same file name is resolved.
+        if os.path.basename(spelled) not in {os.path.basename(w) for w in wants} or \
+                os.path.normcase(os.path.realpath(running)) not in wants:
+            return False
     if hostprocs.owner(pid) != uid:
         return False
     argv = hostprocs.cmdline(pid)

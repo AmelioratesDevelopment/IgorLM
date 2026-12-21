@@ -34,7 +34,7 @@ jobs:
   suite:
     name: ${{ matrix.os }} / Python ${{ matrix.python }}
     runs-on: ${{ matrix.os }}
-    # Every suite on a hosted Windows machine takes about 35 minutes; the limit only stops a
+    # Every suite on a hosted Windows machine takes a little over 30 minutes; the limit only stops a
     # run that hangs.
     timeout-minutes: 75
     strategy:

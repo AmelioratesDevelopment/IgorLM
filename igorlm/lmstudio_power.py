@@ -233,9 +233,20 @@ def app_processes(procs: Iterable[Proc], exe: str, uid: int, helpers: bool = Fal
     realpath), the app's main processes only unless `helpers`. Pure but for realpath."""
     if not exe:
         return []
-    want = os.path.realpath(exe)
+    want = os.path.normcase(os.path.realpath(exe))
+    name = os.path.basename(want)
+
+    def runs_it(running: str) -> bool:
+        # As the system compares program files (hostprocs.same_exe). Windows names a running
+        # program by the spelling it was started by, in any letter case and with a short
+        # name where one was used (C:\Users\RUNNER~1\...: on a hosted runner the app then
+        # read as "not running"), so a program of the same file name is resolved first.
+        spelled = os.path.normcase(running)
+        return spelled == want or (os.path.basename(spelled) == name
+                                   and hostprocs.same_exe(running, exe))
+
     return [p.pid for p in procs
-            if p.uid == uid and p.exe == want and (helpers or not p.helper)]
+            if p.uid == uid and runs_it(p.exe) and (helpers or not p.helper)]
 
 
 def descendants(procs: Iterable[Proc], roots: Iterable[int]) -> set[int]:

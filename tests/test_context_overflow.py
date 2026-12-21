@@ -325,7 +325,12 @@ def tree_in_cwd(d):
 def assert_refused(out, d, what):
     footer_id(out)
     assert out.startswith("IGORLM ERROR"), (what, out)
-    assert "absolute" in out and os.path.realpath(d) in out, (what, out)
+    # The daemon names its working directory as the system reports it: the resolved path on
+    # Linux, and on Windows the spelling it was entered by (a hosted runner's temp folder is
+    # spelled by its short name, RUNNER~1, which the resolved path is not).
+    assert "absolute" in out and (os.path.realpath(d) in out or os.getcwd() in out), \
+        (what, out)
+    assert os.path.samefile(os.getcwd(), d), "the case's working directory is `d`"
 
 
 def rt03_relative_paths_are_refused_under_http():
