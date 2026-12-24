@@ -447,6 +447,18 @@ def h6_someone_elses_values_go_back_exactly_as_they_came():
         assert raw(settings) == FOREIGN_TEXT.encode("utf-8"), raw(settings).decode("utf-8")
 
 
+def h6b_a_caller_that_holds_a_copy_asks_for_no_second_one():
+    """`backups` None: the hook is added, nothing is copied anywhere, and the answer is
+    "added -" (the installer copies settings.json once a run, before its first edit)."""
+    with tempfile.TemporaryDirectory() as home:
+        settings = os.path.join(home, "settings.json")
+        write_bytes(settings, b'{"model": "mine"}\n')
+        assert cc.ensure_hook(settings, None, "PreToolUse", "Bash", EXEC, 10,
+                              "igorlm bash gate") == "added -"
+        assert cc.has_hook(settings, "PreToolUse", EXEC)
+        assert os.listdir(home) == ["settings.json"], os.listdir(home)
+
+
 def h7_remove_takes_only_ours_and_prunes_only_what_it_emptied():
     """H-7 (T-10, EC-7): our entry goes; a group we shared with someone else's hook keeps
     that hook; other groups and events are untouched; an emptied event is pruned. With our
@@ -1029,6 +1041,7 @@ TESTS = [c1_the_claude_program_is_the_one_on_path_else_the_extensions_own,
          h4_a_hook_is_registered_once_and_backed_up_once,
          h5_the_file_is_written_as_jq_wrote_it,
          h6_someone_elses_values_go_back_exactly_as_they_came,
+         h6b_a_caller_that_holds_a_copy_asks_for_no_second_one,
          h7_remove_takes_only_ours_and_prunes_only_what_it_emptied,
          h8_a_file_that_is_not_a_json_object_is_never_rewritten,
          h9_an_empty_file_is_an_empty_object,

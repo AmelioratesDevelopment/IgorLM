@@ -481,7 +481,9 @@ def ensure_hook(path, backups, event, matcher, argv, timeout, label):
     """Register the hook unless the settings file `path` already starts `argv` for `event`.
     Creates `path` ({}) and its directory when absent, backs it up into `backups`, then adds.
     Returns "present", or "added <backup path>" ("added -" when no backup could be taken:
-    the edit is atomic all the same). ConfigError or OSError when the edit failed; `path` is
+    the edit is atomic all the same). `backups` None takes no copy, for a caller that holds
+    one from before its first edit: a run that adds five hooks keeps one copy, the file as
+    it was before the run, not five. ConfigError or OSError when the edit failed; `path` is
     then unchanged."""
     argv = _vector(argv)
     try:
@@ -494,10 +496,10 @@ def ensure_hook(path, backups, event, matcher, argv, timeout, label):
     if hook_registered(data, event, argv):
         return "present"
     _with_hook(path, data, event, matcher, argv, timeout, label)
-    try:
-        copy = backup(path, backups)
-    except OSError:
-        copy = ""
+    copy = ""
+    if backups is not None:
+        with contextlib.suppress(OSError):
+            copy = backup(path, backups)
     _save_settings(path, data, marked)
     return f"added {copy or '-'}"
 

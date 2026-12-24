@@ -337,6 +337,8 @@ class Installer:
         self.register_by_hand = False
         self.skip_services = os.environ.get("IGORLM_SKIP_SERVICES", "0") == "1"
         self.backups = os.path.join(self.home, ".local", "state", "igorlm", "backups")
+        # This run's copy of settings.json, taken before step 10's first edit of it.
+        self.settings_copy = ""
         self.lmstudio = _env("IGORLM_INSTALL_LMSTUDIO", "http://127.0.0.1:1234")
         self.lmstudio = self.lmstudio[:-1] if self.lmstudio.endswith("/") else self.lmstudio
         self.balancer_url = _env("IGORLM_INSTALL_BALANCER", "http://127.0.0.1:1235")
@@ -1353,24 +1355,29 @@ class Installer:
                 self.register_hook(settings, hook)
 
     def register_hook(self, settings, hook):
-        """One hook into settings.json (claude_config.ensure_hook)."""
+        """One hook into settings.json (claude_config.ensure_hook). The file is copied aside
+        once a run, before the run's first edit: that copy is the file as the user had it,
+        and a copy per hook would only add four of a file this run had already edited."""
         if hostinstall.EXECUTABLE_BITS:
             try:
                 script = hook.argv[-1]
                 os.chmod(script, os.stat(script).st_mode | 0o111)
             except OSError as e:
                 print(f"chmod: {e}", file=sys.stderr)
+        backups = None if self.settings_copy else self.backups
         try:
-            result = claude_config.ensure_hook(settings, self.backups, hook.event, hook.matcher,
+            result = claude_config.ensure_hook(settings, backups, hook.event, hook.matcher,
                                                hook.argv, hook.timeout, hook.label)
         except (claude_config.ConfigError, OSError) as e:
             print(f"claude_config hooks-ensure: {e}", file=sys.stderr)
             self.bad(f"failed to update {settings}")
             return
         if result == "added -":
-            self.todo(f"could not back up {settings} — continued (the edit was staged)")
+            if backups is not None:
+                self.todo(f"could not back up {settings} — continued (the edit was staged)")
         elif result != "present":
-            self.ok(f"backed up {os.path.basename(settings)} -> {result[len('added '):]}")
+            self.settings_copy = result[len("added "):]
+            self.ok(f"backed up {os.path.basename(settings)} -> {self.settings_copy}")
         self.ok(f"{hook.name} registered (review with /hooks)")
 
     def step_11(self):

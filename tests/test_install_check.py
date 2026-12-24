@@ -638,6 +638,32 @@ def it1_check_reports_the_briefing_hook_and_writes_nothing():
         assert _sha(settings) == before
 
 
+def step10_keeps_one_copy_of_settings_json_the_file_as_it_was_before_the_run():
+    """Step 10 run for real in a throwaway home that has a settings.json of the user's: every
+    row of the hook table is registered, and the backups directory holds ONE copy of the file,
+    byte for byte what it was before the run (the first real Windows install left five, one a
+    hook: four of them of a file the run had already edited). A second run adds nothing and
+    copies nothing."""
+    with tempfile.TemporaryDirectory() as home:
+        settings = os.path.join(home, ".claude", "settings.json")
+        _write(settings, '{\n  "model": "mine",\n  "hooks": {"Stop": []}\n}\n')
+        mine = _read(settings)
+        rows = claude_config.hook_table(ROOT)
+        rc, out = installer_steps.run(["step_10"], home)
+        assert rc == 0 and "MISSING=0" in out, out[-1500:]
+        assert out.count("registered (review with /hooks)") == len(rows) > 1, out
+        assert all(claude_config.has_hook(settings, h.event, h.argv) for h in rows), out
+        bdir = os.path.join(home, ".local", "state", "igorlm", "backups")
+        copies = os.listdir(bdir)
+        assert len(copies) == 1 and copies[0].startswith("settings.json."), copies
+        assert _read(os.path.join(bdir, copies[0])) == mine, "the copy is the user's own file"
+        assert out.count("backed up settings.json") == 1, out
+        after = _sha(settings)
+        rc, out = installer_steps.run(["step_10"], home)
+        assert rc == 0 and "backed up" not in out and _sha(settings) == after, out
+        assert os.listdir(bdir) == copies
+
+
 # ---- the report refresh timer (feature_headless_report_refresh: FR-7, FR-8, step 8b) -------
 # `--check` runs against a throwaway HOME with IGORLM_SKIP_SERVICES=1 and a display/ssh
 # environment pinned per case (the installer decides headless from the caller's own shell, so
@@ -1046,6 +1072,7 @@ TESTS = [check_mode_changes_nothing_and_exits_zero, installer_declares_the_pytho
          check_flags_an_unmarked_copy_beside_the_managed_block,
          step11_writes_refreshes_and_leaves_the_block_as_the_installer_always_did,
          it1_check_reports_the_briefing_hook_and_writes_nothing,
+         step10_keeps_one_copy_of_settings_json_the_file_as_it_was_before_the_run,
          check_would_write_the_report_timer_on_a_headless_host,
          check_report_timer_opt_outs_and_desktop_hosts,
          report_timer_units_are_valid_and_the_service_outruns_the_timer_never,
