@@ -571,8 +571,8 @@ What the checklist never does:
   Those fixes are instructions for you, with the official page to use. (The installer, once,
   offers to install LM Studio's headless engine before anything else is changed: that is
   [One command](#one-command), not this page.) The LM Studio tab shows
-  LM Studio's version, its runtimes and their updates, and how to update LM Studio: IgorLM
-  never updates LM Studio and never runs anything as administrator. "Check for updates" asks
+  LM Studio's version, its runtimes and their updates, and how to update LM Studio: from here IgorLM
+  never installs LM Studio and never runs anything as administrator. "Check for updates" asks
   LM Studio which runtime versions it offers, after you confirm; downloading, selecting and
   removing runtimes from the tab is not built yet.
 - On a machine where none of the engines IgorLM uses is on its own loopback address (S1b
@@ -1526,7 +1526,7 @@ timer and its service (one you masked stays), the legacy tray autostart entry
 (`igorlm-tray.desktop`) and the launcher (the app-grid entry, or the Start Menu shortcut
 "IgorLM"), and unregister the MCP server from Claude Code. They also remove this checkout's
 five Claude Code hooks from `~/.claude/settings.json` (backed up first), the install pointer,
-and the `igorlmctl` link when it points into this install (a link to anything else, or a
+and the `~/.local/bin/igorlmctl` link when it points into this install (a link to anything else, or a
 regular file, is kept and named). A later `install.sh` from another place also replaces a
 leftover link into an IgorLM tree that is gone or that no install claims, without `--force`.
 `igorlmctl` runs on the system Python (3.11 or newer), uninstall included: `bin/igorlmctl`
@@ -1553,11 +1553,11 @@ and `--keep` keeps it without asking. The list:
 - `~/.local/bin`, when the `igorlmctl` link was all that was in it: the empty folder, and on
   Windows its entry in your own PATH setting
 - IgorLM's own files: for a release install the app directory, `~/.local/share/igorlm/app/`
-  (every installed version and its `.venv`), and for an install the one-command line
-  downloaded the cloned folder itself. They are removed by a process of its own a moment
+  (`IGORLM_APP_DIR` if you set it; every installed version and its `.venv`), and for an install the one-command line
+  downloaded the cloned repo directory itself. They are removed by a process of its own a moment
   after the command ends (leave that folder first if your terminal is in it). A clone you
   made yourself is never removed: it is yours, and the command says so. Nor is a release app
-  directory anywhere but `~/.local/share/igorlm/app` (one moved with `IGORLM_APP_DIR`, or
+  directory anywhere but `~/.local/share/igorlm/app/` (one moved with `IGORLM_APP_DIR`, or
   the one a Windows release install uses, `%LOCALAPPDATA%\igorlm\app`): it stays,
   and you delete it by hand
 
