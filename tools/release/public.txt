@@ -21,6 +21,8 @@ tools/
 tests/
 install.sh
 install.cmd
+get-igorlm.sh
+get-igorlm.ps1
 requirements*.txt
 requirements.lock
 run-tests.sh

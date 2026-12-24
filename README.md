@@ -75,8 +75,43 @@ which runs the model. [Architecture](#architecture) has the diagram.
 
 ## Install
 
-IgorLM supports Ubuntu and Windows 11, with an NVIDIA GPU of 16 GB or more. This section is
-the Ubuntu install; [On Windows](#on-windows), below, is the same install there. You need
+IgorLM supports Ubuntu and Windows 11, with an NVIDIA GPU of 16 GB or more.
+
+### One command
+
+Have [LM Studio](https://lmstudio.ai) installed and opened once, and Claude Code. Then paste
+one line. On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/AmelioratesDevelopment/IgorLM/main/get-igorlm.ps1 | iex
+```
+
+On Ubuntu, in a terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/AmelioratesDevelopment/IgorLM/main/get-igorlm.sh | sh
+```
+
+It downloads the code into `IgorLM` in your home folder with `git clone` and starts the
+installer there, which sets everything up, downloads the models (about 17 GB the first time),
+starts IgorLM and registers it with Claude Code. Start a new Claude Code session afterwards
+and the tools are there as `mcp__igorlm__*`.
+
+- On Windows it asks before it installs a missing Git or Python with `winget`; it installs
+  nothing else. On Ubuntu it installs no package: it names what is missing.
+- If the installer names something still to do (LM Studio not opened yet, say), do it and
+  paste the same line again. Every part is safe to run twice; a folder that already holds
+  IgorLM is never changed by it (`igorlmctl update` updates an install).
+- This is an install from a git clone: the newest code, not a signed release. For a release
+  zip, or to do each step yourself, read on.
+- To see what the installer would do first, set `IGORLM_GET_ARGS` to `--check` before the
+  line; `IGORLM_GET_DIR` names another folder. To read the script before it runs, open the
+  address in a browser: it is about a hundred lines.
+
+### Step by step
+
+This section is the Ubuntu install from a release; [On Windows](#on-windows), below, is the
+same install there. You need
 [LM Studio](https://lmstudio.ai) with its `lms` command, Claude Code, Python 3.11 or newer as
 the system `python3` (Ubuntu 24.04 ships 3.12; 22.04 ships 3.10, which the installer refuses),
 `unzip` and `python3-venv`; [Prerequisites](#prerequisites) has the full list. The first

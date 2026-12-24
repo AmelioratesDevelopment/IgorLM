@@ -1,0 +1,63 @@
+#!/bin/sh
+#
+# get-igorlm.sh — one command that downloads IgorLM and starts its installer, on Linux.
+# On Windows: get-igorlm.ps1.
+#
+#   curl -fsSL https://raw.githubusercontent.com/AmelioratesDevelopment/IgorLM/main/get-igorlm.sh | sh
+#
+# It needs LM Studio installed and opened once, Claude Code, git and Python >= 3.11. It never
+# asks for root and installs no package: a missing git is named with the command that
+# installs it, and a missing or old Python by install.sh.
+#
+#   1. The code: `git clone` into ~/IgorLM (a folder that already holds IgorLM is used as it
+#      is and never changed here: `igorlmctl update` is what updates it).
+#   2. The installer: that folder's install.sh, which does the rest and says what it did.
+#
+# This file only gets the code and starts the installer. Everything an install does is in
+# igorlm/installer.py, ONE program for Linux and Windows. Run it again at any time: every
+# part is idempotent.
+#
+# Environment (all optional):
+#   IGORLM_GET_DIR    where the code goes (default ~/IgorLM)
+#   IGORLM_GET_REF    the branch or tag to clone (default: the repository's default branch)
+#   IGORLM_GET_REPO   the repository to clone
+#   IGORLM_GET_ARGS   flags for the installer, e.g. --check (report, change nothing)
+#
+# Everything is in main(), called on the last line: a download cut short runs nothing.
+main() {
+    repo=${IGORLM_GET_REPO:-https://github.com/AmelioratesDevelopment/IgorLM.git}
+    dir=${IGORLM_GET_DIR:-$HOME/IgorLM}
+    say() { printf '[get-igorlm] %s\n' "$*"; }
+
+    if ! command -v git >/dev/null 2>&1; then
+        say "git was not found. Install it (Ubuntu: sudo apt install git) and run the same command again."
+        say "IgorLM was not downloaded: the above is needed first."
+        return 1
+    fi
+
+    if [ -f "$dir/install.sh" ]; then
+        say "IgorLM is already in $dir (not changed here: igorlmctl update is what updates it)."
+    elif [ -e "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then
+        say "$dir exists and is not IgorLM. Move it away, or name another folder in IGORLM_GET_DIR, and run the same command again."
+        return 1
+    else
+        say "downloading IgorLM into $dir"
+        if ! git clone ${IGORLM_GET_REF:+--branch "$IGORLM_GET_REF"} "$repo" "$dir" \
+                || [ ! -f "$dir/install.sh" ]; then
+            say "git clone of $repo failed (see above). Nothing was installed."
+            return 1
+        fi
+    fi
+
+    say "starting the installer: $dir/install.sh ${IGORLM_GET_ARGS:-}"
+    # The flags are words: split on spaces on purpose.
+    # shellcheck disable=SC2086
+    sh "$dir/install.sh" ${IGORLM_GET_ARGS:-}
+    rc=$?
+    if [ "$rc" -ne 0 ]; then
+        say "the installer ended with exit code $rc. Do what it names above, then run the same command again."
+    fi
+    return "$rc"
+}
+
+main
