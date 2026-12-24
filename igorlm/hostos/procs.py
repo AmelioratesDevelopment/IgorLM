@@ -614,9 +614,17 @@ if WINDOWS:
 
     def meminfo():
         """The host's memory as a /proc/meminfo text (`Key:  N kB` lines), or None: the
-        four keys IgorLM's memory rules read. MemTotal and MemAvailable are physical
-        memory; SwapTotal and SwapFree are the page files' size and what of it is not in
-        use."""
+        four keys IgorLM's memory rules read. MemTotal is physical memory; SwapTotal and
+        SwapFree are the page files' size and what of it is not in use.
+
+        MemAvailable is what a program started now can still get: the free physical
+        memory, or what is left under the system's commit limit when that is less. Windows
+        refuses an allocation beyond the commit limit (physical memory plus page files)
+        however much physical memory is free, and Linux's MemAvailable has no such second
+        bound. Measured 2026-12-24 on a 64 GB machine: another program had committed 48 GB
+        it never touched, 17 GB of physical memory read as available, 5 GB could still be
+        committed, the rule that guards a model's start let it start, and LM Studio's
+        engine aborted mid-run."""
         st = _MemoryStatus()
         st.dwLength = ctypes.sizeof(_MemoryStatus)
         if not _k32.GlobalMemoryStatusEx(ctypes.byref(st)):
@@ -632,7 +640,8 @@ if WINDOWS:
 
         if not _psapi.EnumPageFilesW(_PageFileCallback(each), None):
             pages = [0, 0]
-        rows = (("MemTotal", st.ullTotalPhys), ("MemAvailable", st.ullAvailPhys),
+        available = min(st.ullAvailPhys, st.ullAvailPageFile)   # physical, or commit left
+        rows = (("MemTotal", st.ullTotalPhys), ("MemAvailable", available),
                 ("SwapTotal", pages[0] * info.dwPageSize),
                 ("SwapFree", max(0, pages[0] - pages[1]) * info.dwPageSize))
         return "".join(f"{key + ':':<16}{value // 1024:>12} kB\n" for key, value in rows)

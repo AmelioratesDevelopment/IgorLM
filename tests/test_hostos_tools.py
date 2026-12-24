@@ -530,6 +530,16 @@ def meminfo_is_a_meminfo_text_that_agrees_with_memory():
     mem = procs.memory()
     assert abs(kb["MemTotal"] * 1024 - mem.total) <= mem.total // 100, (kb, mem)
     assert abs(kb["MemAvailable"] * 1024 - mem.available) <= mem.total // 4, (kb, mem)
+    # Available is never more than the system would still let a program commit (Windows:
+    # the commit limit bounds an allocation whatever physical memory is free).
+    if procs.WINDOWS:
+        import ctypes
+        status = procs._MemoryStatus()
+        status.dwLength = ctypes.sizeof(status)
+        assert procs._k32.GlobalMemoryStatusEx(ctypes.byref(status))
+        slack = mem.total // 20                     # two reads a moment apart
+        assert kb["MemAvailable"] * 1024 <= status.ullAvailPageFile + slack, (kb, status.ullAvailPageFile)
+        assert kb["MemAvailable"] * 1024 <= status.ullAvailPhys + slack, (kb, status.ullAvailPhys)
 
 
 def lock_holders_never_raises_and_names_nobody_for_an_unlocked_file():
