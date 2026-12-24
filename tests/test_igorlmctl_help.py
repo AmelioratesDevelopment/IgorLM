@@ -22,7 +22,7 @@ Pinned (the plan's Test Plan IDs):
            its own block, exit 0, HOME unchanged; plus `models reset --help` beside a saved
            models.json, `restart now --help` and EC-2/EC-3 (`contribute -m --help`, `models
            vision -h`);
-  * RT-A4  `restart --now`, `status x`, `uninstall --yes`, `restart --`, `stop ''` and `version
+  * RT-A4  `restart --now`, `status x`, `restart --`, `stop ''` and `version
            --fetsh`: exit 2, the refusal on stderr, HOME unchanged, nothing run (EC-5);
   * RT-A5  the argparse verbs pass through: `catalog --help`, `lmstudio keeper --help`, `bench
            tiers --help` print argparse's usage (nothing contacted);
@@ -67,7 +67,7 @@ OWN_VERBS = ("status", "start", "stop", "restart", "logs", "savings", "version",
 ARGPARSE_VERBS = ("install", "doctor", "performance", "setup", "catalog", "lmstudio", "bench",
                   "open", "profile", "release", "rollback")
 NO_ARG_VERBS = ("status", "start", "stop", "restart", "logs", "savings", "register", "launcher",
-                "headless", "uninstall", "reload")
+                "headless", "reload")
 # Programs no run here may reach: the service managers, Claude Code, and what status probes with.
 FORBIDDEN = ("systemctl", "schtasks", "claude", "journalctl", "curl", "ss", "lms")
 
@@ -250,7 +250,7 @@ def rt_a3_help_anywhere_after_the_verb_wins(tmp: str) -> None:
 def rt_a4_no_argument_verbs_refuse_extra_words(tmp: str) -> None:
     env = Env(tmp)
     before = env.snapshot()
-    cases = [("restart", "--now"), ("status", "x"), ("uninstall", "--yes"), ("restart", "--"),
+    cases = [("restart", "--now"), ("status", "x"), ("restart", "--"),
              ("stop", ""), ("register", "--force")]
     cases += [(verb, "extra") for verb in NO_ARG_VERBS]
     for args in cases:
@@ -266,6 +266,25 @@ def rt_a4_no_argument_verbs_refuse_extra_words(tmp: str) -> None:
         assert "igorlmctl version: takes only --fetch" in r.stderr, (args, r.stderr)
         assert "command not found" not in r.stdout + r.stderr, (args, r.stdout, r.stderr)
     assert env.snapshot() == before, "a refused run changed HOME"
+    assert os.path.exists(env.launcher) and os.path.exists(env.pointer)
+
+
+@in_tmp
+def rt_a4_uninstall_takes_flags_and_refuses_the_rest(tmp: str) -> None:
+    """`uninstall` is not a no-argument verb: it takes --all | --keep and --yes, and refuses
+    any other word, and --all with --keep, with exit 2 and the refusal on stderr."""
+    env = Env(tmp)
+    before = env.snapshot()
+    assert "igorlmctl uninstall [--all | --keep] [--yes]" in full_help()
+    for args, said in ((("uninstall", "extra"), "takes --all, --keep and --yes only (got 'extra')"),
+                       (("uninstall", "--force"), "takes --all, --keep and --yes only (got '--force')"),
+                       (("uninstall", "--all", "--keep"), "takes --all or --keep, not both"),
+                       (("uninstall", "--keep", "--all", "--yes"), "takes --all or --keep, not both")):
+        r = env.run(*args)
+        assert r.returncode == 2, (args, r.returncode, r.stdout[-400:], r.stderr[-400:])
+        assert f"igorlmctl uninstall: {said}" in r.stderr, (args, r.stderr)
+        assert "igorlmctl uninstall --help" in r.stderr, (args, r.stderr)
+    assert env.snapshot() == before, "a refused uninstall changed HOME"
     assert os.path.exists(env.launcher) and os.path.exists(env.pointer)
 
 
@@ -351,6 +370,7 @@ TESTS = [rt_a1_restart_stop_start_help_runs_nothing,
          rt_a3_every_own_verb_prints_its_own_help,
          rt_a3_help_anywhere_after_the_verb_wins,
          rt_a4_no_argument_verbs_refuse_extra_words,
+         rt_a4_uninstall_takes_flags_and_refuses_the_rest,
          rt_a5_argparse_verbs_keep_their_own_help,
          ec1_bare_help_is_the_whole_header,
          t_header_says_every_verb_takes_help,
