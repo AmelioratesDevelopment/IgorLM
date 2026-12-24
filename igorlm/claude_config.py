@@ -25,10 +25,12 @@ so every edit here is:
                  copy outside the markers has no reliable end, so it is never rewritten
                  either: the operator is told how to remove it
 
-Who uses it. igorlm/integration.py imports it (the wiring mode, retire, doctor). install.sh
-and bin/igorlmctl are bash: they source lib/hooks.sh and lib/doctrine.sh, which hold no logic
-of their own any more and run this file's CLI, so the rules are the same wherever they are
-applied, and nothing here needs bash or jq.
+Who uses it. igorlm/integration.py imports it (the wiring mode, retire, doctor), and so does
+the installer (igorlm/installer.py); igorlmctl (igorlm/ctl.py) reaches it through
+integration. install.sh and bin/igorlmctl (and their .cmd twins on Windows) are thin
+launchers that start those two Python programs. lib/hooks.sh and lib/doctrine.sh are what remains for a shell caller: they
+hold no logic of their own and run this file's CLI, so the rules are the same wherever they
+are applied, and nothing here needs bash or jq.
 
 The hook command. HOOKS is the one list of the hooks: which event and matcher each gate of
 igorlm/gates/launch.py answers, and how it is labelled. HOW a gate is started and registered
