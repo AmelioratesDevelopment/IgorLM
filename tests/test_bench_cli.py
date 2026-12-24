@@ -1660,8 +1660,29 @@ def od6_host_memory_check_off_is_sent_recorded_and_unofficial():
     assert "host_check" not in body, f"a default begin is unchanged: {body}"
 
 
+def t_a_stdin_at_nothing_is_not_a_terminal_for_the_swap_question():
+    """--profile without --yes asks "Go ahead?" only at a terminal. A stdin at the null device
+    is not one on either system (on Windows its isatty() is True, which is why the check goes
+    through hostos.terminal.interactive): the run is refused naming --yes, nothing is asked."""
+    import argparse
+    real = sys.stdin
+    with open(os.devnull, "r") as nothing:
+        sys.stdin = nothing
+        try:
+            try:
+                bench_cli._confirm_swap(argparse.Namespace(yes=False))
+            except bench_cli.Refused as e:
+                refused = str(e)
+            else:
+                refused = None
+        finally:
+            sys.stdin = real
+    assert refused is not None and "--yes" in refused, refused
+
+
 if __name__ == "__main__":
-    fx.run([rt03_a_dead_run_gets_no_tier_verdict_and_exits_invalid,
+    fx.run([t_a_stdin_at_nothing_is_not_a_terminal_for_the_swap_question,
+rt03_a_dead_run_gets_no_tier_verdict_and_exits_invalid,
             od6_host_memory_check_off_needs_profile,
             od6_host_memory_check_off_is_sent_recorded_and_unofficial,
             rt03_a_valid_run_still_exits_0_with_its_verdict,

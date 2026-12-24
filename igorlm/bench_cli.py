@@ -111,6 +111,7 @@ from igorlm import tier_approval  # noqa: E402
 from igorlm import tier_report  # noqa: E402
 from igorlm import vram_tiers  # noqa: E402
 from igorlm.hostos import procs as hostprocs  # noqa: E402
+from igorlm.hostos import terminal as hostterminal  # noqa: E402
 from igorlm.release import tree as release_tree  # noqa: E402
 
 VERBS = ("run", "score", "report", "list", "compare", "regrade", "corpus", "judge", "session",
@@ -603,7 +604,7 @@ def _confirm_swap(args: argparse.Namespace) -> None:
     """--yes, or a yes at the terminal; refuses otherwise (nothing was asked of the daemon)."""
     if args.yes:
         return
-    if not sys.stdin.isatty():
+    if not hostterminal.interactive(sys.stdin):
         raise Refused(f"--profile swaps the chat model: add --yes to go ahead without a "
                       f"question")
     if input("Go ahead? [y/N] ").strip().lower() not in ("y", "yes"):
