@@ -80,6 +80,10 @@ HOW_TO_GET_A_VENV = (f"set {VENV_ENV}=<venv dir>, or build one: "
                      "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt")
 ACTIONS_ENV = "GITHUB_ACTIONS"           # "true" on a GitHub Actions machine
 ANNOTATION_LINES = 6                     # failing cases named per suite in an annotation
+# The longest line shown whole. A failure that happens only on a hosted machine is read from
+# its annotation alone (the log needs a signed-in reader), and an assertion's message, with
+# its paths, did not fit in 320 characters.
+ANNOTATION_WIDTH = 1600
 
 
 class VenvError(Exception):
@@ -211,8 +215,9 @@ def annotation(suite: str, output: str, code: int, retried: bool = False) -> str
     lines = [ln.strip() for ln in output.splitlines()]
     cases = failing_cases(lines)
     shown = cases[:ANNOTATION_LINES] if cases else [ln for ln in lines if ln][-ANNOTATION_LINES:]
-    text = "\n".join(ln if len(ln) <= 320 else f"{ln[:150]} ... {ln[-160:]}" for ln in shown) \
-        or f"exit {code}, no output"
+    text = "\n".join(ln if len(ln) <= ANNOTATION_WIDTH
+                     else f"{ln[:ANNOTATION_WIDTH // 2 - 10]} ... {ln[-ANNOTATION_WIDTH // 2:]}"
+                     for ln in shown) or f"exit {code}, no output"
     escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
     if retried:
         return f"::warning title={suite} passed on retry (first run: exit {code})::{escaped}"

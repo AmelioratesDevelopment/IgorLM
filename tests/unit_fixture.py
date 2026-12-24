@@ -161,10 +161,23 @@ class Units:
         self.stage.procs.append(subprocess.Popen(
             line, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL, creationflags=supervise.CREATE_NO_WINDOW))
-        pid = sf.wait_for(lambda: self.main_pid(unit), wait_s)
+        pid = sf.wait_for(lambda: self._settled_main(unit), wait_s)
         assert pid, f"{unit}: its supervisor reported no running command in {wait_s} s\n" \
                     f"{self.log(unit)}"
         return pid
+
+    def _settled_main(self, unit):
+        """The unit's main process once it is the one that stays: None while the command
+        the supervisor started is still a virtual environment's redirector that has not
+        started its interpreter. hostservices.main_pid() names the redirector for that
+        moment and the interpreter from then on (tens of milliseconds on a workstation,
+        long enough on a hosted runner that a pid taken at once was not the unit's main
+        process a second later)."""
+        pid = self.main_pid(unit)
+        if not pid:
+            return None
+        exe = hostprocs.exe(pid)
+        return None if exe and supervise.redirects(exe) else pid
 
     def sleeper(self, unit):
         """`unit` running the fixture's stand-in that only sleeps; its pid."""

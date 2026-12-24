@@ -304,7 +304,7 @@ def t45_connection_is_sticky_over_model():
     assert name(r1) == name(r2) == "a", (r1, r2)
     bal.release(r1, failed=True, need_tokens=100, cause="connection")
     first = bal._down_until["a"]
-    time.sleep(0.01)
+    time.sleep(0.05)        # more than one tick of the coarsest clock (15.6 ms on Windows)
     bal.release(r2, failed=True, need_tokens=100, cause="model")
     assert bal._cooling_cause("a") == "connection" and bal._down_until["a"] > first
     _zero()
