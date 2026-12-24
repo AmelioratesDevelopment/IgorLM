@@ -1971,7 +1971,9 @@ def _run_capped(argv, timeout):
     if timeout <= 0:
         return 124, f"{name} {' '.join(argv[1:])} not run: the call's time budget is spent"
     try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        # UTF-8 with replacement (lmstudio.run_cmd says why): never this process's own.
+        r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=timeout)
         return r.returncode, (r.stdout or "") + (r.stderr or "")
     except FileNotFoundError:
         return 127, f"{name} not found at {argv[0]}"
@@ -9292,7 +9294,8 @@ def commit_message(repo_path: str = ".", staged: bool = True,
     repo = os.path.expanduser(repo_path)
     args = ["git", "-C", repo, "diff", "--cached"] if staged else ["git", "-C", repo, "diff"]
     try:
-        r = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=60)
+        r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:
         return f"IGORLM ERROR: git failed: {e}"
     if r.returncode != 0:

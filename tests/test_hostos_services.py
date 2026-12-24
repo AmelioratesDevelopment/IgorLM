@@ -790,6 +790,31 @@ def w12_a_command_run_by_a_virtual_environments_python():
 
 
 # ---- Windows: the real Task Scheduler ---------------------------------------------------------
+def w15_a_units_command_runs_python_in_utf8_mode():
+    """A unit's command runs Python in UTF-8 mode whatever environment its supervisor was
+    started in. A scheduled task starts in the user's logon environment, which does not set
+    it; the suites always did, so nothing here saw the difference. On the first real install
+    (2026-12-23) the daemon read `lms`'s output in the legacy code page, one byte outside it
+    ended the reader, and a benchmark session stopped before its run. A value the user set
+    themselves is kept."""
+    st = _stage()
+    plain = {k: v for k, v in os.environ.items() if k.upper() != "PYTHONUTF8"}
+    name, proc = st.supervise("utf8", "sleep", env=plain)
+    try:
+        (start,) = st.started("utf8")
+        assert start["utf8"] == 1 and start["stdout"].lower().replace("-", "") == "utf8", start
+    finally:
+        sv.request(st.services, name, sv.STOP)
+        proc.wait(15)
+    name, proc = st.supervise("utf8off", "sleep", env=dict(plain, PYTHONUTF8="0"))
+    try:
+        (start,) = st.started("utf8off")
+        assert start["utf8"] == 0, "what the user set is kept"
+    finally:
+        sv.request(st.services, name, sv.STOP)
+        proc.wait(15)
+
+
 def w9_a_registered_task_is_loaded_and_its_logon_trigger_is_what_enabled_says():
     st = _stage()
     missing = st.unit("missing")
@@ -1036,6 +1061,7 @@ TESTS = [p1_which_manager_and_where_it_is_unsupported, p2_a_units_task_name_is_n
          w5_a_killed_supervisor_takes_the_whole_service_with_it,
          w6_restart_start_now_and_single_instance, w7_no_console_window_normal_priority,
          w8_the_log_holds_the_output_and_stays_bounded,
+         w15_a_units_command_runs_python_in_utf8_mode,
          w12_a_command_run_by_a_virtual_environments_python,
          w14_the_redirector_of_python_3_12_and_earlier,
          w9_a_registered_task_is_loaded_and_its_logon_trigger_is_what_enabled_says,

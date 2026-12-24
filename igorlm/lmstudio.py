@@ -407,7 +407,11 @@ def run_cmd(argv, timeout):
     """A plain runner for callers without their own: (rc, combined output), never raises.
     rc 124: timed out; 127: not found."""
     try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        # UTF-8 with replacement, whatever this process's own encoding is: `lms` writes
+        # UTF-8 (its progress marks), and a byte the reader cannot decode must not cost the
+        # answer (on Windows the legacy code page raised on one and the call read as failed).
+        r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=timeout)
         return r.returncode, (r.stdout or "") + (r.stderr or "")
     except FileNotFoundError:
         return 127, f"{argv[0]} not found"

@@ -106,6 +106,7 @@ CREATE_NEW_PROCESS_GROUP = 0x00000200
 CREATE_SUSPENDED = 0x00000004
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 DIR_ENV = "IGORLM_SERVICE_DIR"  # the command's environment names the supervisor's directory
+UTF8_ENV = "PYTHONUTF8"          # Python's UTF-8 mode, for the command a unit runs
 LOG_MAX_BYTES = 5 * 1024 * 1024
 RESTART_SEC = 5.0
 TIMEOUT_STOP_SEC = 10.0
@@ -749,6 +750,13 @@ if WINDOWS:
             self.attempts += 1
             env = dict(os.environ)
             env[DIR_ENV] = self.dir
+            # A unit's command runs Python in UTF-8 mode, as every IgorLM launcher on Windows
+            # does and as its suites always ran it. A task starts in the user's logon
+            # environment, which sets no such thing: the daemon then read every program's
+            # output in the legacy code page, and one byte outside it ended the reader
+            # (found on the first real install, 2026-12-23: `lms load` printed one, and a
+            # benchmark session ended before its run). A value the user set is kept.
+            env.setdefault(UTF8_ENV, "1")
             out_fd = None
             try:
                 self.job = self._new_job()

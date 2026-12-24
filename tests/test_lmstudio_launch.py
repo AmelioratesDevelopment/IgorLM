@@ -378,6 +378,18 @@ def t_a4_install_detection_reads_lm_studios_own_location_files():
         assert lmstudio.home("/x/.lmstudio/bin/lms") == "/y/lms-home"
 
 
+def rt_w1_a_programs_output_is_read_whatever_bytes_it_holds():
+    """lmstudio.run_cmd (the plain runner of `lms`) returns the program's output as text
+    whatever bytes it holds and whatever this process's own encoding is: UTF-8, with a byte
+    that is no UTF-8 replaced. Found on the first real Windows install (2026-12-23): the
+    daemon decoded `lms load`'s output in the legacy code page, one byte outside it raised in
+    the reader, and the call read as failed."""
+    code = "import sys; sys.stdout.buffer.write(b'loading \\xe2\\x9c\\x93 \\x8f\\xff done')"
+    rc, out = lmstudio.run_cmd([sys.executable, "-c", code], 60)
+    assert rc == 0 and out.startswith("loading \u2713 ") and out.endswith(" done"), (rc, out)
+    assert "\ufffd" in out, "a byte that is no UTF-8 is replaced, not raised"
+
+
 def t_a5_backoff_grows_to_thirty_minutes_and_force_overrides_it():
     """T-A5 (FR-A6, EC-19): 0, 30 s, 2 min, 10 min, then 30 min between failed attempts;
     `force` (doctor fix=True) is always due; a success resets the count."""
@@ -1148,6 +1160,7 @@ def t_a12_the_systemd_calls_of_a_launch_are_the_ones_they_always_were():
 
 
 TESTS = [rt_a1_the_launch_plan_never_starts_the_desktop_app_with_a_bare_server_start,
+         rt_w1_a_programs_output_is_read_whatever_bytes_it_holds,
          rt_a2_the_user_managers_environment_has_a_session_and_the_daemons_has_none,
          rt_a3_lms_is_not_run_while_lm_studio_is_not_running,
          rt_a7_only_a_loopback_engine_makes_lm_studio_this_hosts_job,

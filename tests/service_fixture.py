@@ -72,7 +72,9 @@ def here():
     return {"console_visible": console_visible(), "has_console": bool(k32.GetConsoleCP()),
             "priority": k32.GetPriorityClass(k32.GetCurrentProcess()),
             "service_dir": os.environ.get("IGORLM_SERVICE_DIR"), "cwd": os.getcwd(),
-            "parent": os.getppid(), "extra": os.environ.get("IGORLM_TEST_EXTRA")}
+            "parent": os.getppid(), "extra": os.environ.get("IGORLM_TEST_EXTRA"),
+            "utf8": sys.flags.utf8_mode,
+            "stdout": getattr(sys.stdout, "encoding", None)}       # a detached child has none
 
 
 def sleeper(name, *flags):
@@ -333,13 +335,14 @@ class Stage:
         assert made.ok, made
         return unit
 
-    def supervise(self, tag, mode, *args, python=None, **options):
-        """Start a supervisor directly (no task) around the stand-in. (name, Popen)."""
+    def supervise(self, tag, mode, *args, python=None, env=None, **options):
+        """Start a supervisor directly (no task) around the stand-in. (name, Popen). `env`:
+        the supervisor's environment (default: this process's)."""
         name = _test_name(self.unit(tag))[:-len(".service")]
         line = supervise.command_line(
             supervise.windowless(sys.executable), name, self.services,
             list(self.command(tag, mode, *args, python=python)), **options)
-        proc = subprocess.Popen(line, creationflags=supervise.CREATE_NO_WINDOW)
+        proc = subprocess.Popen(line, env=env, creationflags=supervise.CREATE_NO_WINDOW)
         self.procs.append(proc)
         return name, proc
 
