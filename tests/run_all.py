@@ -68,7 +68,7 @@ VENV_SUITES = frozenset({
     "test_release_check", "test_release_update",
     "test_update_result", "test_install_release", "test_release_migrate",
     "test_igorlmctl_release", "test_release_dashboard",
-    "test_keeper_lease", "test_favicon",
+    "test_keeper_lease", "test_favicon", "test_cli_streams",
 })
 PROBE = "import mcp, uvicorn"      # the same probe install.sh uses
 PROBE_TIMEOUT = 60

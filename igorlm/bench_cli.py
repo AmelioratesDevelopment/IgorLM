@@ -1138,18 +1138,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_REFUSED
 
 
-def _utf8_when_redirected() -> None:
-    """A report holds characters a legacy code page lacks (an arrow, a comparison sign), and
-    Python encodes a redirected stdout in the system's code page on Windows, where printing
-    one of them raises. So output that goes to a file or a pipe is UTF-8 on every system; a
-    terminal is left alone (Python writes to it in Unicode), and so is a stream that is
-    UTF-8 already (every Linux locale IgorLM is run in)."""
-    for stream in (sys.stdout, sys.stderr):
-        encoding = (getattr(stream, "encoding", None) or "").lower().replace("-", "")
-        if hasattr(stream, "reconfigure") and not stream.isatty() and encoding != "utf8":
-            stream.reconfigure(encoding="utf-8", errors="replace")
-
-
 if __name__ == "__main__":
-    _utf8_when_redirected()
+    hostterminal.utf8_streams()
     sys.exit(main())

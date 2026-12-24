@@ -1710,11 +1710,8 @@ def _plain_output():
     """stdout and stderr as this command has always written them: UTF-8 whatever the locale
     (its own text holds a dash and a warning sign outside ASCII), a line break as "\\n" on both systems (a shell reads
     the same bytes everywhere), and a name git printed that is no UTF-8 passed through."""
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(encoding="utf-8", errors="backslashreplace", newline="\n")
-        except (AttributeError, ValueError):
-            pass
+    from igorlm.hostos import terminal
+    terminal.utf8_streams(newline="\n")
 
 
 def main(argv=None):
