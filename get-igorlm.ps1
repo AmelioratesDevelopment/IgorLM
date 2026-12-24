@@ -130,9 +130,20 @@
         Say "downloading IgorLM into $dir"
         $clone = @('clone')
         if ($env:IGORLM_GET_REF) { $clone += @('--branch', $env:IGORLM_GET_REF) }
+        $made = -not (Test-Path -LiteralPath $dir)
         & git @clone $repo $dir
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $installer)) {
+        if ($LASTEXITCODE -ne 0) {
             Fail "git clone of $repo failed (see above). Nothing was installed."
+            return
+        }
+        if (-not (Test-Path -LiteralPath $installer)) {
+            # The clone worked, and what it brought has no installer for Windows (an IgorLM
+            # from before Windows was supported, or a branch without it). The folder is this
+            # run's own doing: it goes again, so that the next run is not stopped by it.
+            $what = 'the default branch'
+            if ($env:IGORLM_GET_REF) { $what = "'$($env:IGORLM_GET_REF)'" }
+            if ($made) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+            Fail "the IgorLM that was downloaded ($what of $repo) has no installer for Windows (install.cmd). Nothing was installed and the download was removed. Name a version that has one in IGORLM_GET_REF and run the same command again."
             return
         }
         # This folder is this script's doing, so `igorlmctl uninstall --all` may remove it.

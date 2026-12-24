@@ -51,9 +51,16 @@ main() {
         return 1
     else
         say "downloading IgorLM into $dir"
-        if ! git clone ${IGORLM_GET_REF:+--branch "$IGORLM_GET_REF"} "$repo" "$dir" \
-                || [ ! -f "$dir/install.sh" ]; then
+        made=1; [ -e "$dir" ] && made=0
+        if ! git clone ${IGORLM_GET_REF:+--branch "$IGORLM_GET_REF"} "$repo" "$dir"; then
             say "git clone of $repo failed (see above). Nothing was installed."
+            return 1
+        fi
+        if [ ! -f "$dir/install.sh" ]; then
+            # The clone worked, and what it brought has no installer. The folder is this
+            # run's own doing: it goes again, so that the next run is not stopped by it.
+            [ "$made" = 1 ] && rm -rf "$dir"
+            say "the IgorLM that was downloaded (${IGORLM_GET_REF:-the default branch} of $repo) has no installer (install.sh). Nothing was installed and the download was removed. Name a version that has one in IGORLM_GET_REF and run the same command again."
             return 1
         fi
         # This folder is this script's doing, so `igorlmctl uninstall --all` may remove it.

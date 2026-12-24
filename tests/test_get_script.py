@@ -207,6 +207,36 @@ def t6_a_clone_that_fails_installs_nothing_and_says_so():
     _each_shell(case)
 
 
+def t6b_a_download_with_no_installer_says_so_and_does_not_block_the_next_run():
+    """The clone works, and what it brought has no installer for this system (the default
+    branch from before Windows was supported, on 2026-12-24: the run said "git clone failed"
+    and left the folder, and the next run, with the right branch named, was refused by that
+    folder as "not IgorLM"). Now the run says what is missing, removes the folder it made,
+    and the next run with a branch that has an installer goes through. A folder that was
+    there before the run (empty, the user's) is not removed."""
+    def case(name, shell, remote, tmp):
+        _git(remote, "checkout", "-q", "-b", "bare")
+        _git(remote, "rm", "-q", "install.cmd", "install.sh")
+        with open(os.path.join(remote, "README"), "w", encoding="ascii") as f:
+            f.write("no installer here\n")
+        _git(remote, "add", "-A")
+        _git(remote, "commit", "-q", "-m", "bare")
+        _git(remote, "checkout", "-q", "main")
+        target = os.path.join(tmp, "IgorLM")
+        rc, out = _run(shell, remote, target, ref="bare")
+        assert rc == 1, (name, rc, out)
+        assert "has no installer" in out and "IGORLM_GET_REF" in out, (name, out)
+        assert "git clone of" not in out, (name, "the clone did not fail", out)
+        assert "FAKE-INSTALLER" not in out and not os.path.exists(target), (name, out)
+        rc, out = _run(shell, remote, target)
+        assert rc == 0 and "FAKE-INSTALLER tag=main args=" in out, (name, rc, out)
+        mine = os.path.join(tmp, "mine")
+        os.makedirs(mine)
+        rc, out = _run(shell, remote, mine, ref="bare")
+        assert rc == 1 and "has no installer" in out and os.path.isdir(mine), (name, rc, out)
+    _each_shell(case)
+
+
 def t7_without_git_nothing_is_downloaded_and_the_way_to_get_it_is_named():
     """A PATH with no git (on Windows: no python and no winget either, so nothing can be
     installed and nothing is asked): exit 1, the pages or the command that bring what is
@@ -265,6 +295,7 @@ TESTS = [t1_one_command_clones_the_code_and_starts_the_installer_with_its_flags,
          t4_an_empty_folder_is_used_and_the_ref_names_the_branch,
          t5_the_installers_exit_code_is_the_commands_and_is_named,
          t6_a_clone_that_fails_installs_nothing_and_says_so,
+         t6b_a_download_with_no_installer_says_so_and_does_not_block_the_next_run,
          t7_without_git_nothing_is_downloaded_and_the_way_to_get_it_is_named,
          t8_the_two_files_and_the_readme_name_the_same_things]
 
