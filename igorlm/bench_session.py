@@ -868,6 +868,10 @@ def describe(job: Mapping, lease_until: float | None) -> dict:
             "lease_until": lease_until, "ends_by": session.get("ends_by"),
             "began_at": session.get("began_at"), "ended_at": session.get("ended_at"),
             "ended_by": session.get("ended_by"), "error": job.get("error"),
+            # Why it ended, from the moment it ended: the job's own `error` is written a
+            # step later (after the restore), and a poll in between showed only the
+            # restore's summary ("unloaded nothing; 2 file(s) put back") for a refused load.
+            "end_detail": session.get("end_detail"),
             "detail": job.get("detail"), "busy": job.get("busy"),
             "restore": session.get("restore")}
 

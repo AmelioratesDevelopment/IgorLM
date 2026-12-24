@@ -290,7 +290,8 @@ class Session:
             if self._finished_without_swap(s):
                 return
             if s.get("state") in lj.TERMINAL or s.get("ended_by") or self.lost:
-                why = s.get("error") or s.get("detail") or s.get("ended_by") or self.lost
+                why = (s.get("error") or s.get("end_detail") or s.get("detail")
+                       or s.get("ended_by") or self.lost)
                 raise SessionError(f"the benchmark session ended before the run: {why}")
             time.sleep(self.poll_s)
         raise SessionError(f"the benchmark session was not ready within {bound / 60:.0f} min")
