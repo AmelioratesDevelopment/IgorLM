@@ -1552,14 +1552,14 @@ and `--keep` keeps it without asking. The list:
   was; a file that held nothing else is deleted
 - `~/.local/bin`, when the `igorlmctl` link was all that was in it: the empty folder, and on
   Windows its entry in your own PATH setting
-- IgorLM's own files: for a release install the app directory, `~/.local/share/igorlm/app/`
-  (`IGORLM_APP_DIR` if you set it; every installed version and its `.venv`), and for an install the one-command line
-  downloaded the cloned repo directory itself. They are removed by a process of its own a moment
-  after the command ends (leave that folder first if your terminal is in it). A clone you
-  made yourself is never removed: it is yours, and the command says so. Nor is a release app
-  directory anywhere but `~/.local/share/igorlm/app/` (one moved with `IGORLM_APP_DIR`, or
-  the one a Windows release install uses, `%LOCALAPPDATA%\igorlm\app`): it stays,
-  and you delete it by hand
+- IgorLM's own files: for a release install the app directory in force
+  (`~/.local/share/igorlm/app/` on Linux, `%LOCALAPPDATA%\igorlm\app` on Windows, or
+  `IGORLM_APP_DIR` if you set it; every installed version and its `.venv`), and for an
+  install the one-command line downloaded the cloned repo directory itself. They are removed
+  by a process of its own a moment after the command ends (leave that folder first if your
+  terminal is in it). A clone you made yourself is never removed: it is yours, and the
+  command says so. Nor is a release app directory that is not the one in force: it stays, is
+  named, and you delete it by hand
 
 `igorlmctl uninstall` never removes LM Studio or its models. It runs no `lms` command and
 deletes nothing in LM Studio's folder, so LM Studio (the app, or the headless engine the

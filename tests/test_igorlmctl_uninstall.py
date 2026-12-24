@@ -66,9 +66,13 @@ AFTER = b"\n## Another section\nKeep it short.\n"
 
 # ---- fixtures -------------------------------------------------------------------------------
 def in_tmp(test: Callable[[str], None]) -> Callable[[], None]:
-    """Run `test(tmp)` in a fresh temp dir (one spelling of its path); keeps the test's name."""
+    """Run `test(tmp)` in a fresh temp dir (one spelling of its path); keeps the test's name.
+    The process that removes a tree after the command ends has this directory's temp folder
+    as its working directory and may still be ending when the case does (Windows then
+    refuses to remove that folder): what cannot be removed at once is left to the system."""
     def wrapper() -> None:
-        with tempfile.TemporaryDirectory(prefix="igorlm-uninstall-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="igorlm-uninstall-",
+                                         ignore_cleanup_errors=True) as tmp:
             test(os.path.realpath(tmp))
     wrapper.__name__ = test.__name__
     return wrapper
@@ -175,7 +179,8 @@ def keyed(test: Callable[[str], None]) -> Callable[[], None]:
     """Like in_tmp, for a case that touches the registry: the key is deleted in a finally.
     The test must create its Home through `made`, a list it appends to."""
     def wrapper() -> None:
-        with tempfile.TemporaryDirectory(prefix="igorlm-uninstall-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="igorlm-uninstall-",
+                                         ignore_cleanup_errors=True) as tmp:
             made: list[Home] = []
             try:
                 test(os.path.realpath(tmp), made)
