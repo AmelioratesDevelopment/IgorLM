@@ -686,6 +686,10 @@ def _open_on_desktop(target: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     """`python3 -m igorlm.launch`: what `igorlmctl open` runs."""
+    # The Start Menu entry starts this on pythonw.exe, which has no stdout or stderr at all:
+    # without streams the first progress line would end the launch before the page opens.
+    from igorlm.hostos import terminal as hostterminal
+    hostterminal.ensure_streams()
     parser = argparse.ArgumentParser(
         prog="igorlmctl open",
         description="Start IgorLM's units if they are down, wait until the daemon answers, "

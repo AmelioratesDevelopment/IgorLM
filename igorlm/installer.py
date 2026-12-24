@@ -81,6 +81,10 @@ Environment:
                    yes; yes installs it without asking; no never does (the steps to install
                    it yourself are shown). IGORLM_LMSTUDIO_INSTALLER is that installer's
                    command (default: LM Studio's own; tests)
+  IGORLM_ADD_TO_PATH=ask|yes|no   what the installer does when ~/.local/bin, where
+                   igorlmctl goes, is not on PATH: ask (default) asks at a terminal and adds
+                   it to the user's own PATH on a yes; yes adds it without asking; no never
+                   does (the line that adds it is shown). Windows; on Linux the line is shown
   IGORLM_LMS=PATH  the `lms` steps 4-5 run (default: ~/.lmstudio/bin/lms, lms.exe on Windows;
                    never one that is only on PATH)
   IGORLM_INSTALL_LMSTUDIO=URL   the LM Studio base URL steps 4-5 talk to (default
@@ -378,6 +382,8 @@ class Installer:
         self.chat_local_copy = "unknown"
         # What the closing lines list: every ✗ of the run, and what is left for the user.
         self.failures, self.yours = [], []
+        # Layer 1's answer to "put igorlmctl on your PATH?", which step 3 acts on.
+        self.add_to_path = False
         # The three layers are for a person at a terminal: --refresh and --claude-only are
         # started by other programs (the updater, igorlmctl), which keep the plain step list.
         self.layered = not (flags.refresh or flags.claude_only)
@@ -405,6 +411,26 @@ class Installer:
         self._mark(RED, "✗", text)
         self.missing = True
         self.failures.append(fix or text)
+
+    def ask(self, variable, question, about=()):
+        """The user's yes or no to `question`: True, False, or None when nobody can be asked.
+        The environment variable `variable` answers ahead of time (yes | no); otherwise the
+        `about` lines and the question are put to the terminal ([Y/n], Enter is yes). Nobody
+        at a terminal is None, never a guess. Every question is asked in layer 1, so that
+        what follows runs without anyone watching."""
+        choice = os.environ.get(variable, "ask").strip().lower()
+        if choice in ("yes", "no"):
+            return choice == "yes"
+        if not (hostterminal.interactive(sys.stdin) and hostterminal.interactive(sys.stdout)):
+            return None
+        self.say()
+        for line in about:
+            self.say(f"  {line}")
+        try:
+            answer = input(f"  {question} [Y/n] ")
+        except (EOFError, OSError):
+            return None
+        return answer.strip().lower() in ("", "y", "yes")
 
     def phase(self, number, title, note=""):
         """The banner that opens one of the install's three layers."""
@@ -474,6 +500,7 @@ class Installer:
         self.phase(1, "Checking this machine", "nothing is changed in this part")
         self.step_1()
         if self.layered and not f.check:
+            self.path_question()
             self.say("  everything IgorLM needs is here")
         self.phase(2, "What an install would do" if f.check else "Installing")
         if self.flags.claude_only:
@@ -507,6 +534,20 @@ class Installer:
         if verifying:
             self.verify_claude()
         return self.closing()
+
+    def path_question(self):
+        """Layer 1's question about PATH: `igorlmctl` goes in ~/.local/bin, and where that is
+        not on PATH and this system keeps a PATH of the user's own to add it to, ask. Step 3
+        adds it on a yes; on a no, or with nobody to ask, step 3 shows the line that does."""
+        folder = os.path.join(self.home, ".local", "bin")
+        if (not hostinstall.PATH_SETTABLE or hostinstall.on_path(folder)
+                or hostinstall.user_path_has(folder)):
+            return
+        self.add_to_path = bool(self.ask(
+            "IGORLM_ADD_TO_PATH", "Add it to your PATH?",
+            about=(f"\033[{HEADING}migorlmctl\033[0m, IgorLM's command, goes in {folder},",
+                   "which is not on your PATH yet. Adding it changes your own PATH setting "
+                   "only (no administrator).")))
 
     def verify_engine(self):
         """Layer three, before Claude Code is connected: is IgorLM there and does it answer?
@@ -737,7 +778,6 @@ class Installer:
         that is said. The installer is LM Studio's (catalog.install_guidance: the line their
         site gives for this system), started in the shell it is written for with this
         terminal as its own, so its progress and any question of its own reach the user."""
-        choice = os.environ.get("IGORLM_LMSTUDIO_HEADLESS", "ask").strip().lower()
         line = os.environ.get("IGORLM_LMSTUDIO_INSTALLER")
         if not line:
             try:
@@ -745,30 +785,25 @@ class Installer:
                 line = catalog.install_guidance(None).get("headless")
             except Exception:                  # no line for this system: nothing to offer
                 line = None
-        if not line or choice == "no":
+        if not line:
             return False
-        if choice != "yes":
-            if not (hostterminal.interactive(sys.stdin) and hostterminal.interactive(sys.stdout)):
-                self.todo("LM Studio was not found, and nobody is at a terminal to ask: its "
-                          "headless engine is not installed here (IGORLM_LMSTUDIO_HEADLESS=yes "
-                          "installs it without asking)")
-                return False
-            self.say()
-            self.say(f"  \033[{HEADING}mLM Studio was not found on this machine.\033[0m IgorLM "
-                     "runs its models through it.")
-            self.say("  It can install LM Studio's headless engine (llmster: no window, the same "
-                     "engine) now,")
-            self.say(f"  with LM Studio's own installer:  {line}")
-            self.say(f"  For the desktop app instead, answer n and get it from {LMSTUDIO_DOWNLOAD}")
-            try:
-                answer = input("  Install LM Studio's headless engine now? [Y/n] ")
-            except (EOFError, OSError):
-                answer = "n"
-            if answer.strip().lower() not in ("", "y", "yes"):
-                return False
+        answer = self.ask(
+            "IGORLM_LMSTUDIO_HEADLESS", "Install LM Studio's headless engine now?",
+            about=(f"\033[{HEADING}mLM Studio was not found on this machine.\033[0m IgorLM runs "
+                   "its models through it.",
+                   "It can install LM Studio's headless engine (llmster: no window, the same "
+                   "engine) now,",
+                   f"with LM Studio's own installer:  {line}",
+                   f"For the desktop app instead, answer n and get it from {LMSTUDIO_DOWNLOAD}"))
+        if answer is None:
+            self.todo("LM Studio was not found, and nobody is at a terminal to ask: its "
+                      "headless engine is not installed here (IGORLM_LMSTUDIO_HEADLESS=yes "
+                      "installs it without asking)")
+        if not answer:
+            return False
         self.todo(f"installing LM Studio's headless engine with its own installer: {line}")
         try:
-            rc = subprocess.run(hostinstall.vendor_line(line),
+            rc = subprocess.run(hostinstall.vendor_line(line), env=hostinstall.vendor_env(),
                                 timeout=LMSTUDIO_INSTALL_TIMEOUT_S).returncode
         except (OSError, subprocess.SubprocessError) as e:
             self.todo(f"LM Studio's installer could not be run: {e}")
@@ -935,8 +970,13 @@ class Installer:
                          os.path.join(self.repo, "bin", "igorlm-describe"),
                          os.path.join(self.repo, "igorlm", "gates", "read_gate.sh")):
                 self.make_executable(path)
-        if hostinstall.on_path(os.path.dirname(link)):
+        folder = os.path.dirname(link)
+        if hostinstall.on_path(folder):
             self.ok("~/.local/bin is on PATH")
+        elif hostinstall.user_path_has(folder) or (
+                self.add_to_path and not self.flags.check and hostinstall.put_on_path(folder)):
+            self.ok("~/.local/bin is on your PATH: every terminal opened from now on finds "
+                    "igorlmctl")
         else:
             self.todo(f"~/.local/bin is not on PATH — {hostinstall.path_advice()}")
             self.yours.append(f"put igorlmctl on PATH — {hostinstall.path_advice()}")
@@ -1866,6 +1906,23 @@ class Installer:
         self.verdict(True)
         return 0
 
+    def show_dashboard(self):
+        """The install's last act for a person at a terminal: IgorLM's own page, opened the
+        way its app entry opens it (igorlm.launch, which prints the address instead where
+        there is no desktop). Seeing it is how they know it runs. Not from a script (no
+        terminal), not when no service was started here, and IGORLM_NO_OPEN=1 opens nothing
+        anywhere."""
+        if (self.skip_services or self.flags.claude_only or self.flags.refresh
+                or not hostterminal.interactive(sys.stdout)):
+            return
+        self.say(f"  Opening its dashboard in your browser now (later: the {hostinstall.ENTRY_NAME} "
+                 "\"IgorLM\", or igorlmctl open).")
+        try:
+            subprocess.run([sys.executable, "-X", "utf8", "-m", "igorlm.launch"], cwd=self.repo,
+                           stdin=subprocess.DEVNULL, timeout=CTL_TIMEOUT_S)
+        except (OSError, subprocess.SubprocessError) as e:
+            self.todo(f"the dashboard could not be opened ({e}): igorlmctl open")
+
     def verdict(self, worked):
         """The last lines a person reads: whether IgorLM is ready, each thing that did not
         work (the run's ✗ lines, in order) and what is left for them to do."""
@@ -1874,6 +1931,7 @@ class Installer:
         self.say()
         if worked:
             self.say(f"\033[{GOOD}m✔ IgorLM is installed and working.\033[0m")
+            self.show_dashboard()
             if self.have_claude:
                 self.yours.append("start a NEW Claude Code session (restart the editor): the "
                                   "tools are there as mcp__igorlm__*")

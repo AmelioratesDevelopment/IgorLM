@@ -141,6 +141,11 @@
     if ($env:IGORLM_GET_ARGS) { $flags = @($env:IGORLM_GET_ARGS -split '\s+' | Where-Object { $_ }) }
     Say "starting the installer: $installer $flags"
     & $installer @flags
+    $ended = $LASTEXITCODE
+    # What the installer added to the user's PATH (igorlmctl's folder, when they said yes), for
+    # this window too.
+    LearnPath
+    $global:LASTEXITCODE = $ended
     if ($LASTEXITCODE -ne 0) {
         Say "IgorLM is not installed yet (the installer ended with exit code $LASTEXITCODE): what to do is above."
     }

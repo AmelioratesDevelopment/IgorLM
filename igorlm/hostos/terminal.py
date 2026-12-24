@@ -4,6 +4,7 @@ nothing at all.
   interactive(stream)   True when `stream` (default: sys.stdin) is a terminal a person can
                         type on or read
   utf8_streams(newline) stdout and stderr write UTF-8, whatever the locale or code page
+  ensure_streams()      stdout and stderr exist, also in a process started with none
 
 A command that asks "Continue? [y/N]" must not ask a stream nobody answers: it refuses
 instead and names the flag that confirms.
@@ -23,9 +24,19 @@ command-line entry point calls it first: both streams become UTF-8 with errors="
 line end too ("\\n" on both systems for the commands whose output is read back). A stream that
 cannot be reconfigured (a test's StringIO) is left alone.
 
+ensure_streams: a process started without a console and without streams of its own has
+sys.stdout and sys.stderr set to None, and the first line it prints ends it with
+AttributeError where nobody sees why. That is every program a Windows shortcut starts on
+pythonw.exe (the Start Menu entry "IgorLM": measured 2026-12-24, the launcher ended on its
+first progress line and the dashboard never opened), and a Linux process started with its
+output closed. ensure_streams() gives each missing stream a writer that discards what it is
+handed, so the program runs as it does with a terminal. A program a shortcut starts calls it
+first.
+
 Never raises: a closed stream, or one with no file descriptor, is not interactive. Stdlib
 only (ctypes and msvcrt on Windows).
 """
+import os
 import sys
 
 from igorlm.hostos import WINDOWS
@@ -36,6 +47,14 @@ def _is_tty(stream):
         return bool(stream.isatty())
     except (AttributeError, OSError, ValueError):
         return False
+
+
+def ensure_streams():
+    """Give sys.stdout and sys.stderr a discarding writer where the process has none (None:
+    a windowless start). Streams that exist are left alone."""
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name, None) is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))  # noqa: SIM115
 
 
 def utf8_streams(newline=None):

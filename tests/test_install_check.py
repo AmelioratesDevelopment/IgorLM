@@ -45,6 +45,7 @@ import release_install_fixture as rif  # noqa: E402
 import standin  # noqa: E402
 from igorlm import claude_config, ctl_link, installer, lms_variants  # noqa: E402
 from igorlm import service_control as sc  # noqa: E402
+from igorlm.hostos import WINDOWS  # noqa: E402
 from igorlm.hostos import desktop as hostdesktop  # noqa: E402
 from igorlm.hostos import install as hostinstall  # noqa: E402
 from igorlm.hostos import launchers  # noqa: E402
@@ -744,6 +745,48 @@ def layer3_nothing_is_asked_where_nothing_can_answer_and_the_last_lines_say_wher
         assert "of 3" not in out and "installed and working" not in out, out
 
 
+def layer1_asks_about_path_and_step_3_adds_the_folder_only_on_a_yes():
+    """igorlmctl's folder is not on PATH. With the answer yes (IGORLM_ADD_TO_PATH=yes, what a
+    y at the prompt gives) step 3 adds it to the user's own PATH and says every new terminal
+    finds igorlmctl; with no, and with nobody to ask (this suite's stdin is nothing), nothing
+    is written and the line that adds it is shown. The "user's PATH" here is a registry key of
+    this test's own (IGORLM_PATH_KEY), never the user's. Where a system keeps no such setting
+    (Linux) the line is shown whatever the answer."""
+    def path_of(key):
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
+                return winreg.QueryValueEx(handle, "Path")[0]
+        except OSError:
+            return None
+
+    key = rf"Software\IgorLM-test-{os.getpid()}-path\Environment"
+    bare = os.pathsep.join(p for p in os.environ.get("PATH", "").split(os.pathsep)
+                           if ".local" not in p)
+    try:
+        for answer in ("no", "ask", "yes"):
+            with tempfile.TemporaryDirectory() as home:
+                rc, out = installer_steps.run(
+                    ["path_question", "step_3"], home,
+                    env={"IGORLM_ADD_TO_PATH": answer, "IGORLM_PATH_KEY": key, "PATH": bare})
+                assert rc == 0, out[-1500:]
+                folder = os.path.join(home, ".local", "bin")
+                added = answer == "yes" and hostinstall.PATH_SETTABLE
+                assert ("every terminal opened from now on finds igorlmctl" in out) == added, \
+                    (answer, out)
+                assert ("~/.local/bin is not on PATH" in out) == (not added), (answer, out)
+                if WINDOWS:
+                    assert path_of(key) == (folder if added else None), (answer, path_of(key))
+    finally:
+        if WINDOWS:
+            import winreg
+            for sub in (key, key.rsplit("\\", 1)[0]):
+                try:
+                    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)
+                except OSError:
+                    pass
+
+
 # ---- the report refresh timer (feature_headless_report_refresh: FR-7, FR-8, step 8b) -------
 # `--check` runs against a throwaway HOME with IGORLM_SKIP_SERVICES=1 and a display/ssh
 # environment pinned per case (the installer decides headless from the caller's own shell, so
@@ -1154,6 +1197,7 @@ TESTS = [check_mode_changes_nothing_and_exits_zero, installer_declares_the_pytho
          it1_check_reports_the_briefing_hook_and_writes_nothing,
          step10_keeps_one_copy_of_settings_json_the_file_as_it_was_before_the_run,
          layer1_lm_studio_is_asked_for_before_anything_is_changed,
+         layer1_asks_about_path_and_step_3_adds_the_folder_only_on_a_yes,
          layer3_claude_code_is_not_connected_after_a_step_that_failed,
          layer3_nothing_is_asked_where_nothing_can_answer_and_the_last_lines_say_where_it_stands,
          check_would_write_the_report_timer_on_a_headless_host,

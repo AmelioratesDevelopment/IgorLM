@@ -245,11 +245,97 @@ def h5_paths_python_and_the_words_of_each_step():
     hostinstall.enable_ansi()                        # never raises, console or not
 
 
+def _throwaway_key():
+    """A registry key of this test's own under HKEY_CURRENT_USER, never the user's
+    Environment; (its path for the host layer, the key to delete afterwards)."""
+    top = rf"Software\IgorLM-test-{secrets.token_hex(4)}"
+    return top + r"\Environment", top
+
+
+def _delete_key(top):
+    import winreg
+    for sub in (top + r"\Environment", top):
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)
+        except OSError:
+            pass
+
+
+def h6_the_users_own_path_gains_one_folder_and_keeps_everything_it_held():
+    """put_on_path, on a registry key of this test's own. A REG_EXPAND_SZ value with a
+    %VARIABLE% in it gains the folder at its end and is otherwise the text and the kind it
+    was; a second call changes nothing; a folder listed under another spelling
+    (%USERPROFILE%, case, a trailing separator) is already there; a key with no Path value
+    gets one. On Linux there is no such setting: nothing is settable and nothing is written."""
+    folder = os.path.join(os.path.expanduser("~"), ".local", "bin")
+    if not WINDOWS:
+        assert hostinstall.PATH_SETTABLE is False
+        assert hostinstall.put_on_path(folder) is False
+        assert hostinstall.user_path_has(folder) is False
+        return
+    import winreg
+    assert hostinstall.PATH_SETTABLE is True
+    key, top = _throwaway_key()
+    assert key != "Environment"
+    try:
+        held = r"%SystemRoot%\system32;C:\Tools\one;"
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, key) as handle:
+            winreg.SetValueEx(handle, "Path", 0, winreg.REG_EXPAND_SZ, held)
+        assert not hostinstall.user_path_has(folder, key)
+        assert hostinstall.put_on_path(folder, key) is True
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
+            value, kind = winreg.QueryValueEx(handle, "Path")
+        assert value == held + folder and kind == winreg.REG_EXPAND_SZ, (value, kind)
+        assert hostinstall.user_path_has(folder, key)
+        assert hostinstall.put_on_path(folder, key) is True
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
+            assert winreg.QueryValueEx(handle, "Path")[0] == value, "a second call adds nothing"
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, key) as handle:
+            winreg.SetValueEx(handle, "Path", 0, winreg.REG_SZ,
+                              r"C:\a;%USERPROFILE%\.LOCAL\bin\\")
+        assert hostinstall.user_path_has(folder, key), "another spelling of the same folder"
+        assert hostinstall.put_on_path(folder, key) is True
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
+            value, kind = winreg.QueryValueEx(handle, "Path")
+        assert value == r"C:\a;%USERPROFILE%\.LOCAL\bin\\" and kind == winreg.REG_SZ, value
+    finally:
+        _delete_key(top)
+    key, top = _throwaway_key()
+    try:
+        assert hostinstall.put_on_path(folder, key) is True       # no key, no value yet
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
+            assert winreg.QueryValueEx(handle, "Path") == (folder, winreg.REG_EXPAND_SZ)
+    finally:
+        _delete_key(top)
+
+
+def h7_a_vendors_line_runs_in_this_systems_shell_and_can_load_its_modules():
+    """vendor_line + vendor_env start the shell a vendor's install line is written for, and
+    the line's exit code is the command's. On Windows that shell is Windows PowerShell, which
+    cannot load its own modules when it inherits PowerShell 7's PSModulePath (Get-FileHash
+    failed, and LM Studio's installer skipped its checksum check, 2026-12-24): with such a
+    variable in the environment handed in, Get-FileHash still works."""
+    if WINDOWS:
+        env = dict(os.environ, PSModulePath=r"C:\Program Files\PowerShell\7\Modules")
+        assert "PSMODULEPATH" not in {k.upper() for k in hostinstall.vendor_env(env)}
+        line = ("(Get-FileHash -LiteralPath $env:ComSpec -Algorithm SHA512 "
+                "-ErrorAction Stop).Algorithm; exit 5")
+    else:
+        env = dict(os.environ)
+        assert hostinstall.vendor_env(env) == env
+        line = "echo SHA512; exit 5"
+    r = subprocess.run(hostinstall.vendor_line(line), env=hostinstall.vendor_env(env),
+                       capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
+    assert r.returncode == 5 and r.stdout.strip() == "SHA512", (r.returncode, r.stdout, r.stderr)
+
+
 TESTS = [h1_a_unit_is_installed_current_and_its_trees_own,
          h2_a_refresh_keeps_the_start_at_login_the_user_chose,
          h3_the_report_refresh_is_described_for_a_tree,
          h4_the_app_entry_is_current_only_for_its_tree_and_template,
-         h5_paths_python_and_the_words_of_each_step]
+         h5_paths_python_and_the_words_of_each_step,
+         h6_the_users_own_path_gains_one_folder_and_keeps_everything_it_held,
+         h7_a_vendors_line_runs_in_this_systems_shell_and_can_load_its_modules]
 
 if __name__ == "__main__":
     _setup()

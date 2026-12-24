@@ -20,6 +20,9 @@ desktop's app entry) is igorlm/hostos/launchers.py; this module holds the rest:
                       the installer's three questions about the installed app entry
   on_path(directory), path_advice()
                       whether ~/.local/bin is on PATH, and how the user puts it there
+  PATH_SETTABLE, user_path_has(directory), put_on_path(directory)
+                      whether this system keeps a PATH of the user's own that a program can
+                      add to, whether it lists `directory`, and adding it (asked first)
   ENTRY_NAME          what the app entry is called here: "app-grid launcher" (a .desktop
                       file) on Linux, "Start Menu entry" (a shortcut) on Windows
   LEGACY_TRAY         whether this system ever had the legacy tray (step 8a)
@@ -32,6 +35,7 @@ desktop's app entry) is igorlm/hostos/launchers.py; this module holds the rest:
                       to install" command, in the shell such lines are written for here:
                       bash on Linux (`curl ... | bash`), PowerShell on Windows
                       (`irm ... | iex`)
+  vendor_env(env)     the environment such a line is run in
 
 Services. A unit is a file in ~/.config/systemd/user on Linux and a per-user scheduled task
 on Windows (igorlm/hostos/services.py). Both are made from the same systemd/*.service text,
@@ -49,11 +53,25 @@ the definition and registering it is a call to Task Scheduler, whose names are p
 whatever the home directory: WRITES_NEED_MANAGER says so, and the installer registers
 nothing under IGORLM_SKIP_SERVICES=1.
 
-The user's PATH is never changed: path_advice() is the line that tells them how.
+The user's PATH. Windows keeps each user's own PATH as a value in the registry
+(HKEY_CURRENT_USER\Environment), which installers add to and every program started afterwards
+gets: put_on_path() appends the folder there, keeping the value's kind and every character of
+what it held (a REG_EXPAND_SZ keeps its %VARIABLES%), and tells running programs the
+environment changed. The installer asks before it calls it. Linux has no such setting: PATH
+is built by the shell's start files, which are the user's own text and are never edited
+(Ubuntu's ~/.profile adds ~/.local/bin at the next login once the folder exists), so there
+PATH_SETTABLE is False and path_advice() is the line that tells the user how.
+
+A vendor's line in Windows PowerShell. Started from PowerShell 7, or from anything PowerShell
+7 started, Windows PowerShell inherits a PSModulePath that names PowerShell 7's modules and
+then cannot load its own (measured 2026-12-24: Get-FileHash failed, and LM Studio's installer
+skipped its checksum verification for that reason). vendor_env() leaves the variable out, so
+Windows PowerShell works out its own.
 
 Stdlib only (ctypes on Windows): the installer runs on the system Python, before the venv.
 """
 import dataclasses
+import contextlib
 import os
 import shutil
 import subprocess
@@ -319,6 +337,63 @@ if WINDOWS:
         return any(os.path.normcase(os.path.normpath(os.path.expandvars(p))) == want
                    for p in (env.get("PATH") or "").split(os.pathsep) if p)
 
+    PATH_SETTABLE = True
+    # Under HKEY_CURRENT_USER: the user's own variables. IGORLM_PATH_KEY names another key,
+    # so that a test's "user PATH" is never the user's.
+    PATH_KEY = os.environ.get("IGORLM_PATH_KEY") or "Environment"
+    _REAL_PATH_KEY = "Environment"
+
+    def _same_folder(entry, directory):
+        spelled = os.path.normcase(os.path.normpath(os.path.expandvars(entry)))
+        return spelled == os.path.normcase(os.path.normpath(directory))
+
+    def _user_path(key):
+        """(the user's own PATH text, its registry kind); ("", REG_EXPAND_SZ) when unset."""
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
+                value, kind = winreg.QueryValueEx(handle, "Path")
+        except OSError:
+            return "", winreg.REG_EXPAND_SZ
+        return (value, kind) if isinstance(value, str) else ("", winreg.REG_EXPAND_SZ)
+
+    def user_path_has(directory, key=PATH_KEY):
+        """Whether the user's own PATH, what a program started from now on gets, lists
+        `directory` (however it is spelled there: %USERPROFILE%, case, slashes)."""
+        return any(_same_folder(e, directory) for e in _user_path(key)[0].split(";") if e)
+
+    def put_on_path(directory, key=PATH_KEY):
+        """Append `directory` to the user's own PATH unless it is listed: True when it is
+        there afterwards. What the value held stays, character for character, and so does its
+        kind. Running programs are told the environment changed (a terminal already open
+        keeps the PATH it started with). No administrator is needed. `key` is for tests."""
+        import winreg
+        if user_path_has(directory, key):
+            return True
+        value, kind = _user_path(key)
+        if kind not in (winreg.REG_SZ, winreg.REG_EXPAND_SZ):
+            kind = winreg.REG_EXPAND_SZ
+        new = value + ("" if not value or value.endswith(";") else ";") + directory
+        try:
+            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, key, 0,
+                                    winreg.KEY_SET_VALUE) as handle:
+                winreg.SetValueEx(handle, "Path", 0, kind, new)
+        except OSError:
+            return False
+        if key == _REAL_PATH_KEY:
+            with contextlib.suppress(Exception):       # the value is written either way
+                import ctypes
+                reached = ctypes.c_size_t()
+                # HWND_BROADCAST, WM_SETTINGCHANGE, SMTO_ABORTIFHUNG, one second a window
+                ctypes.windll.user32.SendMessageTimeoutW(
+                    0xFFFF, 0x001A, 0, "Environment", 0x0002, 1000, ctypes.byref(reached))
+        return True
+
+    def vendor_env(env=None):
+        """`env` (default: this process's) without PSModulePath: see the module's text."""
+        env = os.environ if env is None else env
+        return {k: v for k, v in env.items() if k.upper() != "PSMODULEPATH"}
+
     def vendor_line(text):
         """Run `text` in Windows PowerShell, which every Windows has (a line written for
         PowerShell runs in PowerShell 7 too, but that one is a separate install)."""
@@ -485,6 +560,20 @@ else:
         """Whether `directory` is one of PATH's folders, as text."""
         env = os.environ if env is None else env
         return directory in (env.get("PATH") or "").split(os.pathsep)
+
+    PATH_SETTABLE = False
+
+    def user_path_has(directory, key=None):
+        """False: this system keeps no PATH setting of the user's own."""
+        return False
+
+    def put_on_path(directory, key=None):
+        """False: nothing is written (a shell's start file is the user's own text)."""
+        return False
+
+    def vendor_env(env=None):
+        """`env` (default: this process's), as it is."""
+        return dict(os.environ if env is None else env)
 
     def vendor_line(text):
         """Run `text` in bash."""

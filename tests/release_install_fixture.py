@@ -206,20 +206,21 @@ def safe_vars(home: str) -> dict[str, str]:
     """What keeps an installer run away from this machine's own IgorLM and LM Studio: no
     service changes, no closing summary, the report timer decided by the test and not by the
     desktop it runs on, `lms` and `nvidia-smi` at paths that do not exist, LM Studio's own installer
-    never offered or run, the balancer's and LM Studio's addresses on closed ports, nothing opened, and on Windows units (scheduled
+    never offered or run, the user's PATH never added to, the balancer's and LM Studio's addresses on closed ports, nothing opened, and on Windows units (scheduled
     tasks) that are nobody's. A test that needs one of them real passes it itself."""
     env = {"IGORLM_SKIP_SERVICES": "1", "IGORLM_SKIP_SETUP_SUMMARY": "1",
            "IGORLM_REPORT_TIMER": "on", "IGORLM_NO_OPEN": "1",
            "IGORLM_NVIDIA_SMI": os.path.join(home, "no-nvidia-smi", "nvidia-smi"),
            "IGORLM_LMS": os.path.join(home, "no-lmstudio", "lms"),
-           "IGORLM_LMSTUDIO_HEADLESS": "no",
+           "IGORLM_LMSTUDIO_HEADLESS": "no", "IGORLM_ADD_TO_PATH": "no",
            "IGORLM_INSTALL_LMSTUDIO": closed_url(), "IGORLM_INSTALL_BALANCER": closed_url()}
     if WINDOWS:
         tag = f"IgorLM-test-p{os.getpid()}-{secrets.token_hex(3)}"
         env.update(IGORLM_DAEMON_UNIT=f"{tag}-daemon.service",
                    IGORLM_BALANCER_UNIT=f"{tag}-balancer.service",
                    IGORLM_REPORT_UNIT=f"{tag}-report.timer",
-                   IGORLM_SERVICE_DIR=os.path.join(home, "services"))
+                   IGORLM_SERVICE_DIR=os.path.join(home, "services"),
+                   IGORLM_PATH_KEY=rf"Software\{tag}\Environment")
     return env
 
 

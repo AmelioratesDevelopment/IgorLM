@@ -223,6 +223,44 @@ def the_opener_switch_stops_igorlmctl_from_opening_on_a_desktop():
             (desktop_stage.opened(log), r.stdout)
 
 
+def a_launcher_started_with_no_output_streams_does_what_it_does_with_them():
+    """The Start Menu entry starts the launcher on pythonw.exe: no console, and no stdout or
+    stderr at all (Python sets both to None). On 2026-12-24 that launcher ended on its first
+    progress line, exit 1, and the dashboard never opened, with nothing shown to say why.
+
+    The real launcher is started twice in a throwaway home with units that are nobody's and
+    the daemon's port a closed one, so each run ends the same way (it cannot start anything
+    and shows its failure page): once with streams, once with none (Windows: a detached
+    process; Linux: both descriptors closed). The run without streams ends with the same exit
+    code and hands the opener a page too, where the run with streams did (a recording
+    stand-in, tests/desktop_stage.py: no real browser is reached)."""
+    def launch(home, streams):
+        opener, log = desktop_stage.recording_opener(os.path.join(home, "bin"))
+        port = closed_port()
+        env = staged_env(home, IGORLM_NO_OPEN=None, IGORLM_BALANCER_PORT=port,
+                         IGORLM_BALANCER=f"http://127.0.0.1:{port}/v1",
+                         **{desktop_stage.hostdesktop.OPEN_COMMAND_VAR: opener})
+        argv = [sys.executable, "-X", "utf8", "-m", "igorlm.launch", "--deadline", "1"]
+        if streams:
+            how = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
+                   "stderr": subprocess.DEVNULL}
+        elif os.name == "nt":
+            # No stream is named at all: naming one makes subprocess hand the child all
+            # three, and a detached child that is handed none has none.
+            how = {"creationflags": subprocess.DETACHED_PROCESS}
+        else:
+            how = {"stdin": subprocess.DEVNULL,
+                   "preexec_fn": lambda: (os.close(1), os.close(2))}
+        r = subprocess.run(argv, cwd=ROOT, env=env, timeout=180, **how)
+        return r.returncode, desktop_stage.opened(log, 10.0)
+
+    with tempfile.TemporaryDirectory(prefix="igorlm-entry-", ignore_cleanup_errors=True) as tmp:
+        with_streams = launch(os.path.join(tmp, "a"), True)
+        without = launch(os.path.join(tmp, "b"), False)
+    assert without[0] == with_streams[0], (with_streams, without)
+    assert bool(without[1]) == bool(with_streams[1]), (with_streams, without)
+
+
 class Skip(Exception):
     """A case that cannot run on this machine; main prints it as SKIP, never as a pass."""
 
@@ -232,7 +270,8 @@ TESTS = [the_template_is_the_dashboard_launcher,
          a_missing_template_leaves_the_launcher_alone,
          t46_usage_names_open_dashboard_and_settings, t46_open_help_is_the_launchers_help,
          t46_dashboard_and_settings_print_their_url_headless,
-         the_opener_switch_stops_igorlmctl_from_opening_on_a_desktop]
+         the_opener_switch_stops_igorlmctl_from_opening_on_a_desktop,
+         a_launcher_started_with_no_output_streams_does_what_it_does_with_them]
 
 if __name__ == "__main__":
     failed = skipped = 0

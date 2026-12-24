@@ -108,7 +108,7 @@ The installer works in three layers and says which one it is in:
 3. **Verifying that it works, then connecting Claude Code.** The installed IgorLM is asked
    one real question the way Claude Code will ask (`python -m igorlm.selfcheck`), and only
    after a right answer is Claude Code pointed at it. The last lines say whether IgorLM is
-   ready and list anything left for you to do.
+   ready and list anything left for you to do, and IgorLM's dashboard opens in your browser.
 
 - It installs nothing without asking: on Windows a missing Git or Python (with `winget`),
   and on both systems LM Studio's headless engine when no LM Studio is found. On Ubuntu a
@@ -179,9 +179,9 @@ Nothing asks for an administrator. What differs from Linux is only where things 
 
 - the two services are per-user **Task Scheduler** tasks, `igorlm-balancer` and `igorlm`, which
   start when you log on (their logs are in `%USERPROFILE%\.local\state\igorlm\services`);
-- `igorlmctl` is a small launcher, `%USERPROFILE%\.local\bin\igorlmctl.cmd`. The installer
-  never changes your PATH: when that folder is not on it, step 3 prints the one PowerShell
-  line that adds it;
+- `igorlmctl` is a small launcher, `%USERPROFILE%\.local\bin\igorlmctl.cmd`. When that
+  folder is not on your PATH the installer asks, and on a yes adds it to your own PATH
+  setting (no administrator; `IGORLM_ADD_TO_PATH=yes` or `no` answers ahead of time);
 - the dashboard is opened from the **Start Menu** entry "IgorLM";
 - settings, state and the engine config are in the same places under your profile as on Linux
   (`%USERPROFILE%\.claude`, `.config\igorlm`, `.local\state\igorlm`).
