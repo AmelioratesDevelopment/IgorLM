@@ -1044,7 +1044,7 @@ class Installer:
         point into THIS repo is a collision with another checkout's install (the exact hazard
         --force exists for, see step 7): warn, name what it currently points at, and refuse
         to touch it without --force."""
-        self.say("[8/11] app-grid launcher")
+        self.say(f"[8/11] {hostinstall.ENTRY_NAME}")
         path = launchers.entry_path(self.home)
         source = os.path.join(self.repo, *ENTRY_TEMPLATE)
         try:
@@ -1053,9 +1053,9 @@ class Installer:
         except OSError:
             template = ""
         if template.strip():
-            self.desktop_entry(path, "app-grid launcher", template)
+            self.desktop_entry(path, hostinstall.ENTRY_NAME, template)
         else:
-            self.bad(f"app-grid launcher template missing ({source}): git -C {self.repo} "
+            self.bad(f"{hostinstall.ENTRY_NAME} template missing ({source}): git -C {self.repo} "
                      "checkout -- assets")
         if not self.flags.check:
             launchers.refresh_entries(path)

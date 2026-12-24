@@ -201,7 +201,7 @@ def check_mode_changes_nothing_and_exits_zero():
         entry = _stage_home(home, other, env.get("APPDATA"))
         watched = [home, os.path.dirname(entry)]
         before = [_tree(d) for d in watched]
-        collision = "igorlm.service collision" if UNIT_FILES else "app-grid launcher collision"
+        collision = "igorlm.service collision" if UNIT_FILES else f"{hostinstall.ENTRY_NAME} collision"
         for flags, said in ((("--check",), collision),
                             (("--check", "--force"), "--force: would replace it")):
             r = rif.run_sealed_installer(INSTALL, tmp, home, *flags)
@@ -210,7 +210,7 @@ def check_mode_changes_nothing_and_exits_zero():
                 changed = sorted(p for p in set(was) | set(now) if was.get(p) != now.get(p))
                 assert not changed, f"{flags} must not create, modify or remove: {changed}"
             assert "would: " in r.stdout and said in r.stdout, (flags, r.stdout[-1500:])
-            assert "app-grid launcher" in r.stdout and "[check] complete — nothing changed" \
+            assert hostinstall.ENTRY_NAME in r.stdout and "[check] complete — nothing changed" \
                 in r.stdout, r.stdout[-400:]
             _scratch_is_clean(tmp)
             _no_missing_tool(r)
