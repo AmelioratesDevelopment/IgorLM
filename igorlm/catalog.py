@@ -2051,6 +2051,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    from igorlm.hostos import terminal as hostterminal
+    hostterminal.utf8_streams()
     # Run as igorlm.catalog, not __main__: install_card imports igorlm.catalog, and one
     # module object means one CatalogError class for _cmd_installer_pins to catch.
     from igorlm import catalog as _catalog

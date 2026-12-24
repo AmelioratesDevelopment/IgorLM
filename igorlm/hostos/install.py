@@ -20,6 +20,8 @@ desktop's app entry) is igorlm/hostos/launchers.py; this module holds the rest:
                       the installer's three questions about the installed app entry
   on_path(directory), path_advice()
                       whether ~/.local/bin is on PATH, and how the user puts it there
+  ENTRY_NAME          what the app entry is called here: "app-grid launcher" (a .desktop
+                      file) on Linux, "Start Menu entry" (a shortcut) on Windows
   LEGACY_TRAY         whether this system ever had the legacy tray (step 8a)
   LINK_WORD, LINK_DO, LINK_DID
                       what the `igorlmctl` entry on PATH is called, the verb for making it,
@@ -223,6 +225,7 @@ if WINDOWS:
     import ctypes
     from ctypes import wintypes
 
+    ENTRY_NAME = "Start Menu entry"
     LEGACY_TRAY = False
     LINK_WORD, LINK_DO, LINK_DID = "launcher", "write the launcher", "wrote the launcher"
     WRITES_NEED_MANAGER = True      # a unit is a task: writing one is a call to the manager
@@ -379,6 +382,7 @@ if WINDOWS:
         return ["Exec=" + subprocess.list2cmdline(found["exec"]) + f" (in {found['cwd']})",
                 f"Icon={found['icon']}"]
 else:
+    ENTRY_NAME = "app-grid launcher"
     LEGACY_TRAY = True
     LINK_WORD, LINK_DO, LINK_DID = "symlink", "symlink", "symlinked"
     WRITES_NEED_MANAGER = False     # a unit is a file: the manager is asked afterwards

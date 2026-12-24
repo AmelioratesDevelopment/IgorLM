@@ -1519,4 +1519,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    from igorlm.hostos import terminal as hostterminal
+    hostterminal.utf8_streams()
     raise SystemExit(main())

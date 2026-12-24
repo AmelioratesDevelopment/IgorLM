@@ -133,11 +133,8 @@ def _plain_output() -> None:
     installer's failure text (it holds a ✗) or a path outside that code page then ended the
     run with UnicodeEncodeError on the very line that says how it ended. A stream that
     cannot be reconfigured (a test's StringIO) is left alone."""
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(encoding="utf-8", errors="backslashreplace", newline="\n")
-        except (AttributeError, ValueError):
-            pass
+    from igorlm.hostos import terminal
+    terminal.utf8_streams(newline="\n")
 
 
 def main(argv: list[str], ctx: updater.Context | None = None,

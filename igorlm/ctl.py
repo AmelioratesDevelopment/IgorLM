@@ -1270,7 +1270,7 @@ def do_setup(tree, words):
     daemon is down, and that needs the daemon's venv."""
     if not hosttools.is_program(tree.python):
         log(f"LM Studio setup: not checked. IgorLM's Python environment ({tree.python}) is "
-            f"not installed yet; run ./{INSTALLER} first.")
+            f"not installed yet; run {installer_name(tree)} first.")
         return 1
     return run([tree.python, "-m", "igorlm.setup_check", *words], cwd=tree.repo)
 
@@ -1712,11 +1712,8 @@ def _plain_output():
     """stdout and stderr as this command has always written them: UTF-8 whatever the locale
     (its own text holds a dash and a warning sign outside ASCII), a line break as "\\n" on both systems (a shell reads
     the same bytes everywhere), and a name git printed that is no UTF-8 passed through."""
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(encoding="utf-8", errors="backslashreplace", newline="\n")
-        except (AttributeError, ValueError):
-            pass
+    from igorlm.hostos import terminal
+    terminal.utf8_streams(newline="\n")
 
 
 def main(argv=None):

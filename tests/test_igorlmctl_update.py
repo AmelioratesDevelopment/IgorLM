@@ -53,6 +53,7 @@ sys.path.insert(0, os.path.join(ROOT, "tests"))
 import ctl_fixture  # noqa: E402
 from igorlm import claude_config  # noqa: E402
 from igorlm import service_control  # noqa: E402
+from igorlm.hostos import install as hostinstall  # noqa: E402
 from igorlm.gates import launch  # noqa: E402
 
 DOCTRINE_SRC = os.path.join(ROOT, "docs", "claude-instructions.md")
@@ -851,7 +852,7 @@ def uninstall_removes_the_report_units_in_the_non_skip_branch_too():
 def update_relays_the_installers_report_timer_lines():
     """FR-9: update hides the installer's output unless it fails, so the step 8b lines it
     printed (and only those) are shown, which is how the operator hears the timer landed."""
-    says = ("[8/11] app-grid launcher\n  ok launcher thing\n[8b/11] report refresh timer\n"
+    says = (f"[8/11] {hostinstall.ENTRY_NAME}\n  ok launcher thing\n[8b/11] report refresh timer\n"
             "  ok report timer units written\n  -> timer enabled\n[9/11] registration\n"
             "  ok registered\n")
     with tempfile.TemporaryDirectory() as tmp:

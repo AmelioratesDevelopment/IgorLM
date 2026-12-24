@@ -65,3 +65,12 @@ jobs:
 
       - name: Run every suite
         run: python tests/run_all.py
+
+      # The dashboard's Update and Roll back on a release install, run for real as detached
+      # jobs on a scratch home, offline (tests/it_release_windows.py; about four minutes: it
+      # builds four venvs). Opt-in by its variable; it needs the venv built above.
+      - name: Release update and rollback (offline)
+        if: runner.os == 'Windows'
+        env:
+          IGORLM_IT_RELEASE: "1"
+        run: .venv\Scripts\python.exe tests/it_release_windows.py
