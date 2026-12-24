@@ -68,6 +68,7 @@ from igorlm import bench_stage  # noqa: E402
 from igorlm import bench_validity  # noqa: E402
 from igorlm import statefile  # noqa: E402
 from igorlm import vram_tiers  # noqa: E402
+from igorlm.hostos import files as hostfiles  # noqa: E402
 from igorlm.hostos import procs as hostprocs  # noqa: E402
 from igorlm.hostos import tools as hosttools  # noqa: E402
 
@@ -178,8 +179,7 @@ class RunStore:
             raise UnknownRun(f"no bench run {run_id!r} (ids look like 20261122T101500Z-1a2b3c; "
                              f"igorlmctl bench list shows them)")
         try:
-            with open(self.path(run_id), encoding="utf-8") as f:
-                return json.load(f)
+            return json.loads(hostfiles.read_replaced(self.path(run_id)).decode("utf-8"))
         except FileNotFoundError:
             raise UnknownRun(f"no bench run {run_id!r} in {self.runs} "
                              f"(igorlmctl bench list shows the runs)") from None
@@ -224,8 +224,7 @@ class RunStore:
     def index(self) -> list[dict]:
         """The index's entries, newest first; [] when there is none yet."""
         try:
-            with open(self.index_path, encoding="utf-8") as f:
-                doc = json.load(f)
+            doc = json.loads(hostfiles.read_replaced(self.index_path).decode("utf-8"))
         except (OSError, ValueError):
             return []
         runs = doc.get("runs") if isinstance(doc, dict) else None

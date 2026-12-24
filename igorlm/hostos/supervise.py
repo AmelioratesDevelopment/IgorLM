@@ -112,7 +112,6 @@ RESTART_SEC = 5.0
 TIMEOUT_STOP_SEC = 10.0
 JOB_EMPTY_WAIT_S = 5.0         # how long the end of a job may take before it is reported
 KEY_MAX = 120
-READ_TRIES, READ_RETRY_S = 5, 0.01    # read(): a state file caught while it is replaced
 _KEY_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-_.@")
 
 Policy = collections.namedtuple("Policy", "restart restart_sec prevent success")
@@ -238,21 +237,13 @@ def read(directory, name):
     A supervisor replaces its state file at every change. On Windows a reader that opens
     the file at that instant is refused (PermissionError; measured: 27 of 5,319 reads of a
     file replaced in a loop), which is not "no record": such a read is made again, a few
-    times, before it counts as one. A stop that waited for the record to say "gone" used to
+    times (hostfiles.read_replaced), before it counts as one. A stop that waited for the record to say "gone" used to
     return early on that, with the service still stopping."""
-    for attempt in range(READ_TRIES):
-        try:
-            with open(state_path(directory, name), encoding="utf-8") as f:
-                record = json.load(f)
-        except PermissionError:
-            if attempt + 1 < READ_TRIES:
-                time.sleep(READ_RETRY_S)
-                continue
-            return None
-        except (OSError, ValueError):
-            return None
-        return record if isinstance(record, dict) else None
-    return None
+    try:
+        record = json.loads(hostfiles.read_replaced(state_path(directory, name)).decode("utf-8"))
+    except (OSError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
 
 
 def _same_process(pid, born):

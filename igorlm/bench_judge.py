@@ -778,8 +778,7 @@ def _collect_batch(session: JudgeSession, transport: Transport) -> Outcome:
     result (also those outside the current --tools / --limit selection: they are paid),
     then remove the pending file. Results for an older judge version are cached under
     that version and kept out of this run, so one run never mixes judge versions."""
-    with open(session.pending_path, encoding="utf-8") as f:
-        pending = json.load(f)
+    pending = json.loads(hostfiles.read_replaced(session.pending_path).decode("utf-8"))
     cfg = _batch_config(pending, session)
     session.say(f"Waiting for batch {pending['batch_id']} (most finish within an hour) ...")
     meta, out = pending.get("items") or {}, Outcome(batch=True)
@@ -1068,8 +1067,7 @@ def _read_registry(path: str | None = None) -> dict[str, Any]:
     if not os.path.exists(path):
         return {"schema": 1, "judges": []}
     try:
-        with open(path, encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(path).decode("utf-8"))
     except (OSError, ValueError) as e:
         raise JudgeError(f"{path} is not a readable judge registry: {e}") from None
     if not isinstance(doc, dict) or not isinstance(doc.get("judges"), list):
@@ -1293,8 +1291,7 @@ def run_path(run_id: str) -> str:
 def _load_run(path: str) -> dict:
     if not os.path.exists(path):
         raise JudgeError(f"no run file at {path}")
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+    return json.loads(hostfiles.read_replaced(path).decode("utf-8"))
 
 
 def _load_corpus(run_doc: Mapping) -> Any:

@@ -54,6 +54,7 @@ from igorlm import lmstudio_jobs
 from igorlm import lmstudio_owner
 from igorlm import lms_variants
 from igorlm import statefile
+from igorlm.hostos import files as hostfiles
 from igorlm.hostos import procs as hostprocs
 
 KEEP_TICK_S = 60.0                       # FR-K11: one check a minute, independent of calls
@@ -528,8 +529,7 @@ def read_state(path: str) -> dict:
     """The keeper's state at `path`, merged over fresh_state(); a missing, corrupt or odd
     file is a fresh state (the cap then starts empty, never an exception)."""
     try:
-        with open(path, encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(path).decode("utf-8"))
     except (OSError, ValueError):
         return fresh_state()
     if not isinstance(doc, dict) or doc.get("schema") != 1 or not _valid(doc):

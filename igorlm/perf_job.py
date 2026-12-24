@@ -41,6 +41,7 @@ from typing import Any, NamedTuple
 from igorlm import briefing_log
 from igorlm import perf_progress
 from igorlm import statefile
+from igorlm.hostos import files as hostfiles
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PERFORMANCE_SCRIPT = os.path.join(REPO, "igorlm", "performance.py")
@@ -131,8 +132,7 @@ def _idle(boot_id: str) -> dict:
 def _read_job(path: str) -> dict | None:
     """The job file's job, or None when it is absent, unreadable or not a job."""
     try:
-        with open(path, encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(path).decode("utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(doc, dict) or doc.get("state") not in STATES:

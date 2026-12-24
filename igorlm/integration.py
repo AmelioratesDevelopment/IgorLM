@@ -48,6 +48,7 @@ import time
 from typing import NamedTuple
 
 from igorlm import briefing_log, claude_config, statefile
+from igorlm.hostos import files as hostfiles
 from igorlm.release import layout as release_layout
 from igorlm.setting import Setting
 
@@ -170,8 +171,7 @@ def read_pointer(path: str | None = None) -> tuple[dict | None, str]:
     file is simply absent, else why it was not usable (it names the file)."""
     path = path or pointer_path()
     try:
-        with open(path, encoding="utf-8") as f:
-            raw = f.read()
+        raw = hostfiles.read_replaced(path).decode("utf-8")
     except FileNotFoundError:
         return None, ""
     except (OSError, UnicodeDecodeError) as e:
@@ -218,8 +218,7 @@ def write_heartbeat(plugin_root: str, now: float | None = None) -> None:
 def read_heartbeat() -> dict | None:
     """The last heartbeat record, or None when there is none or it is unreadable."""
     try:
-        with open(heartbeat_path(), encoding="utf-8") as f:
-            data = json.load(f)
+        data = json.loads(hostfiles.read_replaced(heartbeat_path()).decode("utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict) or not isinstance(data.get("ts"), (int, float)):

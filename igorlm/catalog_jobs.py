@@ -56,6 +56,7 @@ from igorlm import briefing_log
 from igorlm import catalog
 from igorlm import lmstudio_locate
 from igorlm import statefile
+from igorlm.hostos import files as hostfiles
 from igorlm.hostos import locks
 from igorlm.hostos import net as hostnet
 
@@ -665,8 +666,7 @@ class Runner:
         """(job, None), (None, None) when there is none, or (None, why) for a bad file."""
         path = self._job_path()
         try:
-            with open(path, encoding="utf-8") as f:
-                doc = json.load(f)
+            doc = json.loads(hostfiles.read_replaced(path).decode("utf-8"))
         except FileNotFoundError:
             return None, None
         except (OSError, ValueError) as e:

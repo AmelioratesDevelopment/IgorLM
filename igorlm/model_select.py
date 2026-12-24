@@ -783,8 +783,7 @@ def _bak_version(path):
     """The version in <path>.bak (the previous save, or the file a reset moved away), else 0.
     Read for numbering only, never for routing (H2-5)."""
     try:
-        with open(path + ".bak", "rb") as f:
-            doc = json.loads(f.read(LISTING_MAX_BYTES))
+        doc = json.loads(hostfiles.read_replaced(path + ".bak")[:LISTING_MAX_BYTES])
     except (OSError, ValueError):
         return 0
     v = doc.get("version") if isinstance(doc, dict) else None

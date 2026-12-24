@@ -1202,7 +1202,40 @@ def t_vision_a_part_back_during_verify_fails_with_its_cause():
     assert job["lmstudio_job_id"] is None, job
 
 
-TESTS = [t11_step_follows_every_arrow_of_the_state_machine,
+def t47_the_job_is_never_read_as_none_while_the_file_is_being_saved():
+    """Runner.job() answers a job on every read while another thread re-saves the job file
+    in a loop (as the worker does at every step). On Windows a read that opens the file at
+    the instant of the replace is refused (PermissionError); read as "no job", it made
+    tests/test_catalog_api.py ec15 fail on the hosted runner (`runner.job()` was None between
+    two reads). Real file, real Runner, real saves; the reads go through
+    hostfiles.read_replaced."""
+    s = Stage()
+    s.persist(state=cj.DOWNLOADING)
+    r = s.runner()
+    stop = threading.Event()
+    saved = []
+
+    def saver():
+        n = 0
+        while not stop.is_set():
+            n += 1
+            r._save(dict(r.job(), bytes_done=n))
+            saved.append(n)
+    t = threading.Thread(target=saver, daemon=True)
+    t.start()
+    try:
+        until(lambda: saved)
+        for _ in range(4000):
+            job = r.job()
+            assert job is not None and job["state"] == cj.DOWNLOADING, job
+    finally:
+        stop.set()
+        t.join(10)
+    assert len(saved) > 10, "the saving thread hardly ran"
+
+
+TESTS = [t47_the_job_is_never_read_as_none_while_the_file_is_being_saved,
+         t11_step_follows_every_arrow_of_the_state_machine,
          t12_verify_on_real_temp_files, t13_an_unchanged_file_is_not_read_twice,
          t14_disk_need_bytes_cases, ec03_a_short_disk_is_refused_before_any_download_request,
          t15_one_slot, t15_start_takes_over_an_orphaned_job_instead_of_overwriting_it,

@@ -586,8 +586,7 @@ def load(path: str | None = None) -> tuple[list[dict], list[str]]:
     nothing is ever offered from a catalog that is partly wrong. Every problem names the file."""
     path = catalog_path(path)
     try:
-        with open(path, encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(path).decode("utf-8"))
     except (OSError, ValueError) as e:
         return [], [f"{path}: cannot read the catalog: {e}"]
     problems = validate_doc(doc)
@@ -1501,8 +1500,7 @@ def merge_pin_fields(existing: Any, fields: list[dict]) -> tuple[dict, bool]:
 def _read_doc(path: str) -> Any:
     """The JSON at `path`, None when there is no file. Raises ValueError when unparsable."""
     try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
+        return json.loads(hostfiles.read_replaced(path).decode("utf-8"))
     except FileNotFoundError:
         return None
 
@@ -1629,8 +1627,7 @@ def read_hash_cache(state: str) -> dict:
     """The hash cache's files map ({abs path: row}), or {} when it is absent, unreadable or not
     the current schema: a missing proof is "not verified", never an error."""
     try:
-        with open(os.path.join(state, HASH_CACHE_FILE), encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(os.path.join(state, HASH_CACHE_FILE)).decode("utf-8"))
     except (OSError, ValueError):
         return {}
     if not isinstance(doc, dict) or doc.get("schema") != HASH_CACHE_SCHEMA:
@@ -1645,8 +1642,7 @@ def read_screening(state: str) -> dict:
     """The screening marks ({entry id: row}), or {} when the file is absent, unreadable or not
     the current schema; a row that is not an object is skipped."""
     try:
-        with open(os.path.join(state, SCREENING_FILE), encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(os.path.join(state, SCREENING_FILE)).decode("utf-8"))
     except (OSError, ValueError):
         return {}
     if not isinstance(doc, dict) or doc.get("schema") != SCREENING_SCHEMA:
