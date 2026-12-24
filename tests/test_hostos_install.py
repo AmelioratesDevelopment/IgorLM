@@ -309,6 +309,61 @@ def h6_the_users_own_path_gains_one_folder_and_keeps_everything_it_held():
         _delete_key(top)
 
 
+def h6b_the_users_own_path_loses_one_folder_and_keeps_everything_else():
+    """take_off_path, on a registry key of this test's own. The folder is removed under
+    another spelling (%USERPROFILE%, case, a trailing separator); the other entries keep their
+    text and order, and the value keeps its kind; a folder that is not listed changes nothing
+    (not even the kind). On Linux there is no such setting: True, and nothing is written."""
+    folder = os.path.join(os.path.expanduser("~"), ".local", "bin")
+    if not WINDOWS:
+        assert hostinstall.take_off_path(folder) is True
+        assert hostinstall.user_path_has(folder) is False
+        return
+    import winreg
+
+    def seed(key, text, kind):
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, key) as handle:
+            winreg.SetValueEx(handle, "Path", 0, kind, text)
+
+    def read(key):
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
+            return winreg.QueryValueEx(handle, "Path")
+
+    key, top = _throwaway_key()
+    assert key != "Environment"
+    try:
+        other = r"%SystemRoot%\system32;C:\Tools\one"
+        for spelling in (folder, r"%USERPROFILE%\.local\bin", folder.upper(),
+                         folder + "\\", folder.replace("\\", "/")):
+            seed(key, f"{other};{spelling};C:\\Tools\\two", winreg.REG_EXPAND_SZ)
+            assert hostinstall.take_off_path(folder, key) is True, spelling
+            assert read(key) == (f"{other};C:\\Tools\\two", winreg.REG_EXPAND_SZ), (
+                spelling, read(key))
+            assert not hostinstall.user_path_has(folder, key), spelling
+        seed(key, f"{folder};{other}", winreg.REG_SZ)               # first, and kind REG_SZ
+        assert hostinstall.take_off_path(folder, key) is True
+        assert read(key) == (other, winreg.REG_SZ), read(key)
+        held = r"C:\a;%SystemRoot%\b;"                                # not listed: untouched
+        seed(key, held, winreg.REG_SZ)
+        assert hostinstall.take_off_path(folder, key) is True
+        assert read(key) == (held, winreg.REG_SZ), read(key)
+        seed(key, folder, winreg.REG_EXPAND_SZ)                      # the only entry
+        assert hostinstall.take_off_path(folder, key) is True
+        assert read(key) == ("", winreg.REG_EXPAND_SZ), read(key)
+    finally:
+        _delete_key(top)
+    key, top = _throwaway_key()
+    try:
+        assert hostinstall.take_off_path(folder, key) is True        # no key, no value: nothing
+        try:
+            winreg.OpenKey(winreg.HKEY_CURRENT_USER, key).Close()
+            raise AssertionError("take_off_path created a key to remove nothing from")
+        except OSError:
+            pass
+    finally:
+        _delete_key(top)
+
+
 def h7_a_vendors_line_runs_in_this_systems_shell_and_can_load_its_modules():
     """vendor_line + vendor_env start the shell a vendor's install line is written for, and
     the line's exit code is the command's. On Windows that shell is Windows PowerShell, which
@@ -335,6 +390,7 @@ TESTS = [h1_a_unit_is_installed_current_and_its_trees_own,
          h4_the_app_entry_is_current_only_for_its_tree_and_template,
          h5_paths_python_and_the_words_of_each_step,
          h6_the_users_own_path_gains_one_folder_and_keeps_everything_it_held,
+         h6b_the_users_own_path_loses_one_folder_and_keeps_everything_else,
          h7_a_vendors_line_runs_in_this_systems_shell_and_can_load_its_modules]
 
 if __name__ == "__main__":
