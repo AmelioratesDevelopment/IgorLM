@@ -767,8 +767,8 @@ class Installer:
         elif self.flags.refresh:
             self.bad(f"no working venv at {venv}: --refresh does not create a venv (the "
                      "release updater makes each version's venv before switching)")
-        elif self.act(f"create {venv} from requirements.txt (a minute or two: it downloads "
-                      "IgorLM's Python packages)"):
+        elif self.act(f"create {venv} from requirements.txt"):
+            self.say("      (a minute or two: it downloads IgorLM's Python packages)")
             requirements = os.path.join(repo, "requirements.txt")
             uv = hosttools.on_path("uv")
             if uv:

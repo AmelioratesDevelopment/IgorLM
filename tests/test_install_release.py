@@ -408,12 +408,19 @@ CHANGED_ON_PURPOSE: tuple[re.Pattern[str], ...] = (
     # the hook table's fifth row (the shell gate for Claude Code's PowerShell tool), which the
     # reference commit's table did not have: one more line in step 10
     re.compile(r"PowerShell gate hook "),
+    # The three layers (2026-12-24). A banner opens each, after an empty line (empty lines are
+    # not compared: see _compared). LM Studio is asked for in step 1, before anything is
+    # changed, where it was step 4's to report: its ✗ line moved up, and a dry run that lacks
+    # a hard prerequisite says it goes on anyway.
+    re.compile(r"━━ \d of 3 · "),
+    re.compile(r"LM Studio \+ lms CLI \("),
+    re.compile(r"check: continuing anyway — later steps may report less"),
 )
 
 
 def _compared(text: str) -> str:
     return "\n".join(ln for ln in text.split("\n")
-                     if not any(p.search(ln) for p in CHANGED_ON_PURPOSE))
+                     if ln.strip() and not any(p.search(ln) for p in CHANGED_ON_PURPOSE))
 
 
 def _first_difference(a: str, b: str) -> str:
