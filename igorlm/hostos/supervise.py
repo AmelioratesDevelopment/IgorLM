@@ -237,8 +237,8 @@ def read(directory, name):
     A supervisor replaces its state file at every change. On Windows a reader that opens
     the file at that instant is refused (PermissionError; measured: 27 of 5,319 reads of a
     file replaced in a loop), which is not "no record": such a read is made again, a few
-    times (hostfiles.read_replaced), before it counts as one. A stop that waited for the record to say "gone" used to
-    return early on that, with the service still stopping."""
+    times (hostfiles.read_replaced), before it counts as one. A stop that waited for the
+    record to say "gone" used to return early on that, with the service still stopping."""
     try:
         record = json.loads(hostfiles.read_replaced(state_path(directory, name)).decode("utf-8"))
     except (OSError, ValueError):
