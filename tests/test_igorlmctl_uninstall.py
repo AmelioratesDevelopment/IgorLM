@@ -328,6 +328,38 @@ def u8_a_tree_without_the_mark_stays_and_is_named_your_own_copy(tmp: str) -> Non
 
 
 @in_tmp
+def u8b_a_release_app_directory_is_removed_only_where_the_layout_says_it_is_in_force(tmp: str):
+    """The default app directory of THIS system (layout.app_root: ~/.local/share/igorlm/app on
+    Linux, %LOCALAPPDATA%\\igorlm\\app on Windows) is IgorLM's own and goes after the command
+    ends; an app directory somewhere else, when IGORLM_APP_DIR does not name it, stays and is
+    named as left."""
+    h = Home(tmp)
+    default = (os.path.join(h.home, "AppData", "Local", "igorlm", "app") if WINDOWS
+               else os.path.join(h.home, ".local", "share", "igorlm", "app"))
+    current = ctl_fixture.release_app(default, "0.9.9", "lib")
+    r = subprocess.run(ctl_fixture.argv(current, "uninstall", "--all", "--yes"),
+                       env=h.env(IGORLM_KEEP_TREE="0"), capture_output=True, text=True,
+                       encoding="utf-8", timeout=120, stdin=subprocess.DEVNULL)
+    out = ok(r)
+    assert "IgorLM itself" in out and "in a moment" in out, out
+    assert gone_within(default), f"the default app directory stayed:\n{out}"
+    assert h.all_gone(), out
+    # not the directory in force: it stays, and is named
+    elsewhere = os.path.join(tmp, "elsewhere", "app")
+    current = ctl_fixture.release_app(elsewhere, "0.9.9", "lib")
+    h2 = Home(os.path.join(tmp, "two"))
+    r = subprocess.run(ctl_fixture.argv(current, "uninstall", "--all", "--yes"),
+                       env=h2.env(IGORLM_KEEP_TREE="0"), capture_output=True, text=True,
+                       encoding="utf-8", timeout=120, stdin=subprocess.DEVNULL)
+    out = ok(r)
+    assert "IgorLM itself" not in out and "in a moment" not in out, out
+    time.sleep(SWEEP_WAIT)
+    assert os.path.isdir(elsewhere) and os.path.isfile(os.path.join(current, "RELEASE.json")), out
+    assert elsewhere + os.sep in out and "every installed version" in out, \
+        f"the app directory that stays is not named:\n{out}"
+
+
+@in_tmp
 def u9_keep_never_asks_and_odd_words_are_refused(tmp: str) -> None:
     h = Home(tmp)
     before, dirs = h.snapshot(), h.dirs()
@@ -368,6 +400,7 @@ TESTS = [u1_plain_uninstall_leaves_igorlms_own_files_on_purpose,
          u7_a_fetched_tree_is_removed_after_the_command_ends,
          u7b_the_keep_tree_switch_keeps_even_a_fetched_tree,
          u8_a_tree_without_the_mark_stays_and_is_named_your_own_copy,
+         u8b_a_release_app_directory_is_removed_only_where_the_layout_says_it_is_in_force,
          u9_keep_never_asks_and_odd_words_are_refused,
          u10_a_second_clean_uninstall_finds_nothing_left]
 

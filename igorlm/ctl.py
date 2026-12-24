@@ -1558,6 +1558,20 @@ def uninstall_args(words):
         refuse("uninstall", "takes --all or --keep, not both", "--keep")
 
 
+def app_in_force(app):
+    """Whether `app` is the app directory the release layout says is in force on this system
+    (its per-system default place, or IGORLM_APP_DIR when that is set): the one rule is
+    layout.app_root. When it cannot be asked, or the spellings differ beyond case and
+    separators, the answer is no: nothing is removed on a doubt."""
+    try:
+        from igorlm.release import layout
+        force = layout.app_root()
+    except Exception:
+        return False
+    same = lambda p: os.path.normcase(os.path.realpath(p))      # noqa: E731
+    return same(app) == same(force)
+
+
 def own_folder(tree, fetched):
     """The folder a clean uninstall may remove with everything in it, or None: a release
     install's app directory in its default place (IgorLM's own, whatever is in it), and a
@@ -1567,7 +1581,7 @@ def own_folder(tree, fetched):
         return None
     if tree.kind == RELEASE_KIND:
         app = os.path.dirname(os.path.dirname(tree.here))
-        return app if app == os.path.join(tree.home, *DEFAULT_APP) else None
+        return app if app_in_force(app) else None
     return tree.here if fetched else None
 
 
@@ -1701,6 +1715,8 @@ def uninstall_rest(tree, words, fetched):
         if tree.kind != RELEASE_KIND and not own_folder(tree, fetched):
             log(f"  {tree.here} is your own copy of the code (IgorLM did not download it): "
                 "it stays")
+        if tree.kind == RELEASE_KIND and not own_folder(tree, fetched):
+            uninstall_app_left(tree)         # an app directory that is not the one in force
     else:
         log("left in place on purpose — remove by hand for a full wipe, or run igorlmctl "
             "uninstall --all:")
