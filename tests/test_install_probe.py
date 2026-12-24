@@ -48,6 +48,8 @@ import tomllib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(1, os.path.join(ROOT, "tests"))
+import release_install_fixture as rif  # noqa: E402  (home_vars, WINDOWS_KEEP)
 SAFE = tempfile.mkdtemp(prefix="igorlm-install-probe-test-")
 atexit.register(shutil.rmtree, SAFE, True)
 
@@ -392,8 +394,11 @@ def cli(*args, flags=(), extra_env=None):
     """The real `python3 -m igorlm.backends first-config ...` from the checkout root, as
     install.sh runs it, in a temp HOME: (rc, stdout, stderr)."""
     home = tempfile.mkdtemp(dir=SAFE, prefix="home-")
-    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home, **HERMETIC,
-           **(extra_env or {})}
+    # Nothing of the caller's but PATH and, on Windows, the system's own variables: without
+    # SystemRoot no process there can open a socket, and every probe would read "did not answer".
+    env = {k: v for k, v in os.environ.items() if k.upper() in rif.WINDOWS_KEEP}
+    env.update(rif.home_vars(home), PATH=os.environ.get("PATH", "/usr/bin:/bin"), **HERMETIC,
+               **(extra_env or {}))
     p = subprocess.run([sys.executable, *flags, "-m", "igorlm.backends", *args], cwd=ROOT,
                        env=env, capture_output=True, text=True, timeout=60)
     return p.returncode, p.stdout, p.stderr

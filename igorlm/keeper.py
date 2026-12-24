@@ -54,6 +54,8 @@ from igorlm import lmstudio_jobs
 from igorlm import lmstudio_owner
 from igorlm import lms_variants
 from igorlm import statefile
+from igorlm.hostos import files as hostfiles
+from igorlm.hostos import procs as hostprocs
 
 KEEP_TICK_S = 60.0                       # FR-K11: one check a minute, independent of calls
 JITTER = 0.10                            # +- 10 % so several hosts never tick in step
@@ -496,13 +498,14 @@ def other_vram_mib(used: int | None, apps: bench_probe.ComputeApps | None) -> in
 def fresh_state() -> dict:
     """The state before any tick. The keeper's own lifecycle rides along
     (bug_keeper_tick_not_recorded): the stand-down's `unit`, the start record (`keeper_pid`,
-    `keeper_started`, `keeper_start_ticks`, `first_by`) and the last failed check (`error`,
-    `error_at`). They are additive: a file without them reads them as these defaults."""
+    `keeper_started`, `keeper_start_ticks` with its `keeper_start_unit`, `first_by`) and the
+    last failed check (`error`, `error_at`). They are additive: a file without them reads
+    them as these defaults."""
     return {"schema": 1, "verdict": None, "rule": None, "detail": "", "would": "", "until": None,
             "since": 0.0, "tick": 0.0, "failures": 0, "backoff_until": 0.0, "loads": [],
             "streak": 0, "role": "", "owner": "", "load": "", "unit": "", "keeper_pid": 0,
-            "keeper_started": 0.0, "keeper_start_ticks": 0, "first_by": 0.0, "error": "",
-            "error_at": 0.0, "confirm_skips": 0}
+            "keeper_started": 0.0, "keeper_start_ticks": 0, "keeper_start_unit": "",
+            "first_by": 0.0, "error": "", "error_at": 0.0, "confirm_skips": 0}
 
 
 def _number(value: object) -> bool:
@@ -526,8 +529,7 @@ def read_state(path: str) -> dict:
     """The keeper's state at `path`, merged over fresh_state(); a missing, corrupt or odd
     file is a fresh state (the cap then starts empty, never an exception)."""
     try:
-        with open(path, encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(path).decode("utf-8"))
     except (OSError, ValueError):
         return fresh_state()
     if not isinstance(doc, dict) or doc.get("schema") != 1 or not _valid(doc):
@@ -617,12 +619,15 @@ def started(state: Mapping, pid: int, now: float, first_by: float,
             start_ticks: int | None = None) -> dict:
     """The start record a keeper thread saves when it starts (bug_keeper_tick_not_recorded):
     its process `pid`, when it started and when its first check is due, and the process's own
-    /proc start ticks (process_start_ticks(); 0 when unknown), which keeper_alive() compares
-    exactly. The verdict, tick, attempts and backoff stay as they are (they outlive a restart);
-    a failure an earlier keeper recorded is cleared. Pure."""
+    start as this system counts it (process_start_ticks(); 0 when unknown), which
+    keeper_alive() compares exactly, with the name of the unit it is counted in
+    (`keeper_start_unit`: this system's, see keeper_alive()). The verdict, tick, attempts and
+    backoff stay as they are (they outlive a restart); a failure an earlier keeper recorded
+    is cleared. Pure."""
     new = dict(state)
     new.update(keeper_pid=pid, keeper_started=now, keeper_start_ticks=start_ticks or 0,
-               first_by=first_by, error="", error_at=0.0)
+               keeper_start_unit=hostprocs.STARTED_UNIT, first_by=first_by, error="",
+               error_at=0.0)
     return new
 
 
@@ -635,100 +640,77 @@ def failed(state: Mapping, text: str, now: float) -> dict:
 
 
 # ---- is the keeper that recorded the start alive? (OD-3 (a)) -----------------------------------
-PROC = "/proc"
-START_SLACK_S = 1.0           # /proc/stat's btime is whole seconds
+# The process facts come from the host layer (igorlm.hostos.procs: /proc on Linux, the
+# process API on Windows), so the rule below is one rule on both systems.
+#
+# `keeper_start_ticks` is hostprocs.started() of the keeper's process: equal for the same
+# process, different for another one that later got the same pid. The two systems count it in
+# different units (clock ticks since boot on Linux, 100 ns since 1601 on Windows), and the
+# value is written down, so `keeper_start_unit` beside it names the unit (the writer's
+# hostprocs.STARTED_UNIT). A record with ticks and no unit was written before the unit was
+# recorded, by a build that ran on Linux only: its ticks are Linux's (LEGACY_START_UNIT), so
+# such a file keeps working after an update with nothing to migrate. A record in another
+# system's unit is not about a process of this machine: its pid says nothing here, and
+# keeper_alive() answers None (cannot tell), never a guess.
+START_SLACK_S = 1.0           # Linux's boot time (hostprocs.started_at) is whole seconds
+LEGACY_START_UNIT = hostprocs.BOOT_TICKS
 
 
 def _positive_int(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
 
 
-def _boot_time() -> float | None:
-    try:
-        with open(os.path.join(PROC, "stat"), encoding="ascii") as f:
-            for line in f:
-                if line.startswith("btime "):
-                    return float(line.split()[1])
-    except (OSError, ValueError, IndexError):
-        return None
-    return None
-
-
-def _stat_fields(stat: str) -> tuple[str, int] | None:
-    """(state letter, field 22: the start time in clock ticks after boot) from a
-    /proc/<pid>/stat line, or None when unreadable. The name (field 2) may hold spaces and
-    parentheses, so the fields are split after its last closing parenthesis."""
-    try:
-        fields = stat[stat.rindex(")") + 2:].split()
-        return fields[0], int(fields[19])
-    except (ValueError, IndexError):
-        return None
-
-
-def _read_stat(pid: int) -> str:
-    """/proc/<pid>/stat's text.
-
-    Raises:
-        FileNotFoundError: the pid is gone.
-        OSError: the entry could not be read.
-    """
-    with open(os.path.join(PROC, str(pid), "stat"), encoding="utf-8", errors="replace") as f:
-        return f.read()
-
-
 def process_start_ticks(pid: int) -> int | None:
-    """`pid`'s /proc start time in clock ticks after boot (field 22), or None when the pid is
-    gone or /proc cannot tell. It never changes for a process and does not follow the wall
-    clock, so the start record keeps it (gate M1 of bug_keeper_tick_not_recorded)."""
-    try:
-        seen = _stat_fields(_read_stat(pid))
-    except OSError:
-        return None
-    return seen[1] if seen else None
+    """`pid`'s start as this system counts it (hostprocs.started(): clock ticks since boot on
+    Linux, 100 ns since 1601 on Windows), or None when the pid is gone or cannot be read. It
+    never changes for a process and does not follow the wall clock, so the start record keeps
+    it (gate M1 of bug_keeper_tick_not_recorded)."""
+    return hostprocs.started(pid)
 
 
-def _started_by_wall_clock(ticks: int, since: float) -> bool | None:
-    """A record without start ticks (an older build): the process's start epoch (btime plus
-    its ticks) is not after `since`, give or take START_SLACK_S. A wall-clock step can fool it,
-    which is why new records carry the ticks."""
-    boot = _boot_time()
-    try:
-        hertz = os.sysconf("SC_CLK_TCK")
-    except (ValueError, OSError):
-        return None
-    if boot is None or hertz <= 0:
-        return None
-    return boot + ticks / hertz <= since + START_SLACK_S
+def start_unit(state: Mapping) -> str:
+    """The unit a state record's `keeper_start_ticks` is counted in: the recorded
+    `keeper_start_unit`; LEGACY_START_UNIT for ticks without one; "" for a record that holds
+    neither (it carries no system's value: only a pid and a wall-clock start). Pure."""
+    unit = state.get("keeper_start_unit")
+    if isinstance(unit, str) and unit:
+        return unit
+    return LEGACY_START_UNIT if _positive_int(state.get("keeper_start_ticks")) else ""
+
+
+def _started_by_wall_clock(pid: int, since: float) -> bool | None:
+    """A record without start ticks (an older build, or a start that could not be read): the
+    process's start on the wall clock (hostprocs.started_at) is not after `since`, give or
+    take START_SLACK_S. A wall-clock step can fool it on Linux, which is why new records
+    carry the ticks. None when the start cannot be read."""
+    born = hostprocs.started_at(pid)
+    return None if born is None else born <= since + START_SLACK_S
 
 
 def keeper_alive(state: Mapping) -> bool | None:
     """Whether the keeper the state file's start record names still runs: its `keeper_pid`
-    exists in /proc, is not a zombie, and is the same process (its start ticks equal the
-    recorded `keeper_start_ticks`; a reused pid has others). A record from an older build has
-    no ticks: then the pid must have begun no later than `keeper_started`. False without a
-    start record or when the pid is gone; None where /proc cannot tell (another platform, an
-    unreadable entry). Reads /proc only: Home's files-only rule holds."""
+    is a process that has not exited (a zombie has), and it is the same process (its start
+    equals the recorded `keeper_start_ticks`; a reused pid has another). A record without
+    ticks: then the pid must have begun no later than `keeper_started`. False without a start
+    record or when the pid is gone; None where it cannot be told: the process may not be
+    read, or the record was written on another kind of system (start_unit() is not this
+    system's hostprocs.STARTED_UNIT). Reads process facts only (hostprocs): Home's files-only
+    rule holds."""
     pid = _positive_int(state.get("keeper_pid"))
     if not pid:
         return False
-    if not os.path.isdir(os.path.join(PROC, "self")):
+    unit = start_unit(state)
+    if unit and unit != hostprocs.STARTED_UNIT:
         return None
-    try:
-        seen = _stat_fields(_read_stat(pid))
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return None
-    if seen is None:
-        return None
-    letter, ticks = seen
-    if letter in ("Z", "X"):
-        return False
+    ticks = hostprocs.running_since(pid)
+    if ticks is None:
+        gone = not hostprocs.alive(pid) or hostprocs.zombie(pid)
+        return False if gone else None
     recorded = _positive_int(state.get("keeper_start_ticks"))
     if recorded:
         return ticks == recorded
     since = _seconds(state.get("keeper_started"))
-    return True if not since else _started_by_wall_clock(ticks, since)
+    return True if not since else _started_by_wall_clock(pid, since)
 
 
 # ---- the freed marker (FR-K15) ------------------------------------------------------------------

@@ -18,8 +18,10 @@ gate in-process, unchanged, or renders the SessionStart doctrine. The properties
   * T-22  session-start in plugin mode writes the heartbeat (time and CLAUDE_PLUGIN_ROOT); in
           settings mode it does not,
   * TM-1  for one deny-worthy payload per gate (read, bash, clew, subagent), the entry's
-          stdout in plugin mode equals the gate's own stdout run directly (read through
-          read_gate.sh, as settings.json runs it); in settings mode the entry prints nothing,
+          stdout in plugin mode equals the gate's own stdout run as settings.json runs it on
+          this system (igorlm/gates/launch.py: on Linux each script by its path, read through
+          read_gate.sh; on Windows `python <script>`); in settings mode the entry prints
+          nothing,
   * TM-3  session-start with the daemon up: the doctrine and no daemon-down systemMessage.
 
 (T-10, the doctrine's 9,900-character budget, is tests/test_doctrine_budget.py.)
@@ -52,9 +54,9 @@ ENTRY = os.path.join(ROOT, "igorlm", "gates", "plugin_entry.py")
 GATES = os.path.join(ROOT, "igorlm", "gates")
 DOCTRINE = os.path.join(ROOT, "docs", "claude-instructions.md")
 DEAD = gate_stubs.free_port()
-GATE_HOOKS = ("read", "bash", "clew", "subagent")
-GATE_FILES = {"read": "read_gate.py", "bash": "bash_gate.py", "clew": "clew_gate.py",
-              "subagent": "subagent_brief.py"}
+GATE_HOOKS = ("read", "bash", "powershell", "clew", "subagent")
+GATE_FILES = {"read": "read_gate.py", "bash": "bash_gate.py", "powershell": "powershell_gate.py",
+              "clew": "clew_gate.py", "subagent": "subagent_brief.py"}
 SCRATCH = tempfile.mkdtemp(prefix="plugin-entry-")   # every temp dir below; removed at the end
 
 
@@ -71,7 +73,8 @@ def new_home(mode=None):
 def env_for(home, daemon=DEAD, balancer=DEAD, **extra):
     env = {k: v for k, v in os.environ.items()
            if k not in ("IGORLM_CLAUDE_INTEGRATION", "CLAUDE_PLUGIN_ROOT")}
-    env.update(HOME=home, IGORLM_DAEMON_PORT=str(daemon), IGORLM_BALANCER_PORT=str(balancer),
+    env = gate_stubs.home_env(home, env)      # HOME, and USERPROFILE for Windows
+    env.update(IGORLM_DAEMON_PORT=str(daemon), IGORLM_BALANCER_PORT=str(balancer),
                CLEW_STATE_HOME=extra.pop("clew_home", os.path.join(home, "clew-state")))
     env.update(extra)
     return env
@@ -164,9 +167,9 @@ def t9_failures_are_silent_and_exit_zero():
     copy = damaged_copy()
     try:
         gates = os.path.join(copy, "igorlm", "gates")
-        with open(os.path.join(gates, "read_gate.py")) as f:
+        with open(os.path.join(gates, "read_gate.py"), encoding="utf-8") as f:
             text = f.read()
-        with open(os.path.join(gates, "read_gate.py"), "w") as f:
+        with open(os.path.join(gates, "read_gate.py"), "w", encoding="utf-8") as f:
             f.write(text[:len(text) // 2] + "\n)\n")           # a half-written file
         os.unlink(os.path.join(gates, "bash_gate.py"))           # a missing one
         copy_entry = os.path.join(gates, "plugin_entry.py")
@@ -258,7 +261,7 @@ def fixtures():
     work = os.path.realpath(tempfile.mkdtemp(prefix="work-", dir=SCRATCH))
     big = os.path.join(work, "components", "power", "src", "power_manager.c")
     os.makedirs(os.path.dirname(big))
-    with open(big, "w") as f:
+    with open(big, "w", newline="\n") as f:          # the same bytes on every system
         f.write("// synthetic fixture line for gate size-threshold tests\n" * 500)
     _aged(big)
     indexed = os.path.join(work, "indexed")
@@ -274,19 +277,25 @@ def fixtures():
 
 
 def cases(work, big, indexed):
-    """(hook, direct argv, stdin, cwd): one deny-worthy (or briefing) payload per gate."""
+    """(hook, direct argv, stdin, cwd): one deny-worthy (or briefing) payload per gate. The
+    direct argv is the hook as settings.json registers it on this system."""
+    direct = gate_stubs.hook_argv
     return [
-        ("read", [os.path.join(GATES, "read_gate.sh")],
+        ("read", direct("read"),
          {"session_id": "s-1", "tool_name": "Read", "tool_input": {"file_path": big},
           "cwd": work}, work),
-        ("bash", [PY, os.path.join(GATES, "bash_gate.py")],
+        ("bash", direct("bash"),
          {"session_id": "s-1", "tool_name": "Bash",
           "tool_input": {"command": 'grep -rn "clock_trust" components/'}, "cwd": work}, work),
-        ("clew", [PY, os.path.join(GATES, "clew_gate.py")],
+        ("powershell", direct("powershell"),      # the same sweep in the PowerShell tool
+         {"session_id": "s-1", "tool_name": "PowerShell",
+          "tool_input": {"command": "Get-ChildItem components -Recurse | "
+                                    "Select-String 'clock_trust'"}, "cwd": work}, work),
+        ("clew", direct("clew"),
          {"session_id": "s-1", "tool_name": "mcp__plugin_clew_clew__dossier",
           "tool_input": {"subject": "power_mgr_tick"}, "cwd": os.path.join(indexed, "src"),
           "hook_event_name": "PreToolUse"}, os.path.join(indexed, "src")),
-        ("subagent", [PY, os.path.join(GATES, "subagent_brief.py")],
+        ("subagent", direct("subagent"),
          {"session_id": "s-1", "hook_event_name": "SubagentStart", "agent_id": "a-1",
           "agent_type": "general-purpose"}, work),
     ]

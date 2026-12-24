@@ -1,40 +1,50 @@
 #!/usr/bin/env python3
 """bug_cli_help_keeper_tick_lows BUG A: `igorlmctl <verb> --help` prints help and does nothing.
 
-Why this exists: the bash dispatch's no-argument arms never read their arguments, so
+Why this exists: the dispatch's no-argument arms never read their arguments, so
 `igorlmctl restart --help` restarted the daemon (observed on the laptop, 0.9.10),
 `uninstall --help` uninstalled with no confirmation, `register --help` re-registered and
 `models reset --help` deleted the saved model list. One guard before the dispatch now prints the
-verb's own lines from the header for -h/--help anywhere after any bash-handled verb, and the
-no-argument verbs refuse extra words with exit 2.
+verb's own lines from the help for -h/--help anywhere after any verb the command handles
+itself, and the no-argument verbs refuse extra words with exit 2.
+
+The command is igorlm/ctl.py (one body of code for Linux and Windows, behind bin/igorlmctl
+and bin/igorlmctl.cmd); every case here runs it through the launcher of this system
+(tests/ctl_fixture.py). Its help text is that module's docstring, the ONE source.
 
 Pinned (the plan's Test Plan IDs):
 
-  * RT-A1  `restart --help`, `stop --help`, `start -h` print the header's start|stop|restart
+  * RT-A1  `restart --help`, `stop --help`, `start -h` print the help's start|stop|restart
            entry and exit 0; no "command not found" (nothing was run);
   * RT-A2  `uninstall --help` keeps the launcher and the install pointer, exit 0, help printed;
-  * RT-A3  every bash-dispatched verb (the dispatch's own arms, parsed from bin/igorlmctl, so a
-           new verb without help handling fails here), with --help and -h: its own block, exit 0,
-           HOME unchanged; plus `models reset --help` beside a saved models.json, `restart now
-           --help` and EC-2/EC-3 (`contribute -m --help`, `models vision -h`);
-  * RT-A4  `restart --now`, `status x`, `uninstall --yes`, `restart --`, `stop ''` and `version
+  * RT-A3  every verb the command handles itself (the dispatch's own table, read from
+           igorlm/ctl.py, so a new verb without help handling fails here), with --help and -h:
+           its own block, exit 0, HOME unchanged; plus `models reset --help` beside a saved
+           models.json, `restart now --help` and EC-2/EC-3 (`contribute -m --help`, `models
+           vision -h`);
+  * RT-A4  `restart --now`, `status x`, `restart --`, `stop ''` and `version
            --fetsh`: exit 2, the refusal on stderr, HOME unchanged, nothing run (EC-5);
   * RT-A5  the argparse verbs pass through: `catalog --help`, `lmstudio keeper --help`, `bench
-           tiers --help` print argparse's usage (system python3 on PATH, nothing contacted);
-  * EC-1   `igorlmctl --help` is the whole header, as before.
+           tiers --help` print argparse's usage (nothing contacted);
+  * EC-1   `igorlmctl --help` is the whole help text, as before;
+  * NFR-2  help and the refusals need only the system Python and the command's own module
+           (no venv, no service manager's module, no release client): they work in a tree
+           that holds nothing else. Without any Python on PATH the launcher says so, exits
+           127 and has changed nothing.
 
-SAFETY (NFR-1, NFR-2): every run uses a copy of bin/, lib/ and assets/ in a temp tree, a temp
-HOME and TMPDIR, no XDG_RUNTIME_DIR or D-Bus address, and a PATH directory of symlinked real
-tools that holds no systemctl, claude, journalctl, curl or python3 (RT-A5 adds python3 alone,
-for argparse). A regression in this file can therefore never restart, stop, re-register or
-uninstall a real IgorLM. `_assert_safe` checks the PATH before each run.
+SAFETY (NFR-1, NFR-2): every run uses a copy of bin/, lib/ and assets/ and of the command's
+own modules in a temp tree, a temp HOME and TMPDIR, no XDG_RUNTIME_DIR or D-Bus address, and
+a PATH that holds the system Python and a few named real tools, and no systemctl, schtasks,
+claude, journalctl or curl. A regression in this file can therefore never restart, stop,
+re-register or uninstall a real IgorLM. `_assert_safe` checks the PATH before each run.
 
-MOCKING (RULE 5): none. The real script, real bash, real files.
+MOCKING (RULE 5): none. The real command, its real launcher, real files.
 
 Run: python3 tests/test_igorlmctl_help.py
 """
 from __future__ import annotations
 
+import ast
 import os
 import re
 import shutil
@@ -44,78 +54,66 @@ import tempfile
 from collections.abc import Callable
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CTL = os.path.join(ROOT, "bin", "igorlmctl")
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import ctl_fixture  # noqa: E402
+from igorlm.hostos import launchers  # noqa: E402
 
-# FR-1: every verb the bash dispatch handles itself. FR-4: the verbs argparse (or install.sh)
+# FR-1: every verb the command handles itself. FR-4: the verbs argparse (or the installer)
 # owns, which print their own help and must reach their program unchanged.
-BASH_VERBS = ("status", "start", "stop", "restart", "logs", "savings", "version", "update",
-              "migrate", "contribute", "mode", "models", "settings", "dashboard", "reload",
-              "footer", "gates", "cost", "effectiveness", "register", "integration", "launcher",
-              "headless", "uninstall")
+OWN_VERBS = ("status", "start", "stop", "restart", "logs", "savings", "version", "update",
+             "migrate", "contribute", "mode", "models", "settings", "dashboard", "reload",
+             "footer", "gates", "cost", "effectiveness", "register", "integration", "launcher",
+             "headless", "uninstall")
 ARGPARSE_VERBS = ("install", "doctor", "performance", "setup", "catalog", "lmstudio", "bench",
-                  "open", "tui", "profile", "release", "rollback")
+                  "open", "profile", "release", "rollback")
 NO_ARG_VERBS = ("status", "start", "stop", "restart", "logs", "savings", "register", "launcher",
-                "headless", "uninstall", "reload")
-# Real tools by symlink: what the guard and the copied script's preamble need. Nothing here can
-# reach a service, Claude Code or a python module.
-SAFE_TOOLS = ("bash", "dirname", "readlink", "mktemp", "rm", "mkdir", "cp", "mv", "date",
-              "basename", "cat", "sed", "grep")
-FORBIDDEN = ("systemctl", "claude", "journalctl", "python3", "python", "curl", "ss")
+                "headless", "reload")
+# Programs no run here may reach: the service managers, Claude Code, and what status probes with.
+FORBIDDEN = ("systemctl", "schtasks", "claude", "journalctl", "curl", "ss", "lms")
 
 
 # ---- fixtures -------------------------------------------------------------------------------
-def safe_path(tmp: str, *extra: str) -> str:
-    """A PATH directory holding SAFE_TOOLS (and `extra`) as symlinks to the real tools."""
-    d = os.path.join(tmp, "safe-bin")
-    os.makedirs(d, exist_ok=True)
-    for tool in SAFE_TOOLS + extra:
-        found = shutil.which(tool, path="/usr/bin:/bin")
-        assert found, f"{tool} is not installed"
-        if not os.path.lexists(os.path.join(d, tool)):
-            os.symlink(found, os.path.join(d, tool))
-    return d
-
-
-def _assert_safe(path: str, allowed: tuple[str, ...] = ()) -> None:
+def _assert_safe(path: str) -> None:
     """NFR-1: refuse to run when a forbidden program is reachable on `path`."""
-    reach = [t for t in FORBIDDEN if t not in allowed and shutil.which(t, path=path)]
+    reach = [t for t in FORBIDDEN if shutil.which(t, path=path)]
     assert not reach, f"unsafe PATH for igorlmctl: {reach} reachable on {path}"
 
 
-def ctl_tree(tmp: str) -> str:
-    """A copy of this checkout's bin/, lib/ and assets/ (no .venv, no igorlm/): returns the
-    copied bin/igorlmctl."""
+def ctl_tree(tmp: str, *more: str) -> str:
+    """A copy of this checkout's bin/, lib/ and assets/ and of the command's own modules
+    (no .venv, and of igorlm/ only what `igorlmctl` itself imports): returns the tree."""
     tree = os.path.join(tmp, "tree")
-    for sub in ("bin", "lib", "assets"):
-        shutil.copytree(os.path.join(ROOT, sub), os.path.join(tree, sub), symlinks=True)
-    return os.path.join(tree, "bin", "igorlmctl")
+    ctl_fixture.deploy(tree, "bin", "lib", "assets", *more)
+    return tree
 
 
 class Env:
     """One sandbox: the copied tree, a HOME with a launcher, a pointer and a saved model list,
-    a TMPDIR, and the safe PATH."""
+    a TMPDIR, and the sealed PATH."""
 
-    def __init__(self, tmp: str, *extra_tools: str) -> None:
+    def __init__(self, tmp: str, *more: str) -> None:
         self.tmp = tmp
-        self.ctl = ctl_tree(tmp)
+        self.tree = ctl_tree(tmp, *more)
         self.home = os.path.join(tmp, "home")
         self.tmpdir = os.path.join(tmp, "tmpdir")
         os.makedirs(self.tmpdir)
-        self.path = safe_path(tmp, *extra_tools)
-        self.allowed = extra_tools
-        self.launcher = _touch(self.home, ".local/share/applications/igorlm.desktop",
+        self.path = ctl_fixture.sealed_path(tmp)
+        self.launcher = _touch(launchers.entry_path(self.home, env={}),
                                "[Desktop Entry]\nName=IgorLM\n")
-        self.pointer = _touch(self.home, ".local/state/igorlm/install.json",
+        self.pointer = _touch(os.path.join(self.home, ".local", "state", "igorlm",
+                                           "install.json"),
                               '{"schema": 1, "root": "/nowhere", "contract": 1}\n')
-        self.models = _touch(self.home, ".config/igorlm/models.json",
+        self.models = _touch(os.path.join(self.home, ".config", "igorlm", "models.json"),
                              '{"schema": 1, "version": 3, "models": []}\n')
 
-    def run(self, *args: str) -> subprocess.CompletedProcess:
-        _assert_safe(self.path, self.allowed)
-        env = {"HOME": self.home, "PATH": self.path, "TMPDIR": self.tmpdir, "LC_ALL": "C.UTF-8",
-               "IGORLM_SKIP_SERVICES": "1", "IGORLM_MODELS_FILE": self.models}
-        return subprocess.run([self.ctl, *args], env=env, capture_output=True, text=True,
-                              timeout=60, stdin=subprocess.DEVNULL)
+    def run(self, *args: str, path: str | None = None) -> subprocess.CompletedProcess:
+        path = self.path if path is None else path
+        _assert_safe(path)
+        env = ctl_fixture.env(self.home, path, TMPDIR=self.tmpdir,
+                              IGORLM_MODELS_FILE=self.models)
+        return subprocess.run(ctl_fixture.argv(self.tree, *args), env=env,
+                              capture_output=True, text=True, encoding="utf-8", timeout=60,
+                              stdin=subprocess.DEVNULL)
 
     def snapshot(self) -> dict[str, tuple[int, bytes]]:
         """Every file under HOME with its mode and content."""
@@ -128,8 +126,7 @@ class Env:
         return out
 
 
-def _touch(home: str, rel: str, text: str) -> str:
-    path = os.path.join(home, rel)
+def _touch(path: str, text: str) -> str:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         f.write(text)
@@ -149,24 +146,29 @@ def in_tmp(fn: Callable[[str], None]) -> Callable[[], None]:
 
 
 def dispatch_verbs() -> list[str]:
-    """The verbs of bin/igorlmctl's top-level dispatch (its last `case "${1:-}" in`)."""
-    with open(CTL, encoding="utf-8") as f:
-        text = f.read()
-    body = text[text.rindex('case "${1:-}" in'):]
-    body = body[:body.index("\nesac")]
-    return re.findall(r"^    ([a-z][a-z-]*)\)", body, re.M)
+    """The verbs of the command's top-level dispatch: the keys of igorlm/ctl.py's VERBS
+    table, read from the source."""
+    with open(ctl_fixture.SOURCE, encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    tables = [node.value for node in tree.body if isinstance(node, ast.Assign)
+              and [t.id for t in node.targets if isinstance(t, ast.Name)] == ["VERBS"]]
+    assert len(tables) == 1 and isinstance(tables[0], ast.Dict), "one VERBS = {...} table"
+    return [key.value for key in tables[0].keys]
+
+
+def source_argparse_verbs() -> tuple[str, ...]:
+    """ARGPARSE_VERBS as igorlm/ctl.py itself has it (the verbs its help guard leaves alone)."""
+    with open(ctl_fixture.SOURCE, encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "ARGPARSE_VERBS":
+            return tuple(ast.literal_eval(node.value))
+    raise AssertionError("igorlm/ctl.py has no ARGPARSE_VERBS")
 
 
 def full_help() -> str:
-    """The header as `igorlmctl --help` prints it (EC-1)."""
-    with open(CTL, encoding="utf-8") as f:
-        lines = f.read().splitlines()[1:]
-    out = []
-    for line in lines:
-        if line.startswith("# Created:"):
-            break
-        out.append(re.sub(r"^# ?", "", line))
-    return "\n".join(out) + "\n"
+    """The help as `igorlmctl --help` prints it (EC-1): the docstring of igorlm/ctl.py."""
+    return ctl_fixture.help_text()
 
 
 def names_verb(stdout: str, verb: str) -> bool:
@@ -208,14 +210,16 @@ def rt_a2_uninstall_help_removes_nothing(tmp: str) -> None:
 
 # ---- RT-A3: every bash verb ---------------------------------------------------------------------
 def rt_a3_the_dispatch_holds_exactly_the_classified_verbs() -> None:
-    """Prevention 1: a verb added to the dispatch must be classified here (bash or argparse)."""
+    """Prevention 1: a verb added to the dispatch must be classified here (the command's own
+    or argparse's), and the command's own list of argparse verbs is this one."""
     got = dispatch_verbs()
-    assert sorted(got) == sorted(BASH_VERBS + ARGPARSE_VERBS), (
-        sorted(set(got) ^ set(BASH_VERBS + ARGPARSE_VERBS)))
+    assert sorted(got) == sorted(OWN_VERBS + ARGPARSE_VERBS), (
+        sorted(set(got) ^ set(OWN_VERBS + ARGPARSE_VERBS)))
+    assert sorted(source_argparse_verbs()) == sorted(ARGPARSE_VERBS), source_argparse_verbs()
 
 
 @in_tmp
-def rt_a3_every_bash_verb_prints_its_own_help(tmp: str) -> None:
+def rt_a3_every_own_verb_prints_its_own_help(tmp: str) -> None:
     env = Env(tmp)
     before = env.snapshot()
     for verb in dispatch_verbs():
@@ -246,7 +250,7 @@ def rt_a3_help_anywhere_after_the_verb_wins(tmp: str) -> None:
 def rt_a4_no_argument_verbs_refuse_extra_words(tmp: str) -> None:
     env = Env(tmp)
     before = env.snapshot()
-    cases = [("restart", "--now"), ("status", "x"), ("uninstall", "--yes"), ("restart", "--"),
+    cases = [("restart", "--now"), ("status", "x"), ("restart", "--"),
              ("stop", ""), ("register", "--force")]
     cases += [(verb, "extra") for verb in NO_ARG_VERBS]
     for args in cases:
@@ -265,15 +269,32 @@ def rt_a4_no_argument_verbs_refuse_extra_words(tmp: str) -> None:
     assert os.path.exists(env.launcher) and os.path.exists(env.pointer)
 
 
+@in_tmp
+def rt_a4_uninstall_takes_flags_and_refuses_the_rest(tmp: str) -> None:
+    """`uninstall` is not a no-argument verb: it takes --all | --keep and --yes, and refuses
+    any other word, and --all with --keep, with exit 2 and the refusal on stderr."""
+    env = Env(tmp)
+    before = env.snapshot()
+    assert "igorlmctl uninstall [--all | --keep] [--yes]" in full_help()
+    for args, said in ((("uninstall", "extra"), "takes --all, --keep and --yes only (got 'extra')"),
+                       (("uninstall", "--force"), "takes --all, --keep and --yes only (got '--force')"),
+                       (("uninstall", "--all", "--keep"), "takes --all or --keep, not both"),
+                       (("uninstall", "--keep", "--all", "--yes"), "takes --all or --keep, not both")):
+        r = env.run(*args)
+        assert r.returncode == 2, (args, r.returncode, r.stdout[-400:], r.stderr[-400:])
+        assert f"igorlmctl uninstall: {said}" in r.stderr, (args, r.stderr)
+        assert "igorlmctl uninstall --help" in r.stderr, (args, r.stderr)
+    assert env.snapshot() == before, "a refused uninstall changed HOME"
+    assert os.path.exists(env.launcher) and os.path.exists(env.pointer)
+
+
 # ---- RT-A5: argparse verbs pass through ---------------------------------------------------------
 @in_tmp
 def rt_a5_argparse_verbs_keep_their_own_help(tmp: str) -> None:
-    """The guard must not swallow them: their --help is argparse's (system python3, the real
-    modules of this checkout; --help exits before anything is read or contacted)."""
-    env = Env(tmp, "python3")
-    # the argparse verbs run python3 -m igorlm.<cli> from the tree: give the copy the package
-    shutil.copytree(os.path.join(ROOT, "igorlm"), os.path.join(tmp, "tree", "igorlm"),
-                    ignore=shutil.ignore_patterns("__pycache__"))
+    """The guard must not swallow them: their --help is argparse's (the system Python, the
+    real modules of this checkout; --help exits before anything is read or contacted)."""
+    # the argparse verbs run `python -m igorlm.<cli>` from the tree: give the copy the package
+    env = Env(tmp, "igorlm")
     for args, usage in ((("catalog", "--help"), "usage: igorlmctl catalog"),
                         (("lmstudio", "keeper", "--help"), "usage: igorlmctl lmstudio keeper"),
                         (("bench", "tiers", "--help"), "usage: igorlmctl bench tiers")):
@@ -295,26 +316,66 @@ def t_header_says_every_verb_takes_help() -> None:
     assert "every verb takes -h/--help" in full_help(), "the header names the rule"
 
 
-def t_the_guard_is_plain_bash() -> None:
-    """NFR-2: the help guard and its helpers never call python (help works without python3)."""
-    with open(CTL, encoding="utf-8") as f:
-        text = f.read()
-    start = text.index("verb_help()")
-    end = text.index("\n}\n", text.index("no_args()")) + 3
-    code = [ln for ln in text[start:end].splitlines() if not ln.lstrip().startswith("#")]
-    assert not [ln for ln in code if "python" in ln or "$PY" in ln], code
+@in_tmp
+def nfr2_help_and_refusals_need_only_the_commands_own_module(tmp: str) -> None:
+    """NFR-2: help and the refusals work where nothing but the system Python and the command's
+    own file are there: no venv, no service manager's module, no release client, no lib/. (It
+    was "the guard is plain bash, no python3" while the command was a bash script; a broken
+    install must still be able to say how to use the command.)"""
+    tree = os.path.join(tmp, "bare")
+    for rel in (*ctl_fixture.LAUNCHERS, os.path.join("igorlm", "__init__.py"),
+                os.path.join("igorlm", "ctl.py"), os.path.join("igorlm", "hostos")):
+        src, dest = os.path.join(ROOT, rel), os.path.join(tree, rel)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        if os.path.isdir(src):
+            shutil.copytree(src, dest, ignore=shutil.ignore_patterns("__pycache__"))
+        else:
+            shutil.copy2(src, dest)
+    home, path = os.path.join(tmp, "home"), ctl_fixture.sealed_path(tmp)
+    _assert_safe(path)
+
+    def run(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(ctl_fixture.argv(tree, *args), env=ctl_fixture.env(home, path),
+                              capture_output=True, text=True, encoding="utf-8", timeout=60,
+                              stdin=subprocess.DEVNULL)
+    r = run("--help")
+    assert r.returncode == 0 and r.stdout == full_help() and r.stderr == "", (r.stdout[-300:],
+                                                                             r.stderr)
+    assert_help(run("uninstall", "--help"), "uninstall", ("uninstall", "--help"))
+    r = run("restart", "--now")
+    assert r.returncode == 2 and "takes no arguments (got '--now')" in r.stderr, r.stderr
+    r = run("version", "--fetsh")
+    assert r.returncode == 2 and "takes only --fetch" in r.stderr, r.stderr
+    assert os.listdir(home) == [], f"a help or refusal run wrote to HOME: {os.listdir(home)}"
+
+
+@in_tmp
+def nfr2_without_python_the_launcher_says_so_and_changes_nothing(tmp: str) -> None:
+    """The launcher's one job besides starting the command: with no Python on PATH it names
+    what is missing, exits 127, and nothing in HOME has changed (uninstall included)."""
+    env = Env(tmp)
+    before = env.snapshot()
+    no_python = ctl_fixture.sealed_path(tmp, python=False)
+    assert no_python != env.path
+    for args in (("--help",), ("uninstall",), ("status",)):
+        r = env.run(*args, path=no_python)
+        assert r.returncode == 127, (args, r.returncode, r.stdout, r.stderr)
+        assert "Python 3.11 or newer is needed" in r.stderr and r.stdout == "", (args, r.stderr)
+    assert env.snapshot() == before, "a run without Python changed HOME"
 
 
 TESTS = [rt_a1_restart_stop_start_help_runs_nothing,
          rt_a2_uninstall_help_removes_nothing,
          rt_a3_the_dispatch_holds_exactly_the_classified_verbs,
-         rt_a3_every_bash_verb_prints_its_own_help,
+         rt_a3_every_own_verb_prints_its_own_help,
          rt_a3_help_anywhere_after_the_verb_wins,
          rt_a4_no_argument_verbs_refuse_extra_words,
+         rt_a4_uninstall_takes_flags_and_refuses_the_rest,
          rt_a5_argparse_verbs_keep_their_own_help,
          ec1_bare_help_is_the_whole_header,
          t_header_says_every_verb_takes_help,
-         t_the_guard_is_plain_bash]
+         nfr2_help_and_refusals_need_only_the_commands_own_module,
+         nfr2_without_python_the_launcher_says_so_and_changes_nothing]
 
 
 def main() -> None:

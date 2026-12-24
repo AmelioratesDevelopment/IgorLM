@@ -17,8 +17,9 @@ ever refused by the guard: no valid restart request is sent.
 HERMETIC, as tests/test_settings_api.py: balancer_stage.stage() points HOME, IGORLM_BACKENDS,
 IGORLM_MODELS_FILE and the mode file into a throwaway directory before anything is imported.
 IGORLM_LMS and IGORLM_NVIDIA_SMI name missing files (no real `lms` can run), LM Studio and
-the vision port are closed ports, and the daemon unit is a staged name no systemd unit has, so
-the Home route's read of it (`systemctl --user show`, read-only) can only say "not managed".
+the vision port are closed ports, and the daemon unit is a staged name no systemd unit and no
+scheduled task has, so the Home route's read of it (`systemctl --user show`, or the task's
+definition on Windows; read-only) can only say "not managed".
 The daemon is igorlm/server.py's own app on an ephemeral port (tests/settings_daemon.py); the
 balancer is the REAL igorlm/balancer.py in-process on another. The report build is the real
 performance.py child (perf_job.Runner); the "another run holds the lock" case holds the real
@@ -33,7 +34,6 @@ import contextlib
 import json
 import os
 import re
-import shutil
 import sys
 import tempfile
 import time
@@ -75,6 +75,7 @@ from igorlm import perf_job  # noqa: E402
 from igorlm import performance as perf  # noqa: E402
 from igorlm import routing_mode  # noqa: E402
 from igorlm import server  # noqa: E402
+from igorlm import service_control  # noqa: E402
 from igorlm import settings_page as sp  # noqa: E402
 from igorlm import statefile  # noqa: E402
 import settings_daemon as sd  # noqa: E402
@@ -147,8 +148,9 @@ def read(path):
 
 
 def write(path, text):
+    """`text` as the file's bytes: no line ending is rewritten (read() compares bytes)."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    with open(path, "w", encoding="utf-8", newline="") as f:
         f.write(text)
 
 
@@ -279,16 +281,17 @@ def home_payload_carries_the_daemon_block_launch_reads():
     assert set(d["advice"]) == ADVICE_KEYS, d["advice"]
     assert d["advice"] == {"release_root": None, "release_versions": None, "release": None,
                            "noun": "checkout"}, d["advice"]
-    # Linux: systemd has no such unit; elsewhere service_control says "unsupported".
-    want = DAEMON_UNIT if sys.platform.startswith("linux") else "unsupported"
+    # A system with a service manager (systemd, Task Scheduler) has no such unit; elsewhere
+    # service_control says "unsupported".
+    want = DAEMON_UNIT if service_control.manager() else "unsupported"
     assert d["managed"] is False and want in (d["managed_reason"] or ""), d
     assert doc["restart"] == {"pending": False, "error": None}, doc["restart"]
     # FR-23: start at login is read (`is-enabled` of the staged names, read-only) and shown,
-    # but a daemon systemd did not start cannot change it.
+    # but a daemon its service manager did not start cannot change it.
     a = doc["autostart"]
     assert set(a) == {"available", "reason", "enabled", "units"}, a
     assert a["available"] is False and a["reason"], a
-    if sys.platform.startswith("linux") and shutil.which("systemctl"):
+    if service_control.unit_facts(DAEMON_UNIT).error is None:    # the manager answers here
         assert a["reason"] == ds.AUTOSTART_UNMANAGED, a
         assert [u["unit"] for u in a["units"]] == [BALANCER_UNIT, DAEMON_UNIT], a
     assert doc["engines"]["balancer"] == "up", doc["engines"]

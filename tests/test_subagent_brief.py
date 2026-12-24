@@ -38,13 +38,22 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import gate_stubs  # noqa: E402  (script_argv, home_env, unusable_dir; its stubs are not used here)
+from igorlm.hostos import files as hostfiles  # noqa: E402
 HOOK = os.path.join(ROOT, "igorlm", "gates", "subagent_brief.py")
 DOC = os.path.join(ROOT, "docs", "subagent-briefing.md")
 DOCTRINE = os.path.join(ROOT, "docs", "claude-instructions.md")
 SEVEN_TOOLS = ("locate", "digest", "search", "run_and_digest", "clew_digest", "clew_explore",
                "describe_image")
 FIELDS = {"ts", "agent_type", "agent_id", "session_id", "briefed", "why"}
-STDLIB_OK = {"collections", "datetime", "errno", "fcntl", "json", "os", "socket", "sys", "time"}
+STDLIB_OK = {"collections", "datetime", "errno", "fcntl", "json", "os", "socket", "sys", "time",
+             "msvcrt", "_winapi",       # these two: the host layer's Windows half (stdlib)
+             "ctypes"}                  # the port probe's, on Windows (the table of listeners)
+# The part of igorlm/hostos the hook and its log module import: what differs between Linux and
+# Windows (file locks and private files for the log, the bounded port probe for the hook).
+HOST_LAYER = ("igorlm/hostos/__init__.py", "igorlm/hostos/files.py", "igorlm/hostos/locks.py",
+              "igorlm/hostos/ports.py")
 
 
 def _start_stub_daemon():
@@ -87,11 +96,20 @@ def _hook_input(agent_type="Explore", agent_id="a1b2c3", session="s-1"):
                        "agent_type": agent_type})
 
 
+def _argv(hook=HOOK):
+    """The hook as Claude Code starts it on this system: its own path on Linux, `python
+    <script>` on Windows (igorlm/gates/launch.py; the same form for a copy in a temp layout)."""
+    return gate_stubs.script_argv(hook)
+
+
+def _env(home, port):
+    return gate_stubs.home_env(home, IGORLM_DAEMON_PORT=str(port))
+
+
 def _run(home, port, stdin, hook=HOOK):
-    """The hook as Claude Code runs it: its own path, JSON on stdin, a temp HOME."""
-    env = dict(os.environ, HOME=home, IGORLM_DAEMON_PORT=str(port))
-    return subprocess.run([hook], input=stdin, capture_output=True, text=True, timeout=20,
-                          env=env)
+    """The hook as Claude Code runs it: JSON on stdin, a temp home."""
+    return subprocess.run(_argv(hook), input=stdin, capture_output=True, text=True, timeout=20,
+                          env=_env(home, port))
 
 
 def _state(home):
@@ -107,7 +125,7 @@ def _log_lines(home, gen=""):
 
 
 def _doc_text():
-    with open(DOC) as f:
+    with open(DOC, encoding="utf-8") as f:
         return f.read()
 
 
@@ -121,14 +139,14 @@ def _load_hook_module():
 def _layout(tmp, doc_text):
     """A throwaway checkout holding the real hook and log module and a doc of our choice,
     so the missing/empty/oversized-doc paths run the real code (EC-2, EC-9)."""
-    for rel in ("igorlm/__init__.py", "igorlm/briefing_log.py",
+    for rel in ("igorlm/__init__.py", "igorlm/briefing_log.py", *HOST_LAYER,
                 "igorlm/gates/subagent_brief.py"):
         dst = os.path.join(tmp, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copy2(os.path.join(ROOT, rel), dst)
     if doc_text is not None:
         os.makedirs(os.path.join(tmp, "docs"), exist_ok=True)
-        with open(os.path.join(tmp, "docs", "subagent-briefing.md"), "w") as f:
+        with open(os.path.join(tmp, "docs", "subagent-briefing.md"), "w", encoding="utf-8") as f:
             f.write(doc_text)
     return os.path.join(tmp, "igorlm", "gates", "subagent_brief.py")
 
@@ -147,7 +165,10 @@ def t1_the_briefing_is_one_short_role_aware_source():
         "locate is taught first"
     for phrase in ("# direct: <reason>", "IGORLM ERROR", "Read only the cited ranges",
                    "never a recursive grep", "locate first", "Repeat the same",
-                   "a bare `# direct` is refused"):
+                   "a bare `# direct` is refused",
+                   # the gate reads Claude Code's PowerShell tool too: a subagent on Windows
+                   # runs its commands there, and the escape is the same comment
+                   "In Bash or PowerShell (gated alike), append `# direct: <reason>`"):
         assert phrase in text, f"briefing must say {phrase!r}"
     assert re.search(r"edit,? or (quote|cite) verbatim.{0,80}Read (it )?directly", text, re.S), \
         "briefing must say code you will edit or quote verbatim is Read directly"
@@ -156,7 +177,7 @@ def t1_the_briefing_is_one_short_role_aware_source():
 
 def t2_every_tool_named_in_the_briefing_is_in_the_doctrine():
     """T-2: no drift — each mcp__igorlm__ name the briefing uses exists in the doctrine."""
-    with open(DOCTRINE) as f:
+    with open(DOCTRINE, encoding="utf-8") as f:
         doctrine = f.read()
     names = set(re.findall(r"mcp__igorlm__\w+", _doc_text()))
     assert names, "the briefing names no IgorLM tool"
@@ -167,11 +188,16 @@ def t2_every_tool_named_in_the_briefing_is_in_the_doctrine():
 def t2b_the_doctrine_teaches_locate_and_stays_machine_generic():
     """T-A51 (feature_igorlm_share_boost FR-13): the doctrine names locate, says how the
     view gates behave, and holds no absolute home path and no host name."""
-    with open(DOCTRINE) as f:
+    with open(DOCTRINE, encoding="utf-8") as f:
         doctrine = f.read()
     assert "mcp__igorlm__locate(" in doctrine
     for phrase in ("120 lines", "repeat the identical", "20 minutes",
-                   "a bare `# direct` is refused"):
+                   "a bare `# direct` is refused",
+                   # the same hooks on the PowerShell tool (Windows runs commands there), in
+                   # the forms Claude writes, and what a redirected run's script must be
+                   "The PowerShell tool is gated", "`Get-Content`/`gc`/`type`",
+                   "`Get-ChildItem -Recurse | Select-String`", "`script` is bash",
+                   "If a Bash or PowerShell redirect is wrong for the job"):
         assert phrase in doctrine, f"the doctrine's hooks paragraph must say {phrase!r}"
     assert not re.search(r"/home/|/Users/|/root/", doctrine), "an absolute home path"
     host = re.compile(r"(?i)\b(?:home" + r"server\w*|[a-z0-9-]+\.(?:local|lan|internal))\b"
@@ -220,7 +246,30 @@ def tm1_daemon_up_prints_the_briefing_end_to_end():
             assert line["agent_id"] == "agent-a9f", "the log keeps the raw id (MC-1 compares it)"
             for name in ("subagent-briefing.log", "subagent-briefing.since"):
                 mode = os.stat(os.path.join(_state(home), name)).st_mode & 0o777
-                assert mode == 0o600, f"{name} mode {oct(mode)}, want 0o600"
+                if hostfiles.MODES_ENFORCED:      # Windows: private by its place, no mode
+                    assert mode == 0o600, f"{name} mode {oct(mode)}, want 0o600"
+    finally:
+        sock.close()
+
+
+def tm1b_a_session_without_the_server_gets_no_briefing():
+    """A subagent is briefed about the `mcp__igorlm__*` tools only where Claude Code has
+    IgorLM's server (igorlm/gates/client.py, the gates' own rule): a file of Claude Code's
+    that names no server at the daemon's port means the tools are not there to use, and the
+    briefing would only mislead. With the server in it, the briefing is printed. Uses TM-1's
+    stub daemon."""
+    sock, port = _start_stub_daemon()
+    try:
+        for servers, briefed in (({}, False),
+                                 ({"igorlm": {"type": "http",
+                                              "url": f"http://127.0.0.1:{port}/mcp"}}, True)):
+            with tempfile.TemporaryDirectory() as home:
+                with open(os.path.join(home, ".claude.json"), "w", encoding="utf-8") as f:
+                    json.dump({"mcpServers": servers}, f)
+                r = _run(home, port, _hook_input())
+                assert r.returncode == 0, r.stderr
+                assert bool(r.stdout.strip()) is briefed, (servers, r.stdout)
+                assert _log_lines(home)[0]["briefed"] is briefed, _log_lines(home)
     finally:
         sock.close()
 
@@ -245,13 +294,20 @@ def ec2_a_missing_or_empty_doc_briefs_nothing():
 
 
 def ec3_an_unwritable_state_dir_still_briefs():
-    """EC-3 (uses TM-1, approved 2026-10-13): a read-only state dir loses the log line,
-    never the briefing; exit 0."""
-    if os.geteuid() == 0:
-        print("  SKIPPED: root ignores the read-only mode this case relies on")
-        return
+    """EC-3 (uses TM-1, approved 2026-10-13): a state dir that cannot be written loses the
+    log line, never the briefing; exit 0. Two ways to be unwritable: a regular file where
+    the directory should be (every system, root too), and a read-only directory where a mode
+    can refuse this user (not on Windows, not for root)."""
     sock, port = _start_stub_daemon()
     try:
+        with tempfile.TemporaryDirectory() as home:
+            gate_stubs.unusable_dir(_state(home))
+            r = _run(home, port, _hook_input())
+            assert (r.returncode, r.stderr) == (0, ""), r.stderr
+            assert json.loads(r.stdout)["hookSpecificOutput"]["additionalContext"] == _doc_text()
+            assert os.path.isfile(_state(home)), "nothing was written"
+        if not gate_stubs.CHMOD_BINDS:
+            return
         with tempfile.TemporaryDirectory() as home:
             state = _state(home)
             os.makedirs(state)
@@ -299,10 +355,8 @@ def ec10_a_closed_stdout_still_exits_zero():
             read_end, write_end = os.pipe()
             os.close(read_end)
             try:
-                r = subprocess.run([HOOK], input=_hook_input().encode(), stdout=write_end,
-                                   stderr=subprocess.PIPE, timeout=20,
-                                   env=dict(os.environ, HOME=home,
-                                            IGORLM_DAEMON_PORT=str(port)))
+                r = subprocess.run(_argv(), input=_hook_input().encode(), stdout=write_end,
+                                   stderr=subprocess.PIPE, timeout=20, env=_env(home, port))
             finally:
                 os.close(write_end)
             assert r.returncode == 0, (r.returncode, r.stderr)
@@ -325,9 +379,8 @@ def ec11_a_malformed_environment_exits_zero_silently():
         cases = [(home, port) for port in ("abc", "99999", "-1", "1.5")]
         cases.append((not_a_dir, str(_free_port())))
         for env_home, port in cases:
-            r = subprocess.run([HOOK], input=_hook_input(), capture_output=True, text=True,
-                               timeout=20, env=dict(os.environ, HOME=env_home,
-                                                    IGORLM_DAEMON_PORT=port))
+            r = subprocess.run(_argv(), input=_hook_input(), capture_output=True, text=True,
+                               timeout=20, env=_env(env_home, port))
             assert (r.returncode, r.stdout, r.stderr) == (0, "", ""), (env_home, port, r)
 
 
@@ -409,8 +462,8 @@ def ec5_concurrent_firings_keep_every_line_intact():
         with tempfile.TemporaryDirectory() as home:
             from igorlm import briefing_log as bl
             seeded = _seed(bl.log_path(_state(home)), bl.ROTATE_BYTES - 300)
-            env = dict(os.environ, HOME=home, IGORLM_DAEMON_PORT=str(port))
-            procs = [subprocess.Popen([HOOK], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            env = _env(home, port)
+            procs = [subprocess.Popen(_argv(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=subprocess.PIPE, text=True, env=env)
                      for _ in range(20)]
             outs = [p.communicate(_hook_input(agent_id=f"c{k}"), timeout=30)
@@ -430,7 +483,8 @@ def ec5_concurrent_firings_keep_every_line_intact():
 
 # --- speed and footprint (NFR-1) ------------------------------------------------------------
 def _imports(path):
-    tree = ast.parse(open(path).read())
+    with open(path, encoding="utf-8") as f:
+        tree = ast.parse(f.read())
     out = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -444,10 +498,16 @@ def t17_the_hook_is_fast_and_imports_only_the_stdlib_and_its_log():
     """T-17 (the daemon-up path, via TM-1 approved 2026-10-13): median wall time <= 100 ms
     over 20 subprocess runs, each under 500 ms; the hook imports the stdlib and
     igorlm.briefing_log only, and that module the stdlib only."""
-    hook_imports = _imports(HOOK) - {"igorlm.briefing_log"}
+    hook_imports = _imports(HOOK) - {"igorlm.briefing_log", "igorlm.hostos.ports",
+                                     "igorlm.gates.client"}
     assert hook_imports <= STDLIB_OK, f"hook imports beyond the stdlib: {hook_imports - STDLIB_OK}"
-    log_imports = _imports(os.path.join(ROOT, "igorlm", "briefing_log.py"))
+    host = {"igorlm.hostos", "igorlm.hostos.files", "igorlm.hostos.locks",
+            "igorlm.hostos.WINDOWS"}
+    log_imports = _imports(os.path.join(ROOT, "igorlm", "briefing_log.py")) - host
     assert log_imports <= STDLIB_OK, f"briefing_log imports: {log_imports - STDLIB_OK}"
+    for rel in HOST_LAYER:                           # the host layer itself: the stdlib only
+        layer_imports = _imports(os.path.join(ROOT, rel)) - host
+        assert layer_imports <= STDLIB_OK, f"{rel} imports: {layer_imports - STDLIB_OK}"
     sock, port = _start_stub_daemon()
     try:
         with tempfile.TemporaryDirectory() as home:
@@ -460,8 +520,8 @@ def t17_the_hook_is_fast_and_imports_only_the_stdlib_and_its_log():
             med = statistics.median(times)
             print(f"  T-17 hook wall time: median {med:.1f} ms, max {max(times):.1f} ms "
                   f"over {len(times)} runs")
-            assert max(times) < 500, f"a run took {max(times):.0f} ms"
-            assert med <= 100, f"median {med:.1f} ms > 100 ms"
+            assert max(times) < gate_stubs.budget_ms(500), f"a run took {max(times):.0f} ms"
+            assert med <= gate_stubs.budget_ms(100), f"median {med:.1f} ms > 100 ms"
     finally:
         sock.close()
 
@@ -472,6 +532,7 @@ TESTS = [t1_the_briefing_is_one_short_role_aware_source,
          t3_payload_is_exactly_the_documented_json,
          t4_daemon_down_briefs_nothing_and_logs_why,
          tm1_daemon_up_prints_the_briefing_end_to_end,
+         tm1b_a_session_without_the_server_gets_no_briefing,
          ec1_bad_stdin_exits_zero_silently,
          ec2_a_missing_or_empty_doc_briefs_nothing,
          ec3_an_unwritable_state_dir_still_briefs,

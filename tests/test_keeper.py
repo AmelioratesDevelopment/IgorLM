@@ -95,6 +95,14 @@ RT-S1..RT-S3: the real ot.host staging, where nothing runs the temp install, so 
 detected. The CLI tests run the real CLI in its own process (against a closed port where it
 asks the daemon).
 
+THE WINDOWS PORT. RT-05, RT-05b and RTM-01 read this test's own process through the host
+layer on both systems (keeper.keeper_alive: /proc on Linux, the process API on Windows);
+rt_port_the_start_record_names_the_unit_its_ticks_are_in pins how a state file of one system
+is never read as the other's, and that a file a build before the port wrote still reads. The
+CLI tests run the CLI in Python's UTF-8 mode (-X utf8: -I drops PYTHONUTF8), and the role
+check asserts what the CLI's own process sees: where this system has no systemd it refuses
+the unit owner by name and reads "external". No double is added here.
+
 Run: .venv/bin/python tests/test_keeper.py (from the repo root)
 """
 import contextlib
@@ -132,8 +140,11 @@ except ImportError:
     lmstudio_cli = None
 
 server_stub = ot.stubbed
-# igorlmctl runs the CLI on the system python3 (stdlib only); -I keeps site-packages out.
+# igorlmctl runs the CLI on the system python3 (stdlib only); -I keeps site-packages out, and
+# with it the environment's PYTHONUTF8, so UTF-8 mode is asked for by option: every IgorLM
+# launcher runs Python that way on Windows, whose pipes otherwise use a legacy code page.
 SYSTEM_PY = shutil.which("python3", path="/usr/bin:/bin") or sys.executable
+CLI_PY = (SYSTEM_PY, "-I", "-X", "utf8")
 CLI = os.path.join(ROOT, "igorlm", "lmstudio_cli.py")    # -I: no cwd on sys.path, so a path
 NOW = 1_800_000_000.0
 IDENT = "owner-test-chat"
@@ -520,16 +531,27 @@ def t_cli_role_dry_check():
         env.pop("IGORLM_LMSTUDIO", None)
 
         def run(*args):
-            return subprocess.run([SYSTEM_PY, "-I", CLI, *args],
+            return subprocess.run([*CLI_PY, CLI, *args],
                                   cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
         r = run("role", "--url", "http://127.0.0.1:1234")
         assert r.returncode == 0, r.stderr
-        assert r.stdout.startswith("lm studio role: shared (owner system:lmstudio.service)"), \
-            r.stdout
+        owner = "system:lmstudio.service"
+        if not ot.REAL_UNIT_HOST():
+            # The CLI is a process of its own, so it sees this system as it is: one without
+            # systemd (Windows). It refuses the unit owner by name, fails safe, and says what
+            # to write instead; with that owner the rest reads as on Linux.
+            owner = "external"
+            assert r.stdout.startswith("lm studio role: shared (owner external)"), r.stdout
+            assert 'owner = "system:lmstudio.service" names a systemd unit, and this system ' \
+                'has no systemd: write owner = "external"' in r.stdout, r.stdout
+            assert "keeper: off (the [lmstudio] table in backends.toml is invalid" in r.stdout
+            ot.write_cfg('owner = "external"', url="http://172.17.0.1:1234")
+            r = run("role", "--url", "http://127.0.0.1:1234")
+            assert r.returncode == 0, r.stderr
+        assert r.stdout.startswith(f"lm studio role: shared (owner {owner})"), r.stdout
         assert "keeper: on (auto: a shared host)" in r.stdout, r.stdout
         r = run("role")
-        assert r.stdout.startswith("lm studio role: view-only (owner system:lmstudio.service)"), \
-            r.stdout
+        assert r.stdout.startswith(f"lm studio role: view-only (owner {owner})"), r.stdout
         r = run("nonsense")
         assert r.returncode == 2, (r.returncode, r.stdout, r.stderr)
     finally:
@@ -541,13 +563,13 @@ def t_cli_says_igorlm_is_not_answering():
     client verbs exit 1 naming the address, never a traceback."""
     env = dict(os.environ, IGORLM_DAEMON_PORT=str(ot._closed_port()))
     for args in (("hold", "--for", "1m"), ("release",), ("keeper",), ("keeper", "--now")):
-        r = subprocess.run([SYSTEM_PY, "-I", CLI, *args], cwd=ROOT,
+        r = subprocess.run([*CLI_PY, CLI, *args], cwd=ROOT,
                            env=env, capture_output=True, text=True, timeout=60)
         assert r.returncode == 1, (args, r.returncode, r.stderr)
         assert "IgorLM is not answering" in r.stderr and "127.0.0.1:" in r.stderr, \
             (args, r.stderr)
         assert "Traceback" not in r.stderr, r.stderr
-    r = subprocess.run([SYSTEM_PY, "-I", CLI, "hold", "--for", "1x"],
+    r = subprocess.run([*CLI_PY, CLI, "hold", "--for", "1x"],
                        cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
     assert r.returncode == 2 and "not a duration" in r.stderr, (r.returncode, r.stderr)
 
@@ -916,7 +938,7 @@ def t_cli_window_parsing_and_usage():
     env = dict(os.environ, IGORLM_DAEMON_PORT=str(ot._closed_port()))
 
     def run(*args):
-        return subprocess.run([SYSTEM_PY, "-I", CLI, "window", *args], cwd=ROOT, env=env,
+        return subprocess.run([*CLI_PY, CLI, "window", *args], cwd=ROOT, env=env,
                               capture_output=True, text=True, timeout=60)
     for args in (("--for", "2h"), ("--for", "2h", "--reason", " "), ("--at", "10:00"),
                  ("--for", "2h", "--at", "25:00", "--reason", "x"), ("--for", "1x", "--reason",
@@ -1232,10 +1254,16 @@ STAND_DOWN_TEXT = f"stand-down: {TIMER} is active; would: healthy"     # OD-1 (b
 _IMPORTED = time.time()            # this process started before this module was imported
 
 
+_REAPED = []           # see _exited_pid()
+
+
 def _exited_pid():
-    """The pid of a child that has exited and been reaped (its /proc entry is gone)."""
+    """The pid of a child that has exited and been reaped (its /proc entry is gone). The
+    Popen is kept: on Windows its handle keeps the number from being given to a new process
+    while a test still asks about it (Windows reuses a free number at once)."""
     child = subprocess.Popen([sys.executable, "-c", "pass"])
     child.wait(30)
+    _REAPED.append(child)
     return child.pid
 
 
@@ -1329,6 +1357,53 @@ def rt_05b_the_start_ticks_outlast_a_clock_step():
     old = dict(st, keeper_start_ticks=0)
     assert kp.keeper_alive(old) is False, "older record: the wall-clock rule (reused pid)"
     assert kp.keeper_alive(dict(old, keeper_started=time.time())) is True
+
+
+def rt_port_the_start_record_names_the_unit_its_ticks_are_in():
+    """The Windows port. `keeper_start_ticks` is the keeper process's start as its system
+    counts it, and the two systems count in different units (clock ticks since boot on Linux,
+    100 ns since 1601 on Windows), so the record names the unit (`keeper_start_unit`) and
+    keeper_alive() never reads one system's value as the other's:
+
+      * a start record carries this system's unit, and its own process reads alive;
+      * the very same record under the OTHER system's unit is not about a process of this
+        machine: None (cannot tell), although the pid is alive and the ticks are equal;
+      * a record with ticks and no unit is from a build before the unit was recorded, which
+        ran on Linux only: it is read as Linux's. On Linux it keeps working as it did, with
+        nothing to migrate (a state file 0.10.0 wrote, read back through read_state); on
+        Windows it is another system's record;
+      * a record with no ticks and no unit carries no system's value: the wall-clock rule.
+
+    Real reads of this test's own process through the host layer; no double."""
+    from igorlm.hostos import procs as hostprocs
+    mine = kp.process_start_ticks(os.getpid())
+    assert mine == hostprocs.started(os.getpid()) and mine > 0, mine
+    now = time.time()
+    st = kp.started(kp.fresh_state(), os.getpid(), now, now + 60, start_ticks=mine)
+    assert st["keeper_start_unit"] == hostprocs.STARTED_UNIT, st
+    assert kp.start_unit(st) == hostprocs.STARTED_UNIT and kp.keeper_alive(st) is True
+    other = ({hostprocs.BOOT_TICKS, hostprocs.FILETIME} - {hostprocs.STARTED_UNIT}).pop()
+    assert kp.keeper_alive(dict(st, keeper_start_unit=other)) is None, \
+        "another system's record: its pid and ticks say nothing here"
+    assert kp.keeper_alive(dict(st, keeper_start_unit=other, keeper_start_ticks=0)) is None
+    # the state file of a build before the port: every key but the unit
+    legacy = {k: v for k, v in st.items() if k != "keeper_start_unit"}
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, kp.STATE_FILE)
+        kp.save_state(path, legacy)
+        got = kp.read_state(path)
+    assert got["keeper_start_unit"] == "" and got["keeper_start_ticks"] == mine, got
+    assert kp.start_unit(got) == kp.LEGACY_START_UNIT == hostprocs.BOOT_TICKS, kp.start_unit(got)
+    linux = hostprocs.STARTED_UNIT == hostprocs.BOOT_TICKS
+    assert kp.keeper_alive(got) is (True if linux else None), kp.keeper_alive(got)
+    if linux:
+        assert kp.keeper_alive(dict(got, keeper_start_ticks=mine + 1)) is False, "a reused pid"
+    bare = dict(kp.fresh_state(), keeper_pid=os.getpid(), keeper_started=now)
+    assert kp.start_unit(bare) == "" and kp.keeper_alive(bare) is True, "the wall-clock rule"
+    assert kp.fresh_state()["keeper_start_unit"] == ""
+    # what a Linux build before the port makes of a record written after it: the extra key
+    # is ignored and the ticks are the ones it always compared
+    assert {k: v for k, v in st.items() if k != "keeper_start_unit"} == legacy
 
 
 def rt_06_a_failed_tick_is_recorded_and_shown():
@@ -1614,6 +1689,7 @@ TESTS = [t_k13_every_rule_and_first_match_wins,
          rt_04_the_requested_stand_down_line,
          rt_05_a_dead_keeper_is_named_with_its_pid,
          rt_05b_the_start_ticks_outlast_a_clock_step,
+         rt_port_the_start_record_names_the_unit_its_ticks_are_in,
          rt_06_a_failed_tick_is_recorded_and_shown,
          rt_07_the_start_record_is_pure_and_additive,
          rt_09_the_cli_route_says_no_keeper_runs,

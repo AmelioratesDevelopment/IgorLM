@@ -33,7 +33,6 @@ import copy
 import http.server
 import json
 import os
-import stat
 import sys
 import tempfile
 import threading
@@ -44,6 +43,7 @@ FIXTURES = os.path.join(ROOT, "tests", "fixtures")
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
+import standin  # noqa: E402
 
 FILES = st.stage("igorlm-p3-selection-")
 LOCAL_URL, REMOTE_URL, PEER_URL = st.closed_url(), st.closed_url(), st.closed_url()
@@ -575,14 +575,14 @@ def fake_lms(ps_rows):
     """TM-3's stand-in kind (APPROVED, D3), used as TM-5's fixture `lms ps`: an executable
     printing `ps_rows` as JSON for `ps --json` and recording every argv it is run with."""
     with tempfile.TemporaryDirectory() as d:
-        fixture, log, exe = (os.path.join(d, n) for n in ("ps.json", "argv.log", "lms"))
+        fixture, log = (os.path.join(d, n) for n in ("ps.json", "argv.log"))
         with open(fixture, "w") as f:
             json.dump(ps_rows, f)
-        with open(exe, "w") as f:
-            f.write(f"#!{sys.executable}\nimport sys\n"
-                    f"open({log!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
-                    f"print(open({fixture!r}).read() if sys.argv[1:2] == ['ps'] else '')\n")
-        os.chmod(exe, os.stat(exe).st_mode | stat.S_IEXEC)
+        # tests/standin.py: a program either system starts by its path
+        exe = standin.program(
+            d, "lms", "import sys\n"
+            f"open({log!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+            f"print(open({fixture!r}).read() if sys.argv[1:2] == ['ps'] else '')\n")
         with stubbed(LMS_BIN=exe), env(IGORLM_LMS_WAKE_GATE="0"):
             yield lambda: _lines(log)
 

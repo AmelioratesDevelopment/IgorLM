@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Tests for the Read gate: igorlm/gates/read_gate.sh (the registered hook path, now a
-fail-open shim) and igorlm/gates/read_gate.py (the decision).
+"""Tests for the Read gate: igorlm/gates/read_gate.sh (the hook path registered on Linux, a
+fail-open shim) and igorlm/gates/read_gate.py (the decision, which Windows starts directly).
 
-Every case runs the gate as Claude Code does: the shim's own path, JSON on stdin, a temp
-HOME (so the journal and the kill switch live in a throwaway state dir). Pinned
+Every case runs the gate as Claude Code does on the system the suite runs on (HOOK, from
+igorlm/gates/launch.py: the shim's own path on Linux, `python read_gate.py` on Windows, where
+no file starts by its path and the Read gate needs no bash), JSON on stdin, a temp home (so
+the journal and the kill switch live in a throwaway state dir). Pinned
 (feature_igorlm_share_boost Phase A):
 
   RT-A1 the whole-file rule's decisions are the shell gate's (characterized from its source:
@@ -13,7 +15,11 @@ HOME (so the journal and the kill switch live in a throwaway state dir). Pinned
         port: exit 0 and no stdout,
   T-A9  20 runs on the allow paths: median <= 80 ms, p95 <= 250 ms,
   T-A20..T-A28, EC-A7, EC-A8, EC-A21: the ranged rule, its exemptions and its escapes,
-  T-A29 the shim keeps the registered path and exits 0 even with no python3 on PATH,
+  T-A29 the shim keeps the registered path and exits 0 even with no python3 on PATH (where
+        the shim is what is registered); read_gate.py keeps the exit-0 promise itself (a
+        closed stdout, the gate copied alone), which is all there is in front of it on Windows,
+  and, for Linux and Windows alike: a path with non-ASCII characters arrives as UTF-8 and is
+  judged; a proxy named in the environment is never asked for the balancer's status,
   TM-5A (feature_offset_gaps_phase5): the gate knob end to end (state file <state>/view-lines
         and view-bytes): a 61-line / 3.1 KB range is allowed at the defaults and denied at
         60 / 3072 with a text naming `excerpt=True` and the number; the identical Read repeated
@@ -29,6 +35,7 @@ Run: python3 tests/test_read_gate.py
 """
 import json
 import os
+import shutil
 import statistics
 import subprocess
 import sys
@@ -49,6 +56,7 @@ import gate_stubs  # noqa: E402  (TM-A1 / RTM-A1)
 from igorlm import gate_journal as gj  # noqa: E402
 from igorlm import gate_kinds as gk  # noqa: E402
 
+HOOK = gate_stubs.hook_argv("read")              # the Read hook as settings.json registers it
 DAEMON_SOCK, DAEMON = gate_stubs.start_stub_daemon()
 BALANCER_HTTPD, BALANCER = gate_stubs.start_stub_balancer()
 SMALL_HTTPD, SMALL_BALANCER = gate_stubs.start_stub_balancer(context_budget=20000)
@@ -57,9 +65,9 @@ WORK = os.path.realpath(tempfile.mkdtemp(prefix="igorlm-read-gate-"))
 
 
 def write(rel, text, age_s=3600):
-    path = os.path.join(WORK, rel)
+    path = os.path.normpath(os.path.join(WORK, rel))     # one separator, the system's own
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:    # the same bytes everywhere
         f.write(text)
     old = time.time() - age_s
     os.utime(path, (old, old))
@@ -80,14 +88,15 @@ def state(home):
 
 def run(tool_input, home=None, daemon=None, balancer=None, session="s-1", stdin=None,
         env_extra=None):
-    """The shim as Claude Code runs it. Returns (decision, reason, completed process)."""
-    env = dict(os.environ, HOME=home or new_home(),
-               IGORLM_DAEMON_PORT=str(daemon or DAEMON),
-               IGORLM_BALANCER_PORT=str(balancer or BALANCER))
+    """The hook as Claude Code runs it. Returns (decision, reason, completed process)."""
+    env = gate_stubs.home_env(home or new_home(), IGORLM_DAEMON_PORT=str(daemon or DAEMON),
+                              IGORLM_BALANCER_PORT=str(balancer or BALANCER))
     env.update(env_extra or {})
     data = stdin if stdin is not None else json.dumps(
-        {"session_id": session, "tool_name": "Read", "tool_input": tool_input, "cwd": WORK})
-    p = subprocess.run([SHIM], input=data, capture_output=True, text=True, env=env, timeout=20)
+        {"session_id": session, "tool_name": "Read", "tool_input": tool_input, "cwd": WORK},
+        ensure_ascii=False)                       # Claude Code writes UTF-8, not \u escapes
+    p = subprocess.run(HOOK, input=data, capture_output=True, text=True, encoding="utf-8",
+                       env=env, timeout=20)
     if not p.stdout.strip():
         return "ALLOW", "", p
     out = json.loads(p.stdout)["hookSpecificOutput"]
@@ -134,17 +143,21 @@ def rt_a1_whole_file_rule_is_unchanged():
 
 def t_a8_bad_input_never_breaks_a_read():
     """T-A8 / NFR-2: exit 0 and no stdout."""
-    home = new_home()
+    home, blocked = new_home(), new_home()
     os.makedirs(state(home))
-    os.chmod(state(home), 0)
+    gate_stubs.unusable_dir(state(blocked))       # no state dir can exist: any system, any user
+    if gate_stubs.CHMOD_BINDS:                    # and, where a mode can refuse, an unreadable one
+        os.chmod(state(home), 0)
     try:
+        ranged = {"file_path": BIG, "offset": 1, "limit": 300}
         cases = [("garbage stdin", {"stdin": "{not json"}), ("empty stdin", {"stdin": ""}),
                  ("list stdin", {"stdin": "[1, 2]"}),
                  ("missing file", {"tool_input": {"file_path": "/no/such/f.c", "limit": 500}}),
-                 ("unreadable state dir", {"tool_input": {"file_path": BIG, "offset": 1,
-                                                          "limit": 300}, "home": home}),
+                 ("unusable state dir", {"tool_input": ranged, "home": blocked}),
                  ("closed daemon port", {"tool_input": {"file_path": BIG, "limit": 300},
                                          "daemon": DEAD})]
+        if gate_stubs.CHMOD_BINDS:
+            cases.append(("unreadable state dir", {"tool_input": ranged, "home": home}))
         for label, kw in cases:
             ti = kw.pop("tool_input", {})
             got, _, p = run(ti, **kw)
@@ -164,12 +177,58 @@ def t_a9_allow_paths_are_fast():
             times.append(time.monotonic() - t0)
             assert got == "ALLOW"
         times.sort()
-        med, p95 = statistics.median(times), times[18]
-        assert med <= 0.080 and p95 <= 0.250, f"{ti}: median {med*1000:.0f} ms, p95 {p95*1000:.0f}"
+        med, p95 = statistics.median(times) * 1000, times[18] * 1000
+        print(f"  T-A9 {'ranged' if 'limit' in ti else 'whole '}: median {med:.0f} ms, "
+              f"p95 {p95:.0f} ms")
+        assert med <= gate_stubs.budget_ms(80) and p95 <= gate_stubs.budget_ms(250), \
+            f"{ti}: median {med:.0f} ms, p95 {p95:.0f}"
 
 
 def _ranged(path, offset=1, limit=300):
     return {"file_path": path, "offset": offset, "limit": limit}
+
+
+def rt_c1_a_session_without_the_server_is_not_sent_to_its_tools():
+    """A gate redirects to `mcp__igorlm__*` tools only where Claude Code has IgorLM's server
+    (igorlm/gates/client.py). Measured 2026-12-21 in a real session on Windows, after a real
+    install on a machine with Claude Code as an editor extension only: the hooks were live,
+    the server was still the user's to add, and every large read was denied with advice to
+    call a tool the session did not have. Claude Code's own file, read only, decides: one
+    that names no server at the daemon's port lets the read through; the server at user
+    scope, under a project, in the project's .mcp.json, or declared, is gated as before; and
+    a home without the file (every other case in this suite) is gated as before too."""
+    url = f"http://127.0.0.1:{DAEMON}/mcp"
+    server = {"igorlm": {"type": "http", "url": url}}
+
+    def home_with(doc):
+        home = new_home()
+        if doc is not None:
+            with open(os.path.join(home, ".claude.json"), "w", encoding="utf-8") as f:
+                json.dump(doc, f)
+        return home
+
+    whole = {"file_path": LONG}
+    assert run(whole, home=home_with(None))[0] == "DENY", "no file: gated as before"
+    none = home_with({"numStartups": 7, "mcpServers": {}, "projects": {WORK: {}}})
+    before = open(os.path.join(none, ".claude.json"), "rb").read()
+    got, reason, p = run(whole, home=none)
+    assert got == "ALLOW" and not p.stderr.strip(), (got, reason, p.stderr)
+    assert open(os.path.join(none, ".claude.json"), "rb").read() == before, "read only"
+    assert not os.path.exists(os.path.join(state(none), "gate-journal.jsonl")), \
+        "a read that was let through for this reason is no denial"
+    other = home_with({"mcpServers": {"x": {"type": "http", "url": "http://127.0.0.1:9/mcp"}}})
+    assert run(whole, home=other)[0] == "ALLOW", "another server is not IgorLM's"
+    assert run(whole, home=home_with({"mcpServers": server}))[0] == "DENY", "user scope"
+    assert run(whole, home=home_with({"projects": {WORK: {"mcpServers": server}}}))[0] == \
+        "DENY", "project or local scope"
+    assert run(whole, home=none, env_extra={"IGORLM_GATES_REGISTERED": "1"})[0] == "DENY"
+    moved = home_with(None)
+    config = os.path.join(moved, "claude-config")
+    os.makedirs(config)
+    with open(os.path.join(config, ".claude.json"), "w", encoding="utf-8") as f:
+        json.dump({"mcpServers": {}}, f)
+    assert run(whole, home=moved, env_extra={"CLAUDE_CONFIG_DIR": config})[0] == "ALLOW", \
+        "the file is read where Claude Code keeps it"
 
 
 def t_a20_ranged_read_with_the_daemon_down_is_allowed():
@@ -183,7 +242,7 @@ def t_a21_a_large_uncited_range_is_denied_to_locate():
     got, reason, _ = run(_ranged(BIG, 1, 121), home=home, session="sess-21")
     assert got == "DENY", reason
     assert gk.GATE_MARK in reason and gk.gate_kind(reason) == gk.READ_RANGE, reason
-    assert f'mcp__igorlm__locate(paths: ["{BIG}"]' in reason, reason
+    assert f'mcp__igorlm__locate(paths: [{json.dumps(BIG)}]' in reason, reason
     assert "select:mcp__igorlm__locate" in reason and "Repeat this same Read" in reason
     recs = gj.tail_records(state(home))
     assert [r["k"] for r in recs] == [gj.DENY] and recs[0]["p"] == BIG, recs
@@ -230,13 +289,13 @@ def t_a26_the_identical_read_repeated_passes():
 def ec_a8_two_identical_parallel_reads_are_both_denied_and_both_repeats_pass():
     """EC-A8."""
     home = new_home()
-    env = dict(os.environ, HOME=home, IGORLM_DAEMON_PORT=str(DAEMON),
-               IGORLM_BALANCER_PORT=str(BALANCER))
+    env = gate_stubs.home_env(home, IGORLM_DAEMON_PORT=str(DAEMON),
+                              IGORLM_BALANCER_PORT=str(BALANCER))
     data = json.dumps({"session_id": "p", "tool_input": _ranged(BIG, 5, 400), "cwd": WORK})
     for want in ("deny", ""):
         if not want:
             time.sleep(gj.INSIST_MIN_AGE_S + 0.1)
-        procs = [subprocess.Popen([SHIM], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        procs = [subprocess.Popen(HOOK, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   text=True, env=env) for _ in range(2)]
         outs = [p.communicate(data, timeout=20)[0] for p in procs]
         for out in outs:
@@ -250,13 +309,21 @@ def t_a27_t_a28_cap_and_balancer_down_pass():
 
 
 def ec_a7_an_unwritable_deny_record_means_allow():
-    """EC-A7: no escape could be offered, so the Read passes."""
+    """EC-A7: no escape could be offered, so the Read passes. A state dir that cannot be
+    made (a file stands in its place: every system, root too), and, where a mode can refuse
+    this user, a read-only one."""
+    home = new_home()
+    gate_stubs.unusable_dir(state(home))
+    got, _, p = run(_ranged(BIG, 1, 400), home=home)
+    assert (got, p.returncode, p.stdout) == ("ALLOW", 0, ""), (got, p.stdout, p.stderr[-300:])
+    assert os.path.isfile(state(home)), "nothing was written"
+    if not gate_stubs.CHMOD_BINDS:
+        return
     home = new_home()
     os.makedirs(state(home))
     os.chmod(state(home), 0o500)
     try:
-        if os.geteuid() != 0:
-            assert run(_ranged(BIG, 1, 400), home=home)[0] == "ALLOW"
+        assert run(_ranged(BIG, 1, 400), home=home)[0] == "ALLOW"
     finally:
         os.chmod(state(home), 0o700)
 
@@ -273,14 +340,65 @@ def t_a28b_exempt_paths_and_the_kill_switch_pass():
 
 
 def t_a29_the_shim_keeps_its_path_and_fails_open():
-    """T-A29 / FR-14 / NFR-2: the registered path is still read_gate.sh; with no python3 on
-    PATH it exits 0 with no output."""
-    assert os.access(SHIM, os.X_OK), "the shim must stay executable"
-    env = dict(os.environ, PATH="/nonexistent", HOME=new_home(),
-               IGORLM_DAEMON_PORT=str(DAEMON), IGORLM_BALANCER_PORT=str(BALANCER))
+    """T-A29 / FR-14 / NFR-2: where a script is started by its path (Linux), the registered
+    path is still read_gate.sh, and with no python3 on PATH it exits 0 with no output. Where
+    an interpreter is named instead (Windows), what it starts is read_gate.py itself."""
+    assert os.path.isfile(SHIM), "the shim stays in the checkout on every system"
+    if len(HOOK) > 1:                             # interpreter + script: no shim in front
+        assert HOOK[-1] == GATE_PY and not HOOK[0].endswith((".sh", "bash", "bash.exe")), HOOK
+        return
+    assert HOOK == [SHIM] and os.access(SHIM, os.X_OK), "the shim must stay executable"
+    env = gate_stubs.home_env(new_home(), PATH="/nonexistent", IGORLM_DAEMON_PORT=str(DAEMON),
+                              IGORLM_BALANCER_PORT=str(BALANCER))
     p = subprocess.run([SHIM], input=json.dumps({"tool_input": {"file_path": LONG}}),
                        capture_output=True, text=True, env=env, timeout=20)
     assert (p.returncode, p.stdout) == (0, ""), (p.returncode, p.stdout, p.stderr)
+
+
+def t_a29b_the_gate_itself_always_exits_zero():
+    """NFR-2 without the shim (all that Windows has in front of read_gate.py, and true on
+    Linux too): a deny whose reader already closed stdout exits 0, not 120 from Python's exit
+    flush, and prints nothing to stderr; the gate copied alone (its package unimportable)
+    decides nothing and exits 0."""
+    env = gate_stubs.home_env(new_home(), IGORLM_DAEMON_PORT=str(DAEMON),
+                              IGORLM_BALANCER_PORT=str(BALANCER))
+    data = json.dumps({"session_id": "c", "tool_input": {"file_path": LONG}, "cwd": WORK})
+    direct = gate_stubs.script_argv(GATE_PY)
+    p = subprocess.run(direct, input=data, capture_output=True, text=True, env=env, timeout=20)
+    assert p.returncode == 0 and '"deny"' in p.stdout, "the payload does deny"
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    try:
+        p = subprocess.run(direct, input=data.encode(), stdout=write_end,
+                           stderr=subprocess.PIPE, env=env, timeout=20)
+    finally:
+        os.close(write_end)
+    assert (p.returncode, p.stderr) == (0, b""), (p.returncode, p.stderr)
+    p = subprocess.run(direct, input=b'{"tool_input": {"file_path": "\xff\xfe"}}',
+                       capture_output=True, env=env, timeout=20)
+    assert (p.returncode, p.stdout, p.stderr) == (0, b"", b""), "bytes that are not UTF-8"
+    alone = os.path.join(tempfile.mkdtemp(prefix="alone-", dir=WORK), "read_gate.py")
+    shutil.copy2(GATE_PY, alone)
+    p = subprocess.run(gate_stubs.script_argv(alone), input=data, capture_output=True,
+                       text=True, env=env, timeout=20)
+    assert (p.returncode, p.stdout, p.stderr) == (0, "", ""), (p.returncode, p.stdout, p.stderr)
+
+
+def t_a30_the_input_is_utf8_and_a_proxy_is_never_asked():
+    """The hook's stdin is UTF-8 on every system (Python on Windows would otherwise decode a
+    pipe with the ANSI code page and the gate would judge a path that does not exist): a file
+    whose name is not ASCII is denied like any other. And the balancer's status is asked of
+    this machine directly: a proxy named in the environment is not used (it would fail the
+    call and every gate would read IgorLM as down)."""
+    odd = write("src/größe_日本.c", lines(400))
+    got, reason, p = run(_ranged(odd, 1, 300))
+    assert (got, p.returncode) == ("DENY", 0), (got, p.stderr[-300:])
+    assert json.dumps(odd) in reason, reason
+    dead_proxy = f"http://127.0.0.1:{DEAD}"
+    got, _, p = run(_ranged(BIG, 1, 300), env_extra={
+        "http_proxy": dead_proxy, "HTTP_PROXY": dead_proxy, "all_proxy": dead_proxy,
+        "no_proxy": "", "NO_PROXY": ""})
+    assert (got, p.returncode) == ("DENY", 0), (got, p.stderr[-300:])
 
 
 def knob_home(lines_=None, nbytes=None):
@@ -347,6 +465,7 @@ def tm_5a_the_whole_file_text_quotes_the_threshold_for_the_exact_text_reread():
 
 
 TESTS = [rt_a1_whole_file_rule_is_unchanged, t_a8_bad_input_never_breaks_a_read,
+         rt_c1_a_session_without_the_server_is_not_sent_to_its_tools,
          t_a9_allow_paths_are_fast, t_a20_ranged_read_with_the_daemon_down_is_allowed,
          t_a21_a_large_uncited_range_is_denied_to_locate, t_a22_a_range_at_the_threshold_passes,
          t_a23_a_file_being_edited_passes, t_a24_t_a25_cited_and_granted_ranges_pass,
@@ -354,6 +473,8 @@ TESTS = [rt_a1_whole_file_rule_is_unchanged, t_a8_bad_input_never_breaks_a_read,
          ec_a8_two_identical_parallel_reads_are_both_denied_and_both_repeats_pass,
          t_a27_t_a28_cap_and_balancer_down_pass, ec_a7_an_unwritable_deny_record_means_allow,
          t_a28b_exempt_paths_and_the_kill_switch_pass, t_a29_the_shim_keeps_its_path_and_fails_open,
+         t_a29b_the_gate_itself_always_exits_zero,
+         t_a30_the_input_is_utf8_and_a_proxy_is_never_asked,
          tm_5a_the_knob_denies_a_61_line_range_with_the_excerpt_text,
          tm_5a_the_insist_repeat_passes_at_the_knob,
          tm_5a_a_down_daemon_and_a_garbage_knob_fail_open_to_the_defaults,

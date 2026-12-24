@@ -161,6 +161,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from igorlm import backends
+from igorlm.hostos import net as hostnet        # the bounded loopback probe (loopback_down)
 from igorlm.upstream_errors import model_unavailable
 
 # ONE opener for everything this module sends (Task 2.3): the upstream completion, the
@@ -283,6 +284,21 @@ _BUILT_KEY = None              # models.json's stat key the tables were built fr
 
 _lock = threading.Condition()
 _reload_mutex = threading.Lock()   # reloads run one at a time; admission never takes it
+# Every timer here (a cooldown's end, a reading's age, the probe window, a queue deadline)
+# is read on a clock that cannot be stepped: the wall clock's value when this process
+# started, plus the monotonic clock since. On the wall clock itself, a step backwards kept
+# an engine "cooling" for the size of the step: measured 2026-12-20 on Windows 11, where the
+# system time was corrected by five hours after a restart, a 30 s cooldown that had long
+# expired refused every call ("all backends busy or unhealthy") until the balancer was
+# restarted. Values stay comparable to 0.0 ("never") and to a wall time read at start.
+_CLOCK_BASE = time.time() - time.monotonic()
+
+
+def _clock():
+    """Now, in seconds, for this module's timers: starts at the wall clock, never steps."""
+    return _CLOCK_BASE + time.monotonic()
+
+
 _rr_cursor = 0                 # round-robin position, guarded by _lock
 _waiting = 0                   # admit() calls blocked for a slot right now, guarded by _lock
 # Per-engine state, keyed by NAME (names are unique and immutable, FR-1/FR-15). A reload only
@@ -535,13 +551,26 @@ def _reach_of(exc):
 def _note_reach(url, reachable):
     """Record what this probe of `url` said about reachability, with its time."""
     with _lock:
-        _reach[url] = (reachable, time.time())
+        _reach[url] = (reachable, _clock())
+
+
+def _refuse_if_down(url):
+    """Raise the URLError of a refused connection when `url` is a loopback port that accepts
+    none (hostnet.loopback_down, the host layer's one answer to "is this local service
+    down": about a millisecond on both systems). Windows spends two seconds refusing a
+    closed loopback port, longer than SAVED_PROBE_TIMEOUT, so without this a stopped LM
+    Studio read there as a timeout (`reachable: null`), never as refused, the start waited
+    two seconds per probe, and so did every request sent to it. Any other address is left
+    to the request."""
+    if hostnet.loopback_down(url):
+        raise urllib.error.URLError(hostnet.refusal())
 
 
 def _fetch_live(url, timeout):
     """`url`'s live readings, or None when it cannot be read (keep the last known). Every
     probe also records the URL's reachability (_note_reach)."""
     try:
+        _refuse_if_down(url)
         with _OPENER.open(f"{url}/api/v0/models", timeout=timeout) as r:
             doc = json.load(r)
     except _PROBE_ERRORS as exc:
@@ -601,7 +630,7 @@ def _refresh_budgets(force=False):
     if _SOURCE == "saved":
         return _start_saved_probe(force)
     global _budget_checked_at
-    now = time.time()
+    now = _clock()
     if not BACKENDS or (not force and now - _budget_checked_at < BUDGET_REFRESH_S):
         return None
     _budget_checked_at = now
@@ -614,7 +643,7 @@ def _refresh_budgets(force=False):
 def _start_saved_probe(force):
     """Start the saved view's per-URL probe thread when the window has passed."""
     global _budget_checked_at, _probe_running
-    now = time.time()
+    now = _clock()
     with _lock:
         if _probe_running or (not force and now - _budget_checked_at < BUDGET_REFRESH_S):
             return
@@ -710,7 +739,7 @@ def _status_payload():
     empty; the daemon's capacity footer reads it with each backend's `inflight` and `limit`.
     `input_budget` is what the daemon and the view gate pre-size from (Task 3.4)."""
     with _lock:
-        rows = _rows(time.time())
+        rows = _rows(_clock())
         return {"policies": POLICIES, "rr_cursor": _rr_cursor, "waiting": _waiting,
                 "backends": rows, "input_budget": _input_budgets(rows),
                 "selection_source": _SOURCE, "selection_version": _VERSION,
@@ -910,13 +939,13 @@ def _admission(resolve, need_tokens, request, refit_ok, timeout):
     tables (H2-2); None means the policy vanished ("GONE"). Waiters block on the Condition;
     every release and reload wakes them all, and whichever re-checks first takes the slot."""
     global _waiting
-    deadline = time.time() + timeout
+    deadline = _clock() + timeout
     with _lock:
         while True:
             spec = resolve()
             if spec is None:
                 return "GONE", None, None
-            now = time.time()
+            now = _clock()
             result = _admission_pass(spec, _Ask(need_tokens, request, refit_ok, now))
             if isinstance(result, dict):
                 return result, spec, _rank(spec, result, request)
@@ -974,7 +1003,7 @@ def _cool(name, cause, identity):
     expires: a `model` failure on an entry cooling for `connection` extends the cooldown and
     keeps `connection` (an outage never turns into refusals); `connection` overrides
     `model`. A `model` cause also marks the identity (round 3 F1). Caller holds _lock."""
-    now = time.time()
+    now = _clock()
     sticky = _down_until.get(name, 0.0) > now and _down_cause.get(name) == "connection"
     if not sticky:
         _down_cause[name] = cause
@@ -1007,12 +1036,13 @@ def release(b, failed=False, need_tokens=0, cause=None, model_found=False):
 def _cooling_cause(name, now=None):
     """`name`'s cooldown cause while it cools, else None (the cause expires with it)."""
     with _lock:
-        now = time.time() if now is None else now
+        now = _clock() if now is None else now
         return _down_cause.get(name) if _down_until.get(name, 0.0) > now else None
 
 
 def probe(b, timeout=4):
     try:
+        _refuse_if_down(b["url"])
         with _OPENER.open(f"{b['url']}/v1/models", timeout=timeout) as r:
             ids = [m.get("id") for m in json.load(r).get("data", [])]
             return b["model"] in ids
@@ -1146,6 +1176,12 @@ def _self_check_reload(requested):
     reload()
     return requested in POLICIES
 
+
+# What a write to a client that closed its connection raises. Linux reports a broken pipe or
+# a reset; Windows also reports "connection aborted" (WinError 10053, measured 2026-12-20 on
+# Windows 11: without it here, every call that ran past its time budget cooled a healthy
+# engine for COOLDOWN seconds and the calls behind it were refused).
+CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
 
 _LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
@@ -1301,13 +1337,14 @@ class Handler(BaseHTTPRequestHandler):
 
         failed, cause, found = False, None, False
         try:
+            _refuse_if_down(backend["url"])        # a stopped local engine: refused at once
             with _OPENER.open(req, timeout=None) as up:
                 found = True                       # the engine answered with its model
                 self._stream(up, served, spec)
         except urllib.error.HTTPError as e:
             failed, found = self._relay_upstream_error(e, backend, served, spec)
             cause = "model" if failed else None
-        except (BrokenPipeError, ConnectionResetError):
+        except CLIENT_GONE:
             pass                                   # client vanished; the backend is fine
         except Exception as e:
             failed, cause = True, "connection"     # backend connection-level -> cooldown
@@ -1323,10 +1360,10 @@ class Handler(BaseHTTPRequestHandler):
         """Stream an upstream answer through, preserving SSE chunk boundaries.
 
         CRITICAL: distinguish a CLIENT disconnect from a BACKEND failure. Writing to
-        self.wfile raises BrokenPipe/ConnectionReset when the client goes away — e.g. the
-        user hits Esc to cancel a request, which is routine. Previously that landed in the
-        generic handler and set failed=True, putting a perfectly healthy GPU into a 30s
-        cooldown for something that was not its fault."""
+        self.wfile raises one of CLIENT_GONE when the client goes away — e.g. the user hits
+        Esc to cancel a request, or the daemon's call reached its time budget, which is
+        routine. Previously that landed in the generic handler and set failed=True, putting
+        a perfectly healthy GPU into a 30s cooldown for something that was not its fault."""
         self.send_response(up.status)
         for k, v in up.headers.items():
             if k.lower() in ("content-length", "transfer-encoding", "connection"):
@@ -1344,7 +1381,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 self.wfile.write(b"%X\r\n%s\r\n" % (len(chunk), chunk))
                 self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError):
+            except CLIENT_GONE:
                 return                             # client-side: NOT the backend's fault
         self.wfile.write(b"0\r\n\r\n")
         self.wfile.flush()

@@ -34,11 +34,13 @@ A flock on <state>/launch.lock makes a double-click serial: the second launcher 
 first, then only opens the page. A state dir that cannot hold the lock (or the failure page) is
 not mistaken for a busy lock: the launch goes on without it, and the page falls back to the temp
 dir. With no desktop (an ssh session, no display) nothing is opened:
-the URL, or the failure, is printed with the TUI hint, as `igorlmctl settings` does.
+the URL, or the failure, is printed with the way in from another machine (an SSH tunnel) and
+the terminal commands, as `igorlmctl settings` does (igorlm/desktop_rule.py remote_hint).
 
-Stdlib only: it runs on the system python3 with no venv (NFR-4). The igorlm modules that are
-bound to a platform (statefile's flock, the browser opener) are imported where they are used, so
-this module imports on every OS (NFR-5).
+Stdlib only: it runs on the system python3 with no venv (NFR-4). What differs by operating
+system (the bounded "is the daemon's port up" probe, who this user is) comes from igorlm.hostos,
+which imports on every OS; the heavier igorlm modules (statefile, the report's desktop rule and
+opener) are imported where they are used, so importing this module stays cheap (NFR-5).
 """
 import argparse
 import dataclasses
@@ -47,7 +49,6 @@ import http.client
 import json
 import os
 import re
-import shlex
 import sys
 import tempfile
 import time
@@ -61,6 +62,10 @@ if __package__ in (None, ""):          # run as a file: make `igorlm` importable
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from igorlm import favicon  # noqa: E402
 from igorlm import service_control  # noqa: E402
+from igorlm.hostos import launchers as hostlaunchers  # noqa: E402
+from igorlm.hostos import net as hostnet  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
+from igorlm.hostos import services as hostservices  # noqa: E402
 from igorlm.release import layout  # noqa: E402
 
 PAGE = "/dashboard?checkout={checkout}#home"   # FR-24: the checkout, url-encoded
@@ -80,10 +85,9 @@ PROBE_TIMEOUT_S = 3.0
 POLL_S = 0.5
 ERROR_PAGE_NAME = "launch-error.html"
 LOCK_NAME = "launch"           # statefile.state_lock adds ".lock"
-TUI_HINT = "in this terminal run: igorlmctl tui"
 PREFIX = "igorlm open: "
 INSTALL_FIX = "igorlmctl install --force"             # a checkout's fix (and the fallback)
-RELEASE_FIX = "{installer} --refresh --force"   # a release's: <app>/current/install.sh, quoted
+RELEASE_FIX_ARGS = ("--refresh", "--force")     # a release's: <app>/current's installer with these
 
 START = "start"
 FOREIGN_UNIT = "foreign-unit"
@@ -194,14 +198,16 @@ def install_noun(repo: str) -> str:
 
 def install_fix(repo: str) -> str:
     """The command that makes the units serve the install at `repo` (FR-15): a release's
-    <app>/current/install.sh --refresh --force (the path shell-quoted), else INSTALL_FIX: for a
-    checkout, an unknown tree, or a release whose `current` does not resolve (EC-7: never
-    advice naming a missing file)."""
+    <app>/current/install.sh --refresh --force, the installer written as a person types it on
+    this system (hostlaunchers.typed: the path shell-quoted on Linux; install.cmd on Windows,
+    in the one spelling cmd and PowerShell both run), else INSTALL_FIX: for a checkout, an
+    unknown tree, or a release whose `current` does not resolve (EC-7: never advice naming a
+    missing file)."""
     app = layout.release_app_dir(repo) if _is_release(repo) else None
     current = os.path.join(app, layout.CURRENT) if app else None
     if current is None or not os.path.isdir(current):
         return INSTALL_FIX
-    return RELEASE_FIX.format(installer=shlex.quote(os.path.join(current, "install.sh")))
+    return hostlaunchers.typed(os.path.join(current, "install.sh"), *RELEASE_FIX_ARGS)
 
 
 def state_dir() -> str:
@@ -235,7 +241,10 @@ def answer_from(doc: object) -> Answer:
 
 def probe(base: str, timeout: float = PROBE_TIMEOUT_S) -> Answer:
     """GET <base>/settings/api/home once. Any HTTP answer means the daemon is up; a 200 also
-    says what answer_from() reads. A refused or timed-out connect is "down"."""
+    says what answer_from() reads. A refused or timed-out connect is "down", and a loopback
+    port nothing listens on is down at once (hostnet.loopback_down), on both systems."""
+    if hostnet.loopback_down(base):
+        return Answer(False)
     try:
         with _OPENER.open(base + PROBE_PATH, timeout=timeout) as r:
             body = r.read(1024 * 1024)
@@ -393,11 +402,24 @@ code,pre{{background:#2a2a2a}}}}</style></head>
 <p>The step that failed: <strong>{step}</strong></p>
 <pre>{detail}</pre>
 {notes}<p>To see why, run in a terminal:</p>
-<pre>journalctl --user -u igorlm -n 50 --no-pager
+<pre>{log}
 igorlmctl status</pre>
 <p>When it runs, the dashboard is at <a href="{url}">{url}</a>.</p>
 </body></html>
 """
+
+
+JOURNAL_COMMAND = "journalctl --user -u igorlm -n 50 --no-pager"
+LOGS_COMMAND = "igorlmctl logs"
+
+
+def log_command(manager: str | None) -> str:
+    """The terminal command the failure page gives for reading why the daemon did not start,
+    under the service manager `manager` (hostservices.manager()'s answer): systemd's journal
+    where the units are systemd's (the page's words since it exists), and `igorlmctl logs`
+    under any other, which has no journalctl: that verb shows the unit's own log there (on
+    Windows, the file its supervisor keeps). Pure."""
+    return JOURNAL_COMMAND if manager == hostservices.SYSTEMD else LOGS_COMMAND
 
 
 def _render_error_page(step: str, detail: str, url: str, notes: list[str]) -> str:
@@ -405,14 +427,16 @@ def _render_error_page(step: str, detail: str, url: str, notes: list[str]) -> st
     items = "".join(f"<li>{html.escape(n)}</li>" for n in notes)
     return ERROR_TEMPLATE.format(step=html.escape(step), detail=html.escape(detail),
                                  url=html.escape(url, quote=True), icon=favicon.link_tag(),
+                                 log=html.escape(log_command(hostservices.manager())),
                                  notes=f"<p>What the launcher saw:</p><ul>{items}</ul>\n"
                                  if notes else "")
 
 
 def _fallback_name() -> str:
-    """The failure page's name in the shared temp dir: per user where there are uids (L9)."""
-    uid = os.getuid() if hasattr(os, "getuid") else None
-    return f"igorlm-{uid}-{ERROR_PAGE_NAME}" if uid is not None else f"igorlm-{ERROR_PAGE_NAME}"
+    """The failure page's name in the temp dir, which several users may share: per user, by
+    the identity hostprocs.me() gives (the uid on Linux, the SID on Windows) (L9)."""
+    who = hostprocs.me()
+    return f"igorlm-{who}-{ERROR_PAGE_NAME}" if who is not None else f"igorlm-{ERROR_PAGE_NAME}"
 
 
 def write_error_page(state: str, step: str, detail: str, url: str,
@@ -456,11 +480,21 @@ def _say(out: TextIO, message: str) -> None:
     out.flush()
 
 
-def _show(out: TextIO, target: str, opener: Opener, headless: str | None) -> None:
-    """Open `target`, or with no desktop print it and the TUI hint."""
+def headless_hint(url: str) -> str:
+    """What a host with no desktop is told instead of being shown the page at `url`: the
+    one line of igorlm/desktop_rule.py remote_hint (an SSH tunnel to the daemon's port, and
+    the terminal commands)."""
+    from igorlm import desktop_rule      # where it is used: importing this module stays cheap
+    return desktop_rule.remote_hint(url)
+
+
+def _show(out: TextIO, target: str, opener: Opener, headless: str | None,
+          url: str | None = None) -> None:
+    """Open `target` (the dashboard's address, or the failure page about the dashboard at
+    `url`), or with no desktop print it and headless_hint() for that address."""
     if headless:
         _say(out, target)
-        _say(out, f"no desktop here to open it ({headless}); {TUI_HINT}")
+        _say(out, f"no desktop here to open it ({headless}); {headless_hint(url or target)}")
     else:
         opener(target)
 
@@ -501,9 +535,9 @@ def _fail(out: TextIO, failed: tuple[str, str], url: str, *, state: str, opener:
     page = write_error_page(state, step, detail, url, notes)
     _say(out, f"{detail} ({step})" + (f"; details: {page}" if page else ""))
     if page:
-        _show(out, page, opener, headless)
+        _show(out, page, opener, headless, url)
     elif headless:
-        _say(out, TUI_HINT)
+        _say(out, headless_hint(url))
     return 1
 
 
@@ -652,6 +686,10 @@ def _open_on_desktop(target: str) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     """`python3 -m igorlm.launch`: what `igorlmctl open` runs."""
+    # The Start Menu entry starts this on pythonw.exe, which has no stdout or stderr at all:
+    # without streams the first progress line would end the launch before the page opens.
+    from igorlm.hostos import terminal as hostterminal
+    hostterminal.ensure_streams()
     parser = argparse.ArgumentParser(
         prog="igorlmctl open",
         description="Start IgorLM's units if they are down, wait until the daemon answers, "

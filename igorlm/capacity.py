@@ -215,4 +215,6 @@ def main(argv, state=None):
 
 
 if __name__ == "__main__":
+    from igorlm.hostos import terminal as hostterminal
+    hostterminal.utf8_streams()
     sys.exit(main(sys.argv[1:]))

@@ -18,7 +18,7 @@ its code is older, never waits for idle engines, and never runs git. Pinned:
   * EC-10: a daemon that answers while its unit is inactive (run by hand) is not started again,
   * a missing unit, or no service control, starts nothing,
   * T-45 / FR-11 / EC-12: the failure page (named step, journalctl and igorlmctl status
-    commands, HTML-escaped, in the state dir); headless, nothing is opened and the TUI hint is
+    commands, HTML-escaped, in the state dir); headless, nothing is opened and the way in from another machine is
     printed,
   * T-06 / NFR-4: `--help` runs on the system python3 in isolated mode, with no venv,
   * T-47 / EC-9: a launcher that finds the launch lock held waits for it, then only opens the
@@ -31,7 +31,8 @@ its code is older, never waits for idle engines, and never runs git. Pinned:
     gather() records beside the raw strings, so `<app>/current` and `<app>/versions/<v>` are one
     tree, and its notices show the raw spellings; NFR-2: decide() and its helpers make no
     filesystem call; FR-15: the fix advice names the command for the install kind (a checkout's
-    `igorlmctl install --force`, a release's `<app>/current/install.sh --refresh --force`).
+    `igorlmctl install --force`, a release's `<app>/current/install.sh --refresh --force`,
+    the installer named and written as a person types it on this system).
 
 bug_stop_everything_relaunch_race Phase A (pinned before the fix, recorded red):
 
@@ -60,7 +61,6 @@ import ast
 import html
 import io
 import os
-import shlex
 import socket
 import subprocess
 import sys
@@ -70,8 +70,16 @@ import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import desktop_stage  # noqa: E402
+
+# Nothing this suite runs may open a real browser (the one opener obeys this).
+os.environ["IGORLM_NO_OPEN"] = "1"
 from igorlm import launch  # noqa: E402
 from igorlm import service_control as sc  # noqa: E402
+from igorlm.hostos import launchers as hostlaunchers  # noqa: E402
+from igorlm.hostos import links as hostlinks  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
 
 REPO = "/home/u/IgorLM"
 OTHER = "/home/u/IgorLM-other"
@@ -79,7 +87,6 @@ LAUNCH_PY = os.path.join(ROOT, "igorlm", "launch.py")
 SC_PY = os.path.join(ROOT, "igorlm", "service_control.py")
 STAGED_DAEMON = "igorlm-test-no-such-unit-launch.service"
 STAGED_BALANCER = "igorlm-test-no-such-unit-launch-balancer.service"
-HEADLESS_VARS = ("DISPLAY", "WAYLAND_DISPLAY", "SSH_CONNECTION", "SSH_TTY", "XDG_SESSION_TYPE")
 OLD = 1.0                                   # 1970: older than any checkout's code
 
 
@@ -432,7 +439,13 @@ def t45_the_failure_page_names_the_step_and_the_commands():
             page = f.read()
     assert "<script>" not in page and "&lt;script&gt;" in page, page
     assert "start igorlm.service &lt;b&gt;" in page, page
-    assert "journalctl --user -u igorlm" in page and "igorlmctl status" in page, page
+    # the way to the daemon's log is the service manager's: systemd's journal, the page's
+    # words since it exists; under any other manager, which has no journalctl, igorlmctl's
+    assert launch.log_command("systemd") == "journalctl --user -u igorlm -n 50 --no-pager"
+    assert launch.log_command("task-scheduler") == "igorlmctl logs" == launch.log_command(None)
+    here = launch.log_command(sc.manager())
+    assert f"<pre>{here}\nigorlmctl status</pre>" in page, page
+    assert ("journalctl" in page) == (sc.manager() == "systemd"), page
     assert "http://127.0.0.1:1236/dashboard#home" in page
     assert "<title>IgorLM" in page
 
@@ -452,7 +465,8 @@ def t45_headless_failure_opens_nothing():
     assert "/dashboard?checkout=" in body, body
     text = out.getvalue()
     assert code == 1 and opened == [], (code, opened)
-    assert launch.TUI_HINT in text and "did not answer" in text, text
+    assert launch.headless_hint(base) in text and "did not answer" in text, text
+    assert f"ssh -L {base.rsplit(':', 1)[1]}:127.0.0.1:" in text and "igorlmctl status" in text
     assert "no display here" in text, text
 
 
@@ -536,9 +550,13 @@ def _system_python():
 
 
 def _clean_env(home, **extra):
-    env = {k: v for k, v in os.environ.items()
-           if k not in HEADLESS_VARS and k not in ("PYTHONPATH", "VIRTUAL_ENV", "PYTHONHOME")}
-    env.update({"HOME": home, "IGORLM_DAEMON_UNIT": STAGED_DAEMON,
+    """The environment of a real launcher process a test starts. IGORLM_NO_OPEN=1
+    (desktop_stage.closed): its page, or its failure page, must never reach a real browser.
+    On Windows this test process is on the desktop, and without the switch it did."""
+    env = {k: v for k, v in desktop_stage.closed().items()
+           if k not in ("PYTHONPATH", "VIRTUAL_ENV", "PYTHONHOME")}
+    env.update({"HOME": home, "USERPROFILE": home,     # "~" on Linux and on Windows
+                "IGORLM_DAEMON_UNIT": STAGED_DAEMON,
                 "IGORLM_BALANCER_UNIT": STAGED_BALANCER,
                 "IGORLM_DAEMON_PORT": closed_base().rsplit(":", 1)[1]}, **extra)
     env.pop("XDG_STATE_HOME", None)
@@ -595,14 +613,14 @@ def h1_an_unusable_state_dir_still_decides_and_shows_the_failure():
         with open(os.path.join(home, ".local", "state"), "w") as f:
             f.write("a file where the state directory belongs\n")
         r = subprocess.run([py, "-I", LAUNCH_PY, "--deadline", "0.5"], cwd=home,
-                           env=_clean_env(home, TMPDIR=tmp), capture_output=True, text=True,
-                           timeout=60)
+                           env=_clean_env(home, TMPDIR=tmp, TEMP=tmp, TMP=tmp),
+                           capture_output=True, text=True, timeout=60)
         out = r.stdout + r.stderr
         assert r.returncode == 1, out
         assert "Traceback" not in out and "holds the launch lock" not in out, out
         assert "is not installed" in out or "service control" in out, out   # it decided
         assert "without the launch lock" in out, out
-        page = os.path.join(tmp, f"igorlm-{os.getuid()}-" + launch.ERROR_PAGE_NAME)   # L9
+        page = os.path.join(tmp, f"igorlm-{hostprocs.me()}-" + launch.ERROR_PAGE_NAME)   # L9
         assert os.path.isfile(page) and page in out, (out, os.listdir(tmp))
 
 
@@ -637,8 +655,12 @@ def resolved(raw_repo, served=None, unit_repo=APP + "/current", active=False, fi
     bal, dmn = balancer(active=active, repo=unit_repo), daemon(active=active, repo=unit_repo)
     paths = [raw_repo, *(w for u in (bal, dmn) for w in u.exec_argv if w.startswith("/")),
              *([served] if served else [])]
-    canon = {p: p.replace(APP + "/current", REAL_APP + "/versions/0.9.0")
-             .replace(APP + "/versions", REAL_APP + "/versions") for p in paths}
+    # normcase(normpath()): the spelling layout.canonical() gives a resolved path on this
+    # system (the system's own separator, and one letter case where it ignores case); both
+    # are pure, so nothing here reads the disk either
+    canon = {p: os.path.normcase(os.path.normpath(
+        p.replace(APP + "/current", REAL_APP + "/versions/0.9.0")
+        .replace(APP + "/versions", REAL_APP + "/versions"))) for p in paths}
     return launch.Facts(repo=raw_repo, balancer=bal, daemon=dmn,
                         answer=launch.Answer(served is not None, served), canon=canon, fix=fix)
 
@@ -682,38 +704,54 @@ def nfr2_decide_makes_no_filesystem_call():
                 assert called not in banned, f"{name} calls {called}: decide() must stay pure"
 
 
+def _release_app(app, *versions, current):
+    """A release layout at `app`: versions/<v>/RELEASE.json for each of `versions`, and
+    `current` naming versions/<current> the way a link to a directory is made on this system
+    (hostlinks.directory: a symbolic link | a junction)."""
+    for v in versions:
+        os.makedirs(os.path.join(app, "versions", v))
+        with open(os.path.join(app, "versions", v, "RELEASE.json"), "w") as f:
+            f.write("{}")
+    hostlinks.directory(os.path.join(app, "versions", current), os.path.join(app, "current"))
+
+
 def fr15_the_fix_advice_names_the_command_for_the_install_kind():
     with tempfile.TemporaryDirectory(prefix="igorlm-launch-") as tmp:
         checkout = os.path.join(tmp, "checkout")
         os.makedirs(os.path.join(checkout, ".git"))
         assert launch.install_fix(checkout) == "igorlmctl install --force"
         app = os.path.join(tmp, "app")
-        for v in ("0.9.0", "0.9.2"):
-            os.makedirs(os.path.join(app, "versions", v))
-            with open(os.path.join(app, "versions", v, "RELEASE.json"), "w") as f:
-                f.write("{}")
-        os.symlink(os.path.join("versions", "0.9.2"), os.path.join(app, "current"))
-        want = os.path.join(os.path.realpath(app), "current", "install.sh") + \
-            " --refresh --force"
+        _release_app(app, "0.9.0", "0.9.2", current="0.9.2")
+        # the installer's launcher on this system (install.sh | install.cmd), under <app>/current
+        installer = hostlaunchers.script(os.path.join(os.path.realpath(app), "current",
+                                                      "install.sh"))
+        assert " " not in installer, "the temp folder's own path is a plain one"
+        want = installer + " --refresh --force"
         for root in (os.path.join(app, "current"), os.path.join(app, "versions", "0.9.2"),
                      os.path.join(app, "versions", "0.9.0")):
             assert launch.install_fix(root) == want, (root, launch.install_fix(root))
         neither = os.path.join(tmp, "neither")
         os.makedirs(neither)
         assert launch.install_fix(neither) == launch.INSTALL_FIX
-        # a path with a space is quoted, so the advice pastes as one command (macOS's default)
+        # a path with a space is written so that the advice pastes as one command (macOS's
+        # default; a Windows user name with a space): hostlaunchers.typed, which
+        # tests/test_hostos_launchers.py runs through this system's real shells
         spaced = os.path.join(tmp, "Application Support", "app")
-        os.makedirs(os.path.join(spaced, "versions", "0.9.0"))
-        with open(os.path.join(spaced, "versions", "0.9.0", "RELEASE.json"), "w") as f:
-            f.write("{}")
-        os.symlink(os.path.join("versions", "0.9.0"), os.path.join(spaced, "current"))
+        _release_app(spaced, "0.9.0", current="0.9.0")
         fix = launch.install_fix(os.path.join(spaced, "current"))
-        assert fix == shlex.quote(os.path.join(os.path.realpath(spaced), "current",
-                                               "install.sh")) + " --refresh --force", fix
+        path = os.path.join(os.path.realpath(spaced), "current", "install.sh")
+        assert fix == hostlaunchers.typed(path, "--refresh", "--force"), fix
+        launcher = hostlaunchers.script(path)
+        assert launcher in fix and not fix.startswith(launcher), "written as one word"
         # EC-7: `current` dangles (its version was pruned): no advice naming a missing file
-        os.unlink(os.path.join(app, "current"))
-        os.symlink(os.path.join("versions", "9.9.9"), os.path.join(app, "current"))
+        hostlinks.remove(os.path.join(app, "current"))
+        os.makedirs(os.path.join(app, "versions", "9.9.9"))
+        hostlinks.directory(os.path.join(app, "versions", "9.9.9"), os.path.join(app, "current"))
+        os.rmdir(os.path.join(app, "versions", "9.9.9"))
+        assert not os.path.isdir(os.path.join(app, "current")), "the link dangles"
         assert launch.install_fix(os.path.join(app, "versions", "0.9.0")) == launch.INSTALL_FIX
+        for link in (os.path.join(app, "current"), os.path.join(spaced, "current")):
+            hostlinks.remove(link)             # before the temp folder is deleted
 
 
 def t48_launch_and_service_control_import_on_every_os():
@@ -721,9 +759,15 @@ def t48_launch_and_service_control_import_on_every_os():
     # imports it on the system python3), and the one path-identity helper (FR-1, NFR-3).
     # igorlm.favicon (feature_rename_project FR-17) is stdlib only too (base64, functools, os):
     # the failure page's tab icon costs the launcher no platform module.
-    launch_local = {"igorlm.service_control", "igorlm.release", "igorlm.favicon"}
+    # igorlm.hostos is the host layer: it imports on every OS by contract (its platform
+    # modules sit behind hostos.WINDOWS), and gives the launcher its bounded port probe and
+    # this user's identity.
+    launch_local = {"igorlm.service_control", "igorlm.release", "igorlm.favicon",
+                    "igorlm.hostos"}
     assert "igorlm.favicon" in _top_level_imports(LAUNCH_PY), "the tab icon's one helper"
-    for path, allowed_local in ((SC_PY, set()), (LAUNCH_PY, launch_local)):
+    # service_control reaches Task Scheduler through igorlm.hostos (services), the host layer
+    # that imports on every OS by contract: stdlib only, its platform modules behind WINDOWS.
+    for path, allowed_local in ((SC_PY, {"igorlm.hostos"}), (LAUNCH_PY, launch_local)):
         names = _top_level_imports(path)
         assert not names & (POSIX_ONLY | WINDOWS_ONLY), (path, names)
         local = {n for n in names if n.startswith("igorlm")}

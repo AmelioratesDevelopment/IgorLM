@@ -10,8 +10,9 @@
   igorlmctl catalog install <id>  start the job (download through LM Studio if needed, then
                                     verify the sha256); it never loads the model
   igorlmctl catalog install <id> --screening
-                                    the same job for a candidate that has no passing test
-                                    record for this machine yet, so `igorlmctl bench
+                                    the same job for an entry that has no passing test
+                                    record for this machine yet (a candidate, or an approved
+                                    entry on a system it has not passed on), so `igorlmctl bench
                                     --profile <id>` can measure it: needs the
                                     catalog-candidates Setting on; the copy is never offered
                                     for the model list or Load now
@@ -162,8 +163,10 @@ def parser() -> argparse.ArgumentParser:
     install = sub.add_parser("install", help="download (if needed) and verify an entry")
     install.add_argument("entry", help="the catalog entry id (igorlmctl catalog list)")
     install.add_argument("--screening", action="store_true",
-                         help="download and verify a candidate with no test record for this "
-                              "machine, only for igorlmctl bench --profile (needs the "
+                         help="download and verify an entry with no test record for this "
+                              "machine (a candidate, or an approved entry on a system it "
+                              "has not passed on yet), only for igorlmctl bench --profile "
+                              "(needs the "
                               "catalog-candidates Setting on); never added to the list or "
                               "loaded")
     sub.add_parser("dismiss", help="clear a finished job")
@@ -190,4 +193,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    from igorlm.hostos import terminal as hostterminal
+    hostterminal.utf8_streams()
     sys.exit(main())

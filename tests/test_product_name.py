@@ -10,8 +10,10 @@ a consonant sound and opens with a vowel sound needs (its possessive and the art
 it). The suites beside this one assert the name everywhere else.
 
 It reads tracked files (listed by git through tools/release/archive.py), runs child
-interpreters that import two stdlib-only modules, and runs bash on two sourced libraries. No
-service, no home directory, no network.
+interpreters that import two stdlib-only modules, and runs bash on two sourced libraries
+(the bash IgorLM's shell scripts run in on this system: Git for Windows' on Windows; where
+there is none, the same facts are still read from the Python the libraries only start, and
+the case says that bash was not asked). No service, no home directory, no network.
 """
 import base64
 import json
@@ -25,6 +27,9 @@ import xml.etree.ElementTree as ET
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
+from igorlm import claude_config  # noqa: E402
+from igorlm.hostos import files as hostfiles  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
 from tools.release import archive  # noqa: E402
 
 STEM = "igorlm"                 # package directory, units, CLI, plugin, MCP server
@@ -112,12 +117,37 @@ def _child_attribute(module, attribute):
     return p.stdout.strip()
 
 
-def _bash(script):
-    """stdout of a bash script run in the checkout root."""
-    p = subprocess.run(["bash", "-c", script], cwd=ROOT, capture_output=True, text=True,
-                       timeout=CHILD_TIMEOUT)
+def _bash_run(*args):
+    """bash with `args`, run in the checkout root: the CompletedProcess, or None (said once
+    per call) where this system has no bash for IgorLM's shell scripts. The arguments reach
+    bash exactly as given (igorlm.hostos.tools.command: Git for Windows' bash reads a plain
+    argument list its own way, and a Windows path would lose its backslashes)."""
+    bash = hosttools.bash()
+    if bash is None:
+        print(f"  (no bash on this host, so bash was not asked: {hosttools.BASH_FIX})")
+        return None
+    return subprocess.run(hosttools.command([bash, *args]), cwd=ROOT, capture_output=True,
+                          text=True, encoding="utf-8", timeout=CHILD_TIMEOUT)
+
+
+def _bash(script, *args):
+    """stdout of a bash script run in the checkout root with `args` as $1..., or None where
+    there is no bash (_bash_run)."""
+    p = _bash_run("-c", script, "bash", *args)
+    if p is None:
+        return None
     assert p.returncode == 0, f"bash failed: {p.stderr.strip()[-300:]}"
     return p.stdout
+
+
+def _git_mode(rel):
+    """The file mode git records for the tracked file `rel` ("100755", "100644"): what a
+    clone, a release archive and the public export hand to every user, whichever system the
+    file was committed on."""
+    p = subprocess.run(["git", "-C", ROOT, "ls-files", "-s", "--", rel], capture_output=True,
+                       text=True, timeout=CHILD_TIMEOUT)
+    assert p.returncode == 0 and p.stdout.strip(), f"git does not track {rel}: {p.stderr}"
+    return p.stdout.split()[0]
 
 
 def _key_value(rel, key):
@@ -138,14 +168,19 @@ def t02_the_package_directory_imports_under_the_new_name():
 
 
 def t03_the_entry_points_carry_the_new_name():
-    """T-03 (FR-3, FR-6): the CLI and the describe helper exist and are executable, and the
-    CLI still parses as bash."""
+    """T-03 (FR-3, FR-6): the CLI and the describe helper exist under the name, each as the
+    two launchers one tree ships: the `#!` script Linux starts, recorded executable in git
+    (and executable in the work tree where files have that bit), and the .cmd Windows starts
+    beside it. The CLI's script still parses as bash."""
     for rel in (f"bin/{STEM}ctl", f"bin/{STEM}-describe"):
         assert os.path.isfile(_path(rel)), f"missing: {rel}"
-        assert os.access(_path(rel), os.X_OK), f"not executable: {rel}"
-    p = subprocess.run(["bash", "-n", _path(f"bin/{STEM}ctl")], capture_output=True,
-                       text=True, timeout=CHILD_TIMEOUT)
-    assert p.returncode == 0, f"bin/{STEM}ctl does not parse: {p.stderr.strip()[-300:]}"
+        assert os.path.isfile(_path(rel + ".cmd")), f"missing: {rel}.cmd"
+        assert _git_mode(rel) == "100755", f"not executable in git: {rel} ({_git_mode(rel)})"
+        if hostfiles.MODES_ENFORCED:
+            assert os.access(_path(rel), os.X_OK), f"not executable: {rel}"
+    p = _bash_run("-n", _path(f"bin/{STEM}ctl"))
+    if p is not None:
+        assert p.returncode == 0, f"bin/{STEM}ctl does not parse: {p.stderr.strip()[-300:]}"
 
 
 def t04_the_units_and_the_desktop_entry_carry_the_new_name():
@@ -172,7 +207,9 @@ def t05_the_plugin_and_the_marketplace_carry_the_new_name():
     assert market["name"] == STEM, f"the marketplace is named {market['name']!r}"
     listed = [p["name"] for p in market["plugins"]]
     assert listed == [STEM], f"the marketplace lists the plugins {listed}"
-    scripts = set(re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([^\"\s]+)",
+    # hooks.json quotes the path inside a JSON string (...igorlm_hook.py\" <hook>), so the
+    # name ends at a backslash too.
+    scripts = set(re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([^\"\s\\]+)",
                              _text("claude-plugin/hooks/hooks.json")))
     assert scripts == {f"scripts/{STEM}_hook.py"}, scripts
     for rel in scripts:
@@ -180,18 +217,26 @@ def t05_the_plugin_and_the_marketplace_carry_the_new_name():
 
 
 def t06_the_hooks_the_doctrine_and_the_tool_prefix_carry_the_new_name():
-    """T-06 (FR-6): the hook table's four commands live under <root>/<package>/gates/; the
-    doctrine markers start with the upper-case name; the transcript tool prefix and the
-    doctrine source name the MCP server by the stem."""
-    table = _bash("source lib/hooks.sh && hooks_table /opt/checkout").splitlines()
-    commands = [line.split("|")[2] for line in table]
-    assert len(commands) == 4, table
-    for command in commands:
-        assert command.startswith(f"/opt/checkout/{STEM}/gates/"), command
-    begin, end = _bash('source lib/doctrine.sh && printf "%s\\n%s\\n" "$BEGIN_MARK" '
-                       '"$END_MARK"').splitlines()
-    assert begin.startswith(f"<!-- {UPPER}:BEGIN"), begin
-    assert end.startswith(f"<!-- {UPPER}:END"), end
+    """T-06 (FR-6): the hook table's five hooks each start a script under
+    <root>/<package>/gates/ (the script is the last word of what is registered: the whole of
+    it on Linux, the argument of `python` on Windows); the doctrine markers start with the
+    upper-case name; bash, through the two sourced libraries, says the same table and the same
+    markers; the transcript tool prefix and the doctrine source name the MCP server by the
+    stem."""
+    root = os.path.join(os.path.abspath(os.sep), "opt", "checkout")   # /opt/checkout; C:\opt\...
+    rows = claude_config.hook_table(root)
+    assert len(rows) == 5, rows
+    for row in rows:
+        assert row.argv[-1].startswith(os.path.join(root, STEM, "gates") + os.sep), row.argv
+    assert claude_config.BEGIN_MARK.startswith(f"<!-- {UPPER}:BEGIN"), claude_config.BEGIN_MARK
+    assert claude_config.END_MARK.startswith(f"<!-- {UPPER}:END"), claude_config.END_MARK
+    table = _bash('source lib/hooks.sh && hooks_table "$1"', root)
+    if table is not None:
+        commands = [line.split("|")[2] for line in table.splitlines()]
+        assert commands == [claude_config.command_text(row.argv) for row in rows], table
+    marks = _bash('source lib/doctrine.sh && printf "%s\\n%s\\n" "$BEGIN_MARK" "$END_MARK"')
+    if marks is not None:
+        assert marks.splitlines() == [claude_config.BEGIN_MARK, claude_config.END_MARK], marks
     prefix = f"mcp__{STEM}__"
     assert _child_attribute(f"{STEM}.eff_events", "MS_PREFIX") == prefix
     named = set(re.findall(r"mcp__([A-Za-z0-9]+)__[a-z_]+", _text("docs/claude-instructions.md")))

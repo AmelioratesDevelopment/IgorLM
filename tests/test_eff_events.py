@@ -14,6 +14,14 @@ The properties pinned:
   * result normalization and the Task 1.3 size caps: answers capped at 20,000 chars but
     flagged from the full text, grep output reduced to a basename token set (T-09).
 
+PATHS. A summary keeps each path as ONE text (igorlm/hostos/spelling.py `recorded`, pinned by
+tests/test_hostos_spelling.py): the path itself on Linux, the system's comparison key with
+`/` on Windows. Every expectation below names its path through `R`, that same rule, so a
+case says one thing on both systems: "the call read THAT file". The fixture's `/w` is a
+directory on Linux and, read the way Git Bash spells a drive, drive W: on Windows. `sh()` is a
+path as a Bash command spells it on this system. T-W1..T-W3 pin what Windows adds: one file
+in every spelling Claude Code records is one text.
+
 Fixtures are real rows and real temp files/directories; nothing is mocked.
 
 Run: python3 tests/test_eff_events.py
@@ -23,10 +31,22 @@ import os
 import sys
 import tempfile
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from igorlm import eff_events as ev
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import gate_stubs  # noqa: E402  bash_spelling: a path as Git Bash may also spell it
+from igorlm import eff_events as ev  # noqa: E402
+from igorlm.hostos import spelling  # noqa: E402
 
 MS = "mcp__igorlm__"
+R = spelling.recorded            # the one text a summary keeps for a path
+ABS = os.path.join(os.path.abspath(os.sep), "abs", "a.py")     # absolute on this system
+
+
+def sh(path):
+    """`path` as a Bash command spells it unquoted on this system: with `/` (a backslash is
+    the shell's escape character, on Windows too)."""
+    return path.replace(os.sep, "/")
 
 
 def arow(block, cwd="/w", ts="2026-10-01T12:00:00Z", mid="msg_1", model="claude-opus-5-5"):
@@ -60,65 +80,65 @@ def t06_igorlm_scope_per_tool_and_generic_keys_for_unknown_tools():
         u = use(MS + "digest", {"paths": ["notes", "sub", "src/*.c", "x/y.c"],
                                 "question": "q"}, cwd=d)
         assert u["ms"] == "digest"
-        assert u["sc"] == [f, sub, d + "/src/*.c", d + "/x/y.c"], u["sc"]
-        assert u["ex"] == [f, d + "/x/y.c"], "file -> explicit; dir, glob -> scope only; " \
+        assert u["sc"] == [R(f), R(sub), R(d + "/src/*.c"), R(d + "/x/y.c")], u["sc"]
+        assert u["ex"] == [R(f), R(d + "/x/y.c")], "file -> explicit; dir, glob -> scope only; " \
             "missing x/y.c is explicit because it has an extension (EC-07)"
         u = use(MS + "describe_image", {"path": "shot.png"}, cwd=d)
-        assert u["sc"] == [d + "/shot.png"] and u["ex"] == [d + "/shot.png"]
+        assert u["sc"] == [R(d + "/shot.png")] and u["ex"] == [R(d + "/shot.png")]
         u = use(MS + "clew_digest", {"target": sub, "question": "q", "subject": "foo"})
-        assert u["sc"] == [sub] and "ex" not in u, "a directory is scope only (empty -> absent)"
+        assert u["sc"] == [R(sub)] and "ex" not in u, "a directory is scope only (empty -> absent)"
         u = use(MS + "commit_message", {}, cwd=d)
-        assert u["sc"] == [d], "commit_message defaults to the cwd repo"
+        assert u["sc"] == [R(d)], "commit_message defaults to the cwd repo"
         u = use(MS + "run_and_digest", {"script": "cd sub && wc -l data/x.log | sort",
                                         "question": "q"}, cwd=d)
-        assert u["sc"] == [sub + "/data/x.log"], u["sc"]
+        assert u["sc"] == [R(sub + "/data/x.log")], u["sc"]
         u = use(MS + "draft", {"instruction": "i", "context_paths": ["a.py"],
                                "out_path": "b.py"}, cwd=d)
-        assert u["sc"] == [d + "/a.py"] and u["ed"] == [d + "/b.py"], "draft out_path edits"
+        assert u["sc"] == [R(d + "/a.py")] and u["ed"] == [R(d + "/b.py")], "draft out_path"
         u = use(MS + "clew_explore", {"target": sub, "question": "q"})
-        assert u["sc"] == [sub], "clew_explore scopes by target (D4)"
+        assert u["sc"] == [R(sub)], "clew_explore scopes by target (D4)"
         u = use(MS + "future_tool", {"target": sub, "paths": ["k.md"], "repo_path": d},
                 cwd=d)
-        assert sorted(u["sc"]) == sorted([d + "/k.md", sub, d]), u["sc"]
-        assert u["ex"] == [d + "/k.md"], "an unknown tool is measured by generic keys (FR-15)"
+        assert sorted(u["sc"]) == sorted([R(d + "/k.md"), R(sub), R(d)]), u["sc"]
+        assert u["ex"] == [R(d + "/k.md")], "an unknown tool is measured by generic keys (FR-15)"
 
 
 def t08_bash_reads_edits_greps_and_direct_flags():
     u = bash("cd a && sed -n '5,9p' b.c")
-    assert u["br"] == [["/w/a/b.c", True]] and u["lr"] == [[5, 9]], (u.get("br"), u.get("lr"))
+    assert u["br"] == [[R("/w/a/b.c"), True]] and u["lr"] == [[5, 9]], (u.get("br"), u.get("lr"))
     u = bash('grep "x\\|y" f.c')
-    assert u["gr"] == [[["/w/f.c"], "x\\|y", False]], u.get("gr")
+    assert u["gr"] == [[[R("/w/f.c")], "x\\|y", False]], u.get("gr")
     assert "br" not in u, "a grep is a search, not a read"
     u = bash("sudo cat f.c | head")
-    assert u["br"] == [["/w/f.c", True]], "a pipe into head makes the read ranged"
+    assert u["br"] == [[R("/w/f.c"), True]], "a pipe into head makes the read ranged"
     u = bash("cat f.c")
-    assert u["br"] == [["/w/f.c", False]] and u["lr"] == [[1, ev.BIG_LINE]]
+    assert u["br"] == [[R("/w/f.c"), False]] and u["lr"] == [[1, ev.BIG_LINE]]
     u = bash("sed -i s/a/b/ f.c")
-    assert "/w/f.c" in u["ed"] and "br" not in u, "sed -i is an edit, not a read"
+    assert R("/w/f.c") in u["ed"] and "br" not in u, "sed -i is an edit, not a read"
     u = bash("perl -pi -e 's/a/b/' f.c")
-    assert "/w/f.c" in u["ed"] and "br" not in u
+    assert R("/w/f.c") in u["ed"] and "br" not in u
     u = bash("echo x > g.txt 2>/dev/null; tee -a h.txt")
-    assert u["ed"] == ["/w/g.txt", "/w/h.txt"], u.get("ed")
+    assert u["ed"] == [R("/w/g.txt"), R("/w/h.txt")], u.get("ed")
     u = bash("cat f.c > f.c.bak && cat g.c >> g.c")
-    assert u["br"] == [["/w/f.c", False]], "a path the same command writes is not a read"
+    assert u["br"] == [[R("/w/f.c"), False]], "a path the same command writes is not a read"
     u = bash("cd sub && cat x.c > y.txt")
-    assert (u["br"], u["ed"]) == ([["/w/sub/x.c", False]], ["/w/sub/y.txt"]), \
+    assert (u["br"], u["ed"]) == ([[R("/w/sub/x.c"), False]], [R("/w/sub/y.txt")]), \
         "a redirect resolves against the cd-tracked cwd (deliberate deviation 7)"
     u = bash("grep -e 'a b' -r src/")
-    assert u["gr"] == [[["/w/src"], "a b", False]], "the pattern is the argument after -e"
+    assert u["gr"] == [[[R("/w/src")], "a b", False]], "the pattern is the argument after -e"
     u = bash("git grep foo_bar")
-    assert u["gr"] == [[["/w"], "foo_bar", False]], "git grep is recursive over the cwd"
+    assert u["gr"] == [[[R("/w")], "foo_bar", False]], "git grep is recursive over the cwd"
     assert "gr" not in bash("git status"), "only `git grep` is a grep"
     with tempfile.TemporaryDirectory() as d:
         u = bash("rg foo", cwd=d)
-        assert u["gr"] == [[[d], "foo", True]], "recursive grep with no target sweeps the cwd"
+        assert u["gr"] == [[[R(d)], "foo", True]], "recursive grep with no target sweeps the cwd"
         os.mkdir(os.path.join(d, "src"))
         u = bash("grep -rn foo.c src/", cwd=d)
-        assert u["gr"] == [[[d + "/src"], "foo.c", True]], u.get("gr")
+        assert u["gr"] == [[[R(d + "/src")], "foo.c", True]], u.get("gr")
     u = bash("ls | grep -r foo")
     assert "gr" not in u, "a grep reading a pipe is a filter, not a file search"
     u = bash("cat ~/x.txt")
-    assert u["br"] == [[os.path.expanduser("~/x.txt"), False]], "~ expands (EC-06)"
+    assert u["br"] == [[R(os.path.expanduser("~/x.txt")), False]], "~ expands (EC-06)"
     u = bash("tail -n 50 big.log  # direct")
     assert u.get("dr") and not u.get("rs") and u["cat"] == "Bash_direct"
     u = bash("tail -n 50 big.log  # direct: huge log")
@@ -131,23 +151,23 @@ def t08_bash_reads_edits_greps_and_direct_flags():
 
 def t08b_tool_events_for_read_edit_grep_glob():
     u = use("Read", {"file_path": "a.py", "offset": 115, "limit": 20})
-    assert u["rd"] == [["/w/a.py", True]] and u["lr"] == [[115, 135]] and u["cat"] == "Read"
-    u = use("Read", {"file_path": "/abs/a.py"})
-    assert u["rd"] == [["/abs/a.py", False]] and u["lr"] == [[1, ev.BIG_LINE]]
-    u = use("Read", {"file_path": "/abs/a.py", "offset": 0})
-    assert u["rd"] == [["/abs/a.py", False]] and u["lr"] == [[1, ev.BIG_LINE]], \
+    assert u["rd"] == [[R("/w/a.py"), True]] and u["lr"] == [[115, 135]] and u["cat"] == "Read"
+    u = use("Read", {"file_path": ABS})
+    assert u["rd"] == [[R(ABS), False]] and u["lr"] == [[1, ev.BIG_LINE]]
+    u = use("Read", {"file_path": ABS, "offset": 0})
+    assert u["rd"] == [[R(ABS), False]] and u["lr"] == [[1, ev.BIG_LINE]], \
         "offset 0 is not ranged, and its range agrees"
     for name, key in (("Edit", "file_path"), ("Write", "file_path"),
                       ("MultiEdit", "file_path"), ("NotebookEdit", "notebook_path")):
-        assert use(name, {key: "n.ipynb"})["ed"] == ["/w/n.ipynb"], name
+        assert use(name, {key: "n.ipynb"})["ed"] == [R("/w/n.ipynb")], name
     with tempfile.TemporaryDirectory() as d:
         os.mkdir(os.path.join(d, "src"))
         u = use("Grep", {"pattern": "foo", "path": "src"}, cwd=d)
-        assert u["gr"] == [[[d + "/src"], "foo", True]] and u["cat"] == "Grep"
+        assert u["gr"] == [[[R(d + "/src")], "foo", True]] and u["cat"] == "Grep"
         u = use("Grep", {"pattern": "foo", "path": "nope"}, cwd=d)
-        assert u["gr"] == [[[d + "/nope"], "foo", False]], "a missing path is no dir target"
-        assert use("Grep", {"pattern": "foo"}, cwd=d)["gr"][0][0] == [d], "defaults to cwd"
-        assert use("Glob", {"pattern": "*.c"}, cwd=d)["gl"] == [d]
+        assert u["gr"] == [[[R(d + "/nope")], "foo", False]], "a missing path is no dir target"
+        assert use("Grep", {"pattern": "foo"}, cwd=d)["gr"][0][0] == [R(d)], "defaults to cwd"
+        assert use("Glob", {"pattern": "*.c"}, cwd=d)["gl"] == [R(d)]
     u = use("Read", {"file_path": "a.py"}, ts="2026-10-01T12:00:00Z", mid="msg_9",
             model="claude-fable-5-1")
     assert (u["id"], u["nm"], u["mid"], u["mdl"]) == ("toolu_1", "Read", "msg_9",
@@ -200,7 +220,7 @@ def t09c_malformed_rows_degrade_instead_of_raising():
     u = ev.use_summary(block, {"message": "not a dict", "cwd": 3, "timestamp": "garbage"})
     assert (u.get("nm"), u["mdl"], u["day"], u["cat"]) == (None, "unknown", "unknown", "other")
     u = use("Grep", {"pattern": None, "path": ["not", "a", "str"]})
-    assert u["gr"] == [[["/w"], "", False]], u
+    assert u["gr"] == [[[R("/w")], "", False]], u
     r = result([{"type": "text", "text": {"nested": 1}}, {"type": "text", "text": "ok"}, 5],
                use("Read", {"file_path": "a.py"}))
     assert r["ch"] == len("\nok"), r
@@ -216,7 +236,7 @@ def t09c_malformed_rows_degrade_instead_of_raising():
 
 def t06b_glob_scopes_are_normalized():
     u = use(MS + "digest", {"paths": ["./src/*.c", "src/../lib/[ab]*.h"], "question": "q"})
-    assert u["sc"] == ["/w/src/*.c", "/w/lib/[ab]*.h"], u["sc"]
+    assert u["sc"] == [R("/w/src/*.c"), R("/w/lib/[ab]*.h")], u["sc"]
     assert "ex" not in u, "a glob is never an explicit file"
 
 
@@ -226,7 +246,7 @@ def t09b_denials_and_long_inputs_are_capped():
             "offload big understanding-reads to the local LLM. Call "
             'mcp__igorlm__digest(paths: ["/w/big.py"], question: "...") instead')
     r = result(text, d, is_error=True)
-    assert (r["gk"], r["gt"]) == ("read", "/w/big.py"), r
+    assert (r["gk"], r["gt"]) == ("read", R("/w/big.py")), r
     assert "gk" not in result(text, d, is_error=False), "a denial is an error result (D10)"
     mark = " Machine policy: offload it to the local LLM."
     kinds = {"`grep -rn foo_bar .` greps for the symbol `foo_bar` in a clew-INDEXED repo.":
@@ -242,7 +262,7 @@ def t09b_denials_and_long_inputs_are_capped():
         r = result("PreToolUse:Bash hook error: " + why + mark, bash("x"), is_error=True)
         assert r["gk"] == kind and "gt" not in r, (kind, r)
     r = result("/w/big.py is 900 lines / 40 KB." + mark, d, is_error=True)
-    assert r["gt"] == "/w/big.py", "a deny text that starts with the path names its target"
+    assert r["gt"] == R("/w/big.py"), "a deny text that starts with the path names its target"
     q = "why " * 400
     m = use(MS + "search", {"pattern": "p" * 300, "paths": ["src"], "question": q})
     assert len(m["q"]) == ev.QUESTION_CAP and m["qn"] == len(q)
@@ -314,8 +334,8 @@ def rt01_a_recursive_grep_without_a_cwd_has_no_target_and_never_raises():
     reads, edits, greps, globs = ev.bash_events("grep -rn foo", None)
     assert (reads, edits, greps, globs) == ([], [], [], []), greps
     with tempfile.TemporaryDirectory() as d:
-        assert ev.bash_events("grep -rn foo", d)[2] == [[[d], "foo", True]]
-        assert ev.bash_events(f"cd {d} && rg foo", None)[2] == [[[d], "foo", True]]
+        assert ev.bash_events("grep -rn foo", d)[2] == [[[R(d)], "foo", True]]
+        assert ev.bash_events(f"cd {sh(d)} && rg foo", None)[2] == [[[R(d)], "foo", True]]
     u = blob_bash("grep -rn PATTERN")
     assert "gr" not in u and u["cmd"] == "grep -rn PATTERN", u
     assert (u["day"], u["mdl"], u["cat"]) == ("unknown", "unknown", "Bash"), u
@@ -327,9 +347,179 @@ def rt02_a_glob_without_paths_or_cwd_has_no_target():
     no target; with a cwd it is still the cwd, and an explicit path is kept either way."""
     for cmd in ("ls", "find -name '*.py'", "tree"):
         assert ev.bash_events(cmd, None)[3] == [], cmd
-        assert ev.bash_events(cmd, "/w")[3] == ["/w"], cmd
-    assert ev.bash_events("ls /etc/x", None)[3] == ["/etc/x"]
+        assert ev.bash_events(cmd, "/w")[3] == [R("/w")], cmd
+    assert ev.bash_events("ls /etc/x", None)[3] == [R("/etc/x")]
     assert "gl" not in blob_bash("ls -la", agent_id="a-1")
+
+
+def powershell(cmd, cwd):
+    return use("PowerShell", {"command": cmd}, cwd=cwd)
+
+
+def ps01_a_powershell_call_is_a_shell_call_with_the_bash_fields():
+    """PS-1: Claude Code's PowerShell tool is the other shell tool. Its call is summarised
+    with the Bash call's own keys and the Bash intake category (one shell channel), `nm`
+    keeps the real tool name, and what it read and searched comes from the gate's parser:
+    a view is a read ([path, ranged], with its line range), a whole file piped on is a ranged
+    read, a recursive Select-String or findstr /s is a grep with a directory target, a
+    program (rg, git grep) is read as in Bash. `# direct`, its reason and category are the
+    one grammar's. Paths are this system's, so the same case holds on Linux and Windows."""
+    assert ev.SHELL_TOOLS == {"Bash", "PowerShell"}
+    assert ev.intake_category("PowerShell") == "Bash"
+    assert ev.intake_category("PowerShell", direct=True) == "Bash_direct"
+    with tempfile.TemporaryDirectory() as d:
+        d = os.path.realpath(d)
+        os.mkdir(os.path.join(d, "src"))
+        f, sub = R(os.path.join(d, "f.c")), R(os.path.join(d, "src", "g.c"))
+        u = powershell("Get-Content f.c", d)
+        assert (u["nm"], u["cat"], u["cmd"]) == ("PowerShell", "Bash", "Get-Content f.c"), u
+        assert u["br"] == [[f, False]] and u["lr"] == [[1, ev.BIG_LINE]], u
+        u = powershell("Get-Content f.c | Select-Object -Skip 4 -First 5", d)
+        assert u["br"] == [[f, True]] and u["lr"] == [[5, 9]] and u["bw"] == "bounded_pipe", u
+        u = powershell("cd src; (gc g.c)[9..29]", d)
+        assert u["br"] == [[sub, True]] and u["lr"] == [[10, 30]], u
+        u = powershell("Get-Content f.c -Tail 50", d)
+        assert u["br"] == [[f, True]] and "lr" not in u, "the last lines have no numbers"
+        u = powershell("Get-Content f.c | Select-String foo", d)
+        assert u["br"] == [[f, True]] and "gr" not in u, "a whole file piped on: a ranged read"
+        u = powershell("Get-ChildItem src -Recurse | Select-String 'foo_bar' | select -First 5", d)
+        assert u["gr"] == [[[R(os.path.join(d, "src"))], "foo_bar", True]] and "br" not in u, u
+        u = powershell("findstr /s /n foo_bar *.c", d)
+        assert u["gr"] == [[[R(d)], "foo_bar", True]], u
+        u = powershell("gci -r | sls foo # direct: need every raw hit to quote", d)
+        assert u["gr"] and u["dr"] and u["rs"] and u["cat"] == "Bash_direct", u
+        assert (u["rt"], u["rc"]) == ("need every raw hit to quote", "verbatim"), u
+        u = powershell("Get-ChildItem # direct", d)
+        assert u["dr"] and not u.get("rs") and u["rc"] == "bare" and u["cat"] == "Bash_direct"
+        u = powershell("Get-ChildItem # directory listing", d)
+        assert not u.get("dr") and u["cat"] == "Bash", u
+        assert powershell("git diff HEAD~1", d).get("gd")
+        assert powershell("pytest -q | Select-Object -Last 20", d)["bw"] == "bounded_pipe"
+        u = powershell("rg foo_bar", d)                # a program: read as Bash reads it
+        assert u["gr"] == [[[R(d)], "foo_bar", True]], u
+        for cmd in ("Get-Content $f", "foreach ($x in 1) { gc f.c }", "gc 'unbalanced",
+                    "", "Get-ChildItem"):
+            u = powershell(cmd, d)                      # not itemised, counted all the same
+            assert (u["nm"], u["cat"]) == ("PowerShell", "Bash") and "br" not in u, (cmd, u)
+    block = {"type": "tool_use", "id": "toolu_p1", "name": "PowerShell",
+             "input": {"command": "Get-ChildItem -Recurse | Select-String foo"}}
+    u = ev.use_summary(block, blob_row(block))          # a row with no cwd
+    assert u["cat"] == "Bash" and "gr" not in u and "br" not in u, u
+    u = use("PowerShell", {"command": 7}, cwd="/w")     # a malformed input degrades
+    assert u["cat"] == "Bash" and "cmd" not in u, u
+
+
+# ---- one file, every spelling Claude Code records (what Windows adds) ----------------------
+def _real_tree(d):
+    """A real file with capitals in its path, one directory down. (directory, file)."""
+    d = os.path.realpath(d)
+    path = os.path.join(d, "Src", "Main.c")
+    os.makedirs(os.path.dirname(path))
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("int main(void) { return 0; }\n")
+    return d, path
+
+
+def _taken_for(path):
+    """{name: spelling} of the spellings THIS system's file system takes for the real file
+    `path`: its own, and on Windows also `/` separators, another letter case and a
+    lower-case drive (the case VS Code starts Claude Code with). On Linux only the first."""
+    cands = {"native": path, "forward slashes": path.replace(os.sep, "/"),
+             "other case": path.swapcase(), "first letter lowered": path[:1].lower() + path[1:]}
+    return {n: s for n, s in cands.items() if os.path.exists(s) and os.path.samefile(s, path)}
+
+
+def tw1_one_file_in_every_spelling_is_one_recorded_path():
+    """T-W1: a Read, an Edit, a Bash read and a PowerShell view of one real file record ONE
+    path, however the call spelled it: the system's own way, with `/`, in another letter case
+    where the file system ignores case, as Git Bash spells a drive (`/c/dir/f.c`), quoted in
+    a Bash command, or relative to a working directory that is itself spelled another way.
+    The spellings are the ones this system's file system takes for the file (os.path.samefile
+    judges), so the same case holds on Linux, where there is one."""
+    with tempfile.TemporaryDirectory() as d:
+        d, path = _real_tree(d)
+        want = R(path)
+        spellings = _taken_for(path)
+        assert "native" in spellings and (os.sep == "/" or len(spellings) == 4), spellings
+        for name, spelled in spellings.items():
+            assert use("Read", {"file_path": spelled}, cwd=d)["rd"] == [[want, False]], name
+            assert use("Edit", {"file_path": spelled}, cwd=d)["ed"] == [want], name
+            assert bash(f"cat {sh(spelled)}", cwd=d)["br"] == [[want, False]], name
+            assert bash(f'sed -n "1,9p" "{spelled}"', cwd=d)["br"] == [[want, True]], \
+                f"{name}: a quoted path keeps its backslashes in bash"
+            assert powershell(f"Get-Content {spelled}", d)["br"] == [[want, False]], name
+            assert use(MS + "digest", {"paths": [spelled], "question": "q"}, cwd=d)["ex"] == \
+                [want], name
+        shell_way = gate_stubs.bash_spelling(path)          # /c/dir/Src/Main.c on Windows
+        assert bash(f"cat {shell_way}", cwd=d)["br"] == [[want, False]], shell_way
+        assert bash(f"cd {gate_stubs.bash_spelling(d)} && head -5 Src/Main.c",
+                    cwd=None)["br"] == [[want, True]], "a cd to the shell's spelling"
+        for name, cwd in _taken_for(d).items():             # the row's cwd, spelled each way
+            assert use("Read", {"file_path": "Src/Main.c"}, cwd=cwd)["rd"] == [[want, False]], name
+            own = os.path.join("Src", "Main.c")             # this system's relative spelling
+            assert use("Read", {"file_path": own}, cwd=cwd)["rd"] == [[want, False]], name
+            assert use("Grep", {"pattern": "main", "path": "Src"}, cwd=cwd)["gr"] == \
+                [[[R(os.path.dirname(path))], "main", True]], name
+        other = os.path.join(d, "Src", "Other.c")
+        assert use("Read", {"file_path": other}, cwd=d)["rd"] != [[want, False]]
+
+
+def tw2_what_a_summary_compares_with_a_path_is_read_this_systems_way():
+    """T-W2: the texts a recorded path is later compared with. A search's output names the
+    file the system's way (`C:\\dir\\Main.c:3:` on Windows): its basename is kept as a
+    recorded path's basename is. A gate denial names its target in the call it suggests, as
+    JSON (a backslash and a letter outside ASCII are escaped there): the target is the
+    recorded path. A `# direct` reason never carries a path of this system into the index.
+    A redirect to the shell's own device is no edit."""
+    from igorlm import gate_kinds as gk
+    with tempfile.TemporaryDirectory() as d:
+        d, path = _real_tree(d)
+        base = os.path.basename(R(path))
+        u = bash(f"grep -rn main {sh(d)}", cwd=d)
+        assert u["gr"] == [[[R(d)], "main", True]], u
+        for line in (f"{path}:1:int main(void)", f"{sh(path)}:1:int main(void)",
+                     os.path.join("Src", "Main.c") + ":1:int main(void)"):
+            assert result(line, u)["tok"] == [base], line
+        late = "x" * (ev.GREP_TEXT_SCAN + 10) + f"\n{path}:1:int main(void)"
+        assert base in result(late, u)["tok"], "a file part is read from every line"
+        odd = os.path.join(d, "Src", "naïve file.py")        # a space, and a letter beyond ASCII
+        read = use("Read", {"file_path": odd}, cwd=d)
+        for text in (gk.read_whole(odd, 900, 40, 500, 120),
+                     gk.read_range(odd, 1, 300, 300, 18, 120),
+                     gk.bash_view("sed -n '1,300p' x", odd, 1, 300, 300, 10, 120)):
+            r = result("PreToolUse:Read hook error: " + text, read, is_error=True)
+            assert r["gt"] == R(odd) == read["rd"][0][0], (text, r.get("gt"))
+        r = result(gk.read_whole(path, 900, 40, 500, 120).split(" Call ")[0], read, is_error=True)
+        assert r.get("gt") in (R(path), None), "a bare leading path is the target when read"
+        secret = os.path.join(d, "secret_dir", "f.c")
+        own = os.path.join("secret_dir", "g.c")
+        u = bash(f"sed -n '1,300p' {sh(secret)}  # direct: exact lines of {secret} and {own} "
+                 "to quote", cwd=d)
+        assert u.get("rs") and "secret_dir" not in u["rt"], u["rt"]
+        assert u["rt"] == "exact lines of <path> and <path> to quote", u["rt"]
+        u = bash("make > /dev/null 2>&1; echo done > out.txt", cwd=d)
+        assert u["ed"] == [R(os.path.join(d, "out.txt"))], u.get("ed")
+
+
+def tw3_a_backslash_in_a_command_word_is_a_separator_or_a_pattern():
+    """T-W3: a program run from PowerShell is given paths this system's own way
+    (`Src\\Sub` on Windows, `Src/Sub` on Linux): they are its targets. A search pattern that
+    holds a backslash is never taken for a path, in either shell."""
+    with tempfile.TemporaryDirectory() as d:
+        d, path = _real_tree(d)
+        os.makedirs(os.path.join(d, "Src", "Sub"))
+        own_dir, own_file = os.path.join("Src", "Sub"), os.path.join("Src", "Main.c")
+        u = powershell(f"rg foo_bar {own_dir}", d)
+        assert u["gr"] == [[[R(os.path.join(d, "Src", "Sub"))], "foo_bar", True]], u
+        u = powershell(f"git grep -n main -- {own_file}", d)
+        assert u["gr"] == [[[R(path)], "main", False]], u
+        u = powershell(f"rg foo_bar {path}", d)
+        assert u["gr"] == [[[R(path)], "foo_bar", False]], u
+        for pattern in ("foo\\.bar", "\\bmain\\b", "a\\|b", "\\d+"):
+            u = bash(f"grep -rn '{pattern}' Src/", cwd=d)
+            assert u["gr"] == [[[R(os.path.join(d, "Src"))], pattern, True]], (pattern, u)
+            u = powershell(f"rg '{pattern}' Src{os.sep}", d)
+            assert u["gr"] == [[[R(os.path.join(d, "Src"))], pattern, True]], (pattern, u)
 
 
 def t_a40_new_denial_kinds_come_from_the_gates_own_texts():
@@ -338,10 +528,10 @@ def t_a40_new_denial_kinds_come_from_the_gates_own_texts():
     GATE_MARK, the old kinds still classify, and eff_events reads gate_kinds' vocabulary."""
     from igorlm import gate_kinds as gk
     d = use("Read", {"file_path": "/w/big.py", "offset": 1, "limit": 300})
-    texts = {gk.read_range("/w/big.py", 1, 300, 300, 18, 120): (gk.READ_RANGE, "/w/big.py"),
-             gk.read_whole("/w/big.py", 900, 40, 500, 120): (gk.READ, "/w/big.py"),
+    texts = {gk.read_range("/w/big.py", 1, 300, 300, 18, 120): (gk.READ_RANGE, R("/w/big.py")),
+             gk.read_whole("/w/big.py", 900, 40, 500, 120): (gk.READ, R("/w/big.py")),
              gk.bash_view("sed -n '1,300p' big.c", "/w/big.c", 1, 300, 300, 10, 120):
-                 (gk.BASH_VIEW, "/w/big.c")}
+                 (gk.BASH_VIEW, R("/w/big.c"))}
     for text, (kind, target) in texts.items():
         assert gk.GATE_MARK in text, text
         r = result("PreToolUse:Read hook error: " + text, d, is_error=True)
@@ -440,8 +630,12 @@ TESTS = [t06_igorlm_scope_per_tool_and_generic_keys_for_unknown_tools,
          t09c_malformed_rows_degrade_instead_of_raising,
          ep_t05_answer_signals_come_from_the_body_not_the_evidence_block,
          ab02_a_result_counts_its_bare_line_refs,
+         ps01_a_powershell_call_is_a_shell_call_with_the_bash_fields,
          rt01_a_recursive_grep_without_a_cwd_has_no_target_and_never_raises,
-         rt02_a_glob_without_paths_or_cwd_has_no_target]
+         rt02_a_glob_without_paths_or_cwd_has_no_target,
+         tw1_one_file_in_every_spelling_is_one_recorded_path,
+         tw2_what_a_summary_compares_with_a_path_is_read_this_systems_way,
+         tw3_a_backslash_in_a_command_word_is_a_separator_or_a_pattern]
 
 if __name__ == "__main__":
     failed = 0

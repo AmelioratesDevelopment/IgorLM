@@ -39,10 +39,11 @@ import json
 import os
 import re
 import sys
-import tempfile
 import tomllib
 import urllib.parse
 import urllib.request
+
+from igorlm.hostos import files as hostfiles
 
 DEFAULT_PATH = os.path.expanduser("~/.config/igorlm/backends.toml")
 # The legacy engine names the five routing modes route between (routing_mode reads this
@@ -148,7 +149,8 @@ def read_doc(path):
     """The parsed TOML document at `path` (load() and lmstudio_owner.read_config() read the one
     file through here), or ConfigError naming the file and the fix."""
     if not os.path.isfile(path):
-        raise ConfigError(f"no engine config at {path} — run install.sh to write one "
+        raise ConfigError(f"no engine config at {path} — run the installer (./install.sh; "
+                          f"install.cmd on Windows) to write one "
                           f"(it probes the local LM Studio), or copy the example from "
                           f"docs/backends.example.toml")
     with open(path, "rb") as f:
@@ -1068,7 +1070,7 @@ def _write_new(path, engine):
         os.makedirs(folder, exist_ok=True)
     except FileExistsError:                 # a file where the folder should be
         raise NotADirectoryError(f"{folder} is not a directory") from None
-    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".backends-", suffix=".toml.tmp")
+    fd, tmp = hostfiles.create_temp(folder, prefix=".backends-", suffix=".toml.tmp")
     try:
         with os.fdopen(fd, "w") as f:
             f.write(render_toml([engine]))
@@ -1145,4 +1147,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    from igorlm.hostos import terminal as hostterminal
+    hostterminal.utf8_streams()
     sys.exit(main())

@@ -148,7 +148,8 @@ def install_refusal(entry_doc: Mapping, fit_result: tuple[str, str], actions: Ma
     lmstudio_busy's rule, feature_lmstudio_management RT-3), a running job (one slot), then for
     a role other than chat the role refusal unless every file is already on disk
     (`files_present`: a checksum-only Verify, no download and no load; user decision
-    2026-11-22), and for chat the fit's reason (EC-10). The role comes before the fit, so an
+    2026-11-22), and for chat the fit's reason (EC-10), except that a missing test record
+    for this system does not refuse such a Verify either (2026-12-24). The role comes before the fit, so an
     unfit machine is never told a vision model could be installed. The card and the install
     route both ask it."""
     if not actions.get("ok"):
@@ -161,6 +162,15 @@ def install_refusal(entry_doc: Mapping, fit_result: tuple[str, str], actions: Ma
     if entry_doc["role"] != "chat":
         return None if files_present else ROLE_REFUSAL
     verdict, reason = fit_result
+    if verdict == catalog.UNTESTED and files_present:
+        # Every file is on disk, so what starts is a checksum-only Verify: no download, and
+        # the job never loads anything. Whether a file is the catalog's file is the same
+        # question on every system, so no test record for this one is asked for (the owner's
+        # decision, 2026-12-24: on a system without a record yet, Windows then, Verify was
+        # refused and Setup could never finish). Installing (a download) where the entry has
+        # no record stays refused, and whether the model and runtime are an approved profile
+        # here is still what the test records say (Setup's S12 and S16).
+        return None
     return reason if verdict != catalog.FITS else None
 
 
@@ -176,8 +186,16 @@ def install_decision(entry_doc: Mapping, facts: Mapping, shown: set,
     `shown` exactly while the catalog-candidates Setting is on), then the gate and the same
     install_refusal() over fit(screening=True), which skips only the test-record clause."""
     if screening:
-        why = catalog.screening_refusal(entry_doc, entry_doc["id"] in shown,
-                                        facts.get("entries"))
+        # A candidate is in `shown` exactly while the Setting is on. An approved entry is
+        # always shown, so where one may be screened at all (this machine's kind has no test
+        # record for it yet) the Setting itself is asked: facts["candidates_on"], absent
+        # reads as off. Everywhere else the answer is what it was: an approved entry is
+        # told it installs normally, whatever the Setting says.
+        first_record = (entry_doc.get("status") == "approved"
+                        and catalog.untested_here(entry_doc, facts.get("machine")))
+        on = bool(facts.get("candidates_on")) if first_record else entry_doc["id"] in shown
+        why = catalog.screening_refusal(entry_doc, on, facts.get("entries"),
+                                        facts.get("machine"))
         if why:
             return why
     actions = facts.get("actions") or {}
@@ -970,9 +988,10 @@ class Panel:
         install_decision() over facts read now (`screening`: a screening install). A running
         job is the caller's check (the Runner it holds)."""
         entries, _problems = catalog.load()
-        shown = {e["id"] for e in catalog.visible(entries, self._candidates()["on"])}
-        return install_decision(entry_doc, dict(self.facts(), entries=entries), shown,
-                                screening=screening)
+        on = self._candidates()["on"]
+        shown = {e["id"] for e in catalog.visible(entries, on)}
+        return install_decision(entry_doc, dict(self.facts(), entries=entries,
+                                                candidates_on=on), shown, screening=screening)
 
     def badges(self) -> list[tuple[dict, bool]] | None:
         """build_state()'s FR-14 index, or None (no badges at all) when the catalog is invalid:

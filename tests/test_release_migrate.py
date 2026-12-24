@@ -3,7 +3,7 @@
 
 Pinned:
 
-  * T-27  migrate.adopt(extracted_dir) into a scratch app root (POSIX): versions/<v> holds a copy
+  * T-27  migrate.adopt(extracted_dir) into a scratch app root: versions/<v> holds a copy
           with its own real venv, `current` points at it, release-state.json says current <v>;
           the extracted directory is untouched; a second adopt of the same version is a no-op;
           another version over an installed one is refused (that is `update`'s job); a tree
@@ -54,6 +54,11 @@ from release_client_fixture import (HealthyStack, StaticServer, publish,  # noqa
 from release_fixture import ROOT, MinisignKey  # noqa: E402
 
 sys.path.insert(0, ROOT)
+from igorlm import ctl_link, integration  # noqa: E402
+from igorlm import service_control as sc  # noqa: E402
+from igorlm.hostos import files as hostfiles  # noqa: E402
+from igorlm.hostos import launchers  # noqa: E402
+from igorlm.hostos import links as hostlinks  # noqa: E402
 from igorlm.release import __main__ as cli  # noqa: E402
 from igorlm.release import (health, layout, migrate, service_ops, state,  # noqa: E402
                               tree, updater, verify)
@@ -62,6 +67,21 @@ KEY = MinisignKey()
 RING = verify.keyring([KEY.public_text()])
 BASE = [os.path.realpath(sys.executable)]
 SMOKE = ("igorlm.release",)
+# Whether a unit is a file under the home (systemd) that these cases can read back. Where a unit
+# is a scheduled task, IGORLM_SKIP_SERVICES=1 registers none: tests/test_hostos_install.py
+# registers real throwaway tasks and reads them.
+UNIT_FILES = sc.unit_path("igorlm.service") is not None
+
+
+def hooks_of(root: str) -> list[str]:
+    """The hooks an install of `root` registers on this system, each as rif.settings_hooks()
+    shows a registered hook (its command and arguments)."""
+    return [" ".join(h.argv) for h in integration.hook_table(root)]
+
+
+def names(root: str, hooks: list[str]) -> list[str]:
+    """The registered `hooks` that start something inside the tree `root`."""
+    return [h for h in hooks if os.path.join(root, "") in h]
 
 
 def _write_tree(dest: str, version: str) -> None:
@@ -96,7 +116,7 @@ def t27_adopt_installs_a_copy_and_points_current_at_it():
         assert (got.version, got.adopted) == ("0.9.4", True), got
         assert layout.current_version(lay) == "0.9.4"
         vdir = lay.version_dir("0.9.4")
-        assert os.path.isfile(os.path.join(vdir, ".venv", "bin", "python")), "no venv"
+        assert os.path.isfile(tree.venv_python(vdir)), "no venv"
         assert os.path.realpath(lay.current) == os.path.realpath(vdir)
         assert state.load(lay.state_file).current == "0.9.4"
         assert _digest(src) == before, "the extracted directory changed"
@@ -137,8 +157,11 @@ def fr5_adopt_keeps_the_built_in_token_owner_only():
         copied = tree.embedded_token_path(lay.version_dir("0.9.4"))
         with open(copied) as f:
             assert f.read() == "throwaway-built-in\n"
-        assert os.stat(copied).st_mode & 0o777 == 0o600, oct(os.stat(copied).st_mode)
-        assert os.stat(token).st_mode & 0o777 == 0o644, "adopt changed the extracted folder"
+        if hostfiles.MODES_ENFORCED:      # Windows: private by its place in the profile, no mode
+            assert os.stat(copied).st_mode & 0o777 == 0o600, oct(os.stat(copied).st_mode)
+            assert os.stat(token).st_mode & 0o777 == 0o644, "adopt changed the extracted folder"
+        with open(token) as f:
+            assert f.read() == "throwaway-built-in\n", "adopt changed the extracted folder"
 
 
 def t27_the_adopt_cli_runs_without_the_release_client_dependencies():
@@ -163,6 +186,7 @@ def t27_the_adopt_cli_runs_without_the_release_client_dependencies():
 
 def t28_rehome_moves_the_hooks_and_registrations_and_nothing_else():
     with tempfile.TemporaryDirectory() as tmp:
+        tmp = os.path.realpath(tmp)       # the one spelling an installer registers a tree by
         home, app = os.path.join(tmp, "home"), os.path.join(tmp, "app")
         old = os.path.join(tmp, "IgorLM")
         os.makedirs(old)
@@ -172,16 +196,17 @@ def t28_rehome_moves_the_hooks_and_registrations_and_nothing_else():
         migrate.rehome(old, current, home=home, out=lines.append,
                        env=rif.installer_env(home, IGORLM_APP_DIR=app))
         hooks = rif.settings_hooks(home)
-        assert not [h for h in hooks if h.startswith(old + "/")], hooks
-        for gate in rif.HOOK_GATES:
-            assert os.path.join(current, "igorlm", "gates", gate) in hooks, (gate, hooks)
+        assert names(old, hooks_of(old)), "the precondition: the old root had hooks to retire"
+        assert not names(old, hooks), hooks
+        for hook in hooks_of(current):
+            assert hook in hooks, (hook, hooks)
+        assert len(hooks_of(current)) == len(rif.HOOK_GATES)
         assert "/opt/other/hook.sh" in hooks, "a foreign hook was removed"
-        with open(os.path.join(home, ".claude", "settings.json")) as f:
+        with open(os.path.join(home, ".claude", "settings.json"), encoding="utf-8") as f:
             after = json.load(f)
         for key in ("model", "theme", "env"):
             assert after[key] == doc[key], key
-        assert os.readlink(os.path.join(home, ".local", "bin", "igorlmctl")) == \
-            os.path.join(current, "bin", "igorlmctl")
+        assert launchers.link_text(ctl_link.link_path(home)) == ctl_link.target(current)
         with open(os.path.join(home, ".local", "state", "igorlm", "install.json")) as f:
             assert json.load(f)["root"] == current
         assert any("retired" in ln for ln in lines), lines
@@ -191,7 +216,7 @@ def _checkout(path: str) -> str:
     """A git checkout of the real runtime (.git, the real installer, the suite's venv)."""
     rif.copy_runtime(path)
     os.makedirs(os.path.join(path, ".git"))
-    os.symlink(sys.prefix, os.path.join(path, ".venv"))
+    hostlinks.directory(sys.prefix, os.path.join(path, ".venv"))
     return path
 
 
@@ -229,9 +254,15 @@ class Scene:
             code = cli.main(list(argv), ctx=self.ctx())
         return code, out.getvalue()
 
-    def unit_text(self) -> str:
-        with open(os.path.join(self.home, ".config", "systemd", "user", "igorlm.service")) as f:
-            return f.read()
+    def units_name(self, root: str) -> None:
+        """Assert that the daemon's unit file runs the tree `root`, where a unit is a file."""
+        if not UNIT_FILES:
+            print("  (the units are scheduled tasks here and are not registered under "
+                  "IGORLM_SKIP_SERVICES=1: tests/test_hostos_install.py checks them)")
+            return
+        with open(os.path.join(self.home, ".config", "systemd", "user", "igorlm.service"),
+                  encoding="utf-8") as f:
+            assert root + "/igorlm/server.py" in f.read(), root
 
     def stop(self) -> None:
         self.srv.stop()
@@ -241,7 +272,7 @@ class Scene:
 @contextlib.contextmanager
 def scene(**kw):
     with tempfile.TemporaryDirectory() as tmp:
-        s = Scene(tmp, **kw)
+        s = Scene(os.path.realpath(tmp), **kw)    # the spelling an installer registers by
         try:
             yield s
         finally:
@@ -276,10 +307,10 @@ def fr15_a_failed_migration_goes_back_to_the_checkout():
         assert layout.current_version(s.lay) is None, "current kept after going back"
         assert os.path.isdir(s.lay.version_dir("0.9.4")), "the downloaded version was removed"
         hooks = rif.settings_hooks(s.home)
-        for gate in rif.HOOK_GATES:
-            assert os.path.join(s.checkout, "igorlm", "gates", gate) in hooks, (gate, hooks)
-        assert not [h for h in hooks if "/app/" in h], hooks
-        assert s.checkout + "/igorlm/server.py" in s.unit_text()
+        for hook in hooks_of(s.checkout):
+            assert hook in hooks, (hook, hooks)
+        assert not names(s.lay.root, hooks), hooks
+        s.units_name(s.checkout)
         with open(os.path.join(s.config, "release-channel.json")) as f:
             assert json.load(f)["channel"] == "pilot"
         assert _digest(s.checkout) == before, "the checkout's files changed"
@@ -299,10 +330,10 @@ def fr15_to_git_from_a_release_install_and_back_again():
         code, out = s.run("migrate", "--to-git", s.checkout, "--yes")
         assert code == 0, out
         hooks = rif.settings_hooks(s.home)
-        assert not [h for h in hooks if h.startswith(current + "/")], hooks
-        for gate in rif.HOOK_GATES:
-            assert os.path.join(s.checkout, "igorlm", "gates", gate) in hooks, (gate, hooks)
-        assert s.checkout + "/igorlm/server.py" in s.unit_text()
+        assert not names(current, hooks), hooks
+        for hook in hooks_of(s.checkout):
+            assert hook in hooks, (hook, hooks)
+        s.units_name(s.checkout)
         assert layout.current_version(s.lay) is None and os.path.isdir(s.lay.version_dir("0.9.9"))
         code, out = s.run("migrate", "--to-release", "--from", s.checkout, "--channel", "pilot",
                           "--source", "static", "--yes")

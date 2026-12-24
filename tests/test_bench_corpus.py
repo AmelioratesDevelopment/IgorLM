@@ -42,6 +42,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from igorlm import bench_corpus as bc  # noqa: E402
 from igorlm import bench_grade as bg  # noqa: E402
+from igorlm import bench_stage  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import ctl_fixture  # noqa: E402
 
 FIXTURE = os.path.join(ROOT, "tests", "fixtures", "bench", "mini")
 SHIPPED = os.path.join(ROOT, "igorlm", "bench_corpus")
@@ -131,12 +135,42 @@ def t1_the_quick_subset_is_the_seeded_stratified_pick():
     assert bc.quick_pick(list(corpus), 7) != list(quick), "the seed matters"
 
 
+# The 0.1 generator opens its text files without naming a line ending, so on a system whose
+# own line ending is not "\n" (Windows) it writes "\r\n", and its file is pinned by the
+# manifest: it cannot be corrected without changing the corpus. There the generator is run
+# with open() writing "\n" for text, which is the corpus's line ending; everything else it
+# does is its own. (Regenerating the corpus for real is a Linux job until a new version.)
+LF_OPEN = """
+import builtins, os, runpy, sys
+_open = builtins.open
+
+
+def lf_open(file, mode="r", *args, **kwargs):
+    if "w" in mode and "b" not in mode and len(args) < 4:
+        kwargs.setdefault("newline", "\\n")
+    return _open(file, mode, *args, **kwargs)
+
+
+builtins.open = lf_open
+sys.argv = sys.argv[1:]
+sys.path[0] = os.path.dirname(os.path.abspath(sys.argv[0]))     # as running the file does
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
+def _generator_argv(gen, out):
+    """The command that runs the corpus generator `gen` into `out` (see LF_OPEN)."""
+    if os.linesep == "\n":
+        return [sys.executable, "-B", gen, "--out", out]
+    return [sys.executable, "-B", "-c", LF_OPEN, gen, "--out", out]
+
+
 def t1_the_generator_reproduces_the_corpus_byte_for_byte():
     version_dir = os.path.join(SHIPPED, "0.1")
     gen = os.path.join(version_dir, "generators", "make_corpus.py")
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "0.1")
-        p = subprocess.run([sys.executable, "-B", gen, "--out", out], capture_output=True,
+        p = subprocess.run(_generator_argv(gen, out), capture_output=True,
                            text=True, timeout=120)
         assert p.returncode == 0, p.stderr[-2000:]
         made, shipped = bc.file_hashes(out), bc.file_hashes(version_dir)
@@ -194,15 +228,24 @@ def t1_run_and_digest_ground_truth_matches_what_the_scripts_print():
         corpus = bc.load("0.1", "public")
     tasks = [t for t in corpus if t.tool == "run_and_digest"]
     assert tasks
-    for t in tasks:
-        script = t.args["script"].replace(bc.SCRIPT_TOKEN, shlex.quote(corpus.root))
-        p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=60)
-        raw = f"exit code: {p.returncode}\n{p.stdout}{p.stderr}"
-        result = bg.grade(t, raw)
-        if t.args["script"].startswith("cat "):
-            assert result["checks"]["exit_code"] == "pass", (t.id, result)
-        else:
-            assert result["pass"], (t.id, result, raw[-600:])
+    # As a bench run gives a script to bash: the host layer's bash, the corpus root as a
+    # Unix tool takes a path, and the stage's `python3` where PATH has none (bench_stage).
+    with tempfile.TemporaryDirectory() as tmp:
+        child = hosttools.unix_env()
+        tools = bench_stage.script_python(os.path.join(tmp, "bin"), child.get("PATH"))
+        if tools:
+            child["PATH"] = tools + os.pathsep + child["PATH"]
+        for t in tasks:
+            script = t.args["script"].replace(
+                bc.SCRIPT_TOKEN, shlex.quote(hosttools.slashed(corpus.root)))
+            p = subprocess.run([hosttools.bash(), "-c", script], capture_output=True,
+                               text=True, timeout=60, env=child)
+            raw = f"exit code: {p.returncode}\n{p.stdout}{p.stderr}"
+            result = bg.grade(t, raw)
+            if t.args["script"].startswith("cat "):
+                assert result["checks"]["exit_code"] == "pass", (t.id, result)
+            else:
+                assert result["pass"], (t.id, result, raw[-600:])
 
 
 def t1_task_records_are_immutable_and_serialisable():
@@ -486,7 +529,7 @@ def _run_check(argv, base):
 
 def t6_corpus_check_verb_passes_clean_and_fails_on_a_planted_secret():
     module = [sys.executable, "-m", "igorlm.bench_corpus", "check"]
-    ctl = ["bash", os.path.join(ROOT, "bin", "igorlmctl"), "bench", "corpus", "check"]
+    ctl = ctl_fixture.argv(ROOT, "bench", "corpus", "check")
     p = _run_check(module, None)
     assert p.returncode == 0 and "0.1" in p.stdout, (p.stdout, p.stderr)
     p = _run_check(ctl, None)

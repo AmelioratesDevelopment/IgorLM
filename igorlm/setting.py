@@ -20,7 +20,8 @@ at call time (routing_mode keeps its path in a module attribute that tests re-po
 Stdlib only: the gates and `igorlmctl` import it on the system python3.
 """
 import os
-import tempfile
+
+from igorlm.hostos import files as hostfiles
 
 
 def int_between(low, high):
@@ -89,11 +90,14 @@ class Setting:
         path = self.path
         directory = os.path.dirname(path)
         os.makedirs(directory, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=directory, prefix=f".{os.path.basename(path)}.")
+        # The host layer's temporary file fails at once in a directory that refuses it
+        # (tempfile.mkstemp hangs there on Windows), and its replace outlasts a reader of
+        # the file.
+        fd, tmp = hostfiles.create_temp(directory, prefix=f".{os.path.basename(path)}.")
         try:
-            with os.fdopen(fd, "w") as f:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
                 f.write(f"{parsed}\n")
-            os.replace(tmp, path)
+            hostfiles.replace(tmp, path)
         except BaseException:
             _unlink_quiet(tmp)
             raise
@@ -104,8 +108,7 @@ class Setting:
 
     def _read_file(self, notes):
         try:
-            with open(self.path) as f:
-                return f.read().strip()
+            return hostfiles.read_replaced(self.path).decode("utf-8").strip()
         except FileNotFoundError:
             return ""
         except (OSError, UnicodeDecodeError) as e:

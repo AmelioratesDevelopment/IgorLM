@@ -15,7 +15,8 @@ Summary keys (absent when empty, false or None):
           category); rd / br: Read-tool / Bash reads as [path, ranged]; lr: line ranges of
           those reads as [first, last]; ed: edited paths; gr: greps as [targets, pattern,
           has_dir_target] (a sweep also needs an ok result, D9); gl: globbed paths;
-          Bash: cmd, dr (`# direct`), rs (with a reason), rt (the reason, paths redacted,
+          Bash and PowerShell (the shell tools, SHELL_TOOLS, one channel): cmd, dr
+          (`# direct`), rs (with a reason), rt (the reason, paths redacted,
           capped), rc (its gate_kinds category), gd (git diff/show), bw (rewrite
           shape); IgorLM: ms (tool), sc (scope), ex
           (explicit files), q, qn (question chars), pat, scr, msm, nk (ledger note key),
@@ -25,20 +26,51 @@ Summary keys (absent when empty, false or None):
           IgorLM: ans (capped), fl, raw, nl, esig, code, mse (IGORLM ERROR), ft (footer
           call_id); greps: tok (basename token set of the output).
 
-Pure functions apart from `isfile`/`isdir`; stdlib only (`igorlmctl` runs it on the system
-python3).
+THE SHELL TOOLS. Claude Code has two: Bash, and PowerShell (on Windows, where it is
+offered, most commands go through it). Every figure the report gives for "Bash" is about the
+shell channel: how many commands Claude ran, how many carried `# direct` and why, what a
+gate redirect was answered with, how much raw output came back. A PowerShell call is that
+same thing in another syntax, judged by the same gate, so it is counted WITH the Bash calls
+(intake category Bash / Bash_direct, the same summary keys), not as a row of its own: a row
+of its own would split one rate into two that mean nothing apart (R2 is `# direct` per shell
+command) and every reader of the buckets would have to add them back up. `nm` stays the
+tool's real name, so the per-tool dimension of the gate records still tells the two apart.
+A PowerShell command is read by the gate's own parser (igorlm/gates/pwsh_grammar.py), so the
+report and the gate agree on what a command was: its views are the reads, its recursive
+searches the greps. That parser states only what is certain, so reads it does not recognise
+(a variable path, a script block) are not itemised; the call is counted all the same.
+An index built before this (schema unchanged, no new key) holds such a call as `other`;
+igorlm/effectiveness.py's code fingerprint covers this file and the parser, so the next
+performance run rebuilds the index from the transcripts still on disk.
+
+PATHS, on Linux and on Windows. A summary keeps every path as ONE text, whatever spelled it
+(igorlm/hostos/spelling.py, `recorded`): the path as it is on Linux; on Windows the system's
+comparison key written with `/` (`c:/dir/f.py`), so `C:\\dir\\f.py`, `C:/dir/f.py`, another
+letter case and Git Bash's `/c/dir/f.py` are one file to the classifier, whose rules ("lies
+under", "the answer cites this basename") stay plain text rules. What is compared with those
+texts is read the same way: the basenames kept from a grep's output are folded (`folded`), a
+word of a shell command is read in this system's spelling (`shell_word`), and a `file:line:`
+line of tool output by `listed_file`. A transcript is read on the kind of system that
+recorded it: a Linux transcript on Linux gives exactly the summaries it always gave.
+
+Pure functions apart from `isfile`/`isdir` (and, on Windows, shell_word's look for a
+relative backslash name); stdlib only (`igorlmctl` runs it on the system python3).
 """
 import datetime as dt
 import itertools
 import json
 import os
+import posixpath
 import re
 import shlex
 
 from igorlm import answer_signals as sig
 from igorlm import gate_kinds
+from igorlm.hostos import spelling
 
 MS_PREFIX = "mcp__igorlm__"
+BASH, POWERSHELL = "Bash", "PowerShell"
+SHELL_TOOLS = frozenset({BASH, POWERSHELL})        # the tools that run a shell command
 CLEW_PREFIXES = ("mcp__plugin_clew", "mcp__clew")
 # D2: IgorLM tools that are housekeeping, not calls to be judged.
 NON_CALL_TOOLS = frozenset({"doctor", "savings_report", "cost_report"})
@@ -83,7 +115,7 @@ _RANGED_PIPE_RE = re.compile(r"\|\s*(head|tail|grep|sed|awk|wc|cut)\b")
 _BOUNDED_PIPE_RE = re.compile(r"\|\s*(head|tail|wc|sort|uniq|cut|awk|jq)\b")
 _COUNT_LIST_RE = re.compile(r"grep\s+(-\w*[lc]\w*\s)")
 _GITDIFF_RE = re.compile(r"git (diff|show)")
-_PATHISH_RE = re.compile(r"\S*/\S*")      # a reason's path-like words never reach the index
+_PATHISH_RE = re.compile(spelling.PATH_WORD)   # a reason's path-like words never reach the index
 REASON_CAP = 80
 _SED_RANGE_RE = re.compile(r"sed -n\s+['\"]?(\d+),(\d+)p")
 _HEAD_RE = re.compile(r"head -n?\s*(\d+)|head -(\d+)")
@@ -93,7 +125,10 @@ _Q_CITE = re.compile(r"(?i)(line numbers|line citations?|line cites?|file:line|\
                      r"citations?)")
 _Q_PARTS = re.compile(r"(?:^|\s|\()\(?([1-9a-h])\)")
 _BASENAME_WORD = re.compile(r"[\w.+\-]+\.[A-Za-z0-9]{1,6}\b")
-_GATE_TARGETS = (re.compile(r'paths: \["([^"]+)"'), re.compile(r"^(/\S+) is \d+ lines"))
+# The path a denial names: quoted in the call it suggests (JSON), or bare at the text's start.
+_GATE_QUOTED = re.compile(r'paths: \["([^"]+)"')
+_GATE_BARE = re.compile(rf"^({spelling.ABS_START}\S+) is \d+ lines")
+_DEVICES = "/dev/"            # the shell's own devices (`/dev/null`), on both systems
 # The gates' kinds and their needles: gate_kinds, the one vocabulary the gates print from
 # (feature_igorlm_share_boost A.8); every pre-2026-10-19 phrase is still in it.
 _GATE_KINDS = gate_kinds.KINDS
@@ -122,14 +157,12 @@ def is_globlike(path):
 
 
 def absp(path, cwd):
-    """Absolute, normalized form of `path` against `cwd`, `~` expanded. Globs are normalized
-    too (normpath leaves `*?[` alone), so `./src/*.c` covers `src/x.c` (deviation 13)."""
+    """The one text a summary keeps for `path` (spelling.recorded: module docstring): taken
+    from `cwd` when relative, normalized, `~` expanded. Globs are normalized too (`*?[` are
+    left alone), so `./src/*.c` covers `src/x.c` (deviation 13)."""
     if not isinstance(path, str) or not path:
         return None
-    path = os.path.expanduser(path.strip())
-    if not os.path.isabs(path):
-        path = os.path.join(cwd or "/", path)
-    return os.path.normpath(path)
+    return spelling.recorded(os.path.expanduser(path.strip()), cwd or "/")
 
 
 # --- Bash -----------------------------------------------------------------------------------
@@ -189,6 +222,7 @@ def _arg_path(arg, cwd):
         return None
     if "=" in arg and arg.startswith("--"):
         arg = arg.split("=", 1)[1]
+    arg = spelling.shell_word(arg, cwd)
     if PATHTOK.match(arg) and not arg.startswith("http"):
         return absp(arg, cwd)
     return None
@@ -224,14 +258,15 @@ def _cwd_target(here):
     """The target of a command given no path: its cwd, as a one-item list, when the row
     recorded one. A row with no cwd (the `api-request-blob` rows Claude Code writes since
     2026-10-16) has no knowable target, so the command has none, never [None]."""
-    return [here] if here else []
+    return [absp(here, None)] if here else []
 
 
 def _grep_targets(simple, pattern):
     """Path arguments other than one ending in /<pattern>; a recursive grep with none that
     does not read a pipe searches its cwd (when the row has one)."""
     program, argv, here, piped = simple
-    targets = [p for p in bash_paths(argv, here) if not (pattern and p.endswith("/" + pattern))]
+    tail = "/" + spelling.folded(pattern) if pattern else None
+    targets = [p for p in bash_paths(argv, here) if not (tail and p.endswith(tail))]
     if targets or piped or not _recursive(program, argv):
         return targets
     return _cwd_target(here)
@@ -246,11 +281,19 @@ def _grep_event(simple):
     return [targets, (pattern or "")[:PATTERN_CAP], any(os.path.isdir(t) for t in targets)]
 
 
+def _device(name, path):
+    """True when a redirect's target is one of the shell's devices: `/dev/...` as the command
+    names it (Git Bash has them on Windows too, where the recorded path is another text)."""
+    return path.startswith(_DEVICES) or (
+        name.startswith("/") and posixpath.normpath(name).startswith(_DEVICES))
+
+
 def _redirect_targets(segment, cwd):
     out = []
     for m in _REDIRECT_RE.finditer(segment):
-        p = absp(m.group(1).strip("'\""), cwd)
-        if p and not p.startswith("/dev/"):
+        name = m.group(1).strip("'\"")
+        p = absp(name, cwd)
+        if p and not _device(name, p):
             out.append(p)
     return out
 
@@ -365,19 +408,82 @@ def reason_text(reason):
     return " ".join(_PATHISH_RE.sub("<path>", reason).split())[:REASON_CAP]
 
 
-def _bash_fields(inp, cwd):
-    cmd = _text(inp.get("command"))
-    reads, edits, greps, globs = bash_events(cmd, cwd)
-    direct, reason = gate_kinds.direct_marker(cmd)     # the Bash gate's own grammar (C.5)
+def _shell_fields(cmd, events, ranges, shape):
+    """The summary fields of one shell command, whichever shell: what it read, edited,
+    grepped and globbed, and its `# direct` marker (the gate's own grammar, C.5: `#` starts a
+    comment in Bash and in PowerShell)."""
+    reads, edits, greps, globs = events
+    direct, reason = gate_kinds.direct_marker(cmd)
     return {"cmd": cmd[:COMMAND_CAP], "br": reads, "ed": edits, "gr": greps, "gl": globs,
-            "lr": bash_ranges(cmd) if reads else None, "dr": direct, "rs": bool(reason),
+            "lr": ranges if reads else None, "dr": direct, "rs": bool(reason),
             "rt": reason_text(reason) if reason else None,
             "rc": gate_kinds.reason_category(reason) if direct else None,
-            "gd": bool(_GITDIFF_RE.search(cmd)), "bw": _rewrite_shape(cmd)}
+            "gd": bool(_GITDIFF_RE.search(cmd)), "bw": shape}
+
+
+def _bash_fields(inp, cwd):
+    cmd = _text(inp.get("command"))
+    return _shell_fields(cmd, bash_events(cmd, cwd), bash_ranges(cmd), _rewrite_shape(cmd))
+
+
+# --- PowerShell: the same events, read by the gate's parser ---------------------------------
+def _program_event(argv, _typed, _script, cwd, _bounded, piped):
+    """A program run from PowerShell (grep, rg, git grep, find, sed -i, ...), read as the
+    same program is in a Bash command: (kind, items), or None. Its file reads are not taken
+    from here: the parser states those itself, as views."""
+    simple = (argv[0], argv, cwd, piped)
+    kind = _command_kind(argv[0], argv)
+    return (kind, _command_items(kind, simple, False)) if kind in ("grep", "glob", "edit") \
+        else None
+
+
+def _view_range(steps):
+    """[first, last] of a view's selection steps when they are plain line ranges, else None
+    (a view of the file's LAST lines has no numbers without the file)."""
+    if any(sel[0] == "last" for step in steps for sel in step):
+        return None
+    from igorlm import view_policy
+    ranges = view_policy.select_ranges(steps, BIG_LINE)
+    return [min(lo for lo, _ in ranges), max(hi for _, hi in ranges)] if ranges else None
+
+
+def powershell_events(cmd, cwd):
+    """((reads, edits, greps, globs), line ranges, bounded) of one PowerShell command, the
+    shapes bash_events and bash_ranges give: the parser's views are reads ([path, ranged]),
+    a whole file piped on is a ranged read, its recursive searches are greps ([targets,
+    pattern, has_dir_target]), and a program is read as Bash's is. A row with no cwd judges
+    absolute paths only."""
+    from igorlm.gates import pwsh_grammar        # here: a history with no PowerShell call
+    found = {"read": [], "edit": [], "grep": [], "glob": []}     # never loads the parser
+    ranges = []
+    for fact in pwsh_grammar.facts(cmd, cwd, _program_event):
+        kind = type(fact).__name__
+        if kind == "View":
+            whole = fact.steps == [[(1, None)]]
+            found["read"].append([spelling.recorded(fact.path), not whole])
+            span = [1, BIG_LINE] if whole else _view_range(fact.steps)
+            ranges += [span] if span else []
+        elif kind == "Dump" and spelling.recorded(fact.path) not in [r[0] for r in found["read"]]:
+            found["read"].append([spelling.recorded(fact.path), True])
+        elif kind == "Sweep":
+            targets = [spelling.recorded(t) for t in fact.targets]
+            found["grep"].append([targets, fact.pattern[:PATTERN_CAP],
+                                  any(os.path.isdir(t) for t in targets)])
+        elif kind == "tuple":
+            found[fact[0]].extend(fact[1])
+    events = (found["read"], found["edit"], found["grep"], found["glob"])
+    return events, ranges or None, pwsh_grammar.is_bounded(cmd)
+
+
+def _powershell_fields(inp, cwd):
+    cmd = _text(inp.get("command"))
+    events, ranges, is_bounded = powershell_events(cmd, cwd)
+    return _shell_fields(cmd, events, ranges, "bounded_pipe" if is_bounded else None)
 
 
 _TOOL_FIELDS = {"Read": _read_fields, "Grep": _grep_tool_fields, "Glob": _glob_fields,
-                "Bash": _bash_fields, MS_PREFIX + "draft": _edit_fields}
+                BASH: _bash_fields, POWERSHELL: _powershell_fields,
+                MS_PREFIX + "draft": _edit_fields}
 _TOOL_FIELDS.update({name: _edit_fields for name in EDIT_TOOLS})
 
 
@@ -443,8 +549,9 @@ def _ms_fields(tool, inp, cwd):
 
 def intake_category(name, direct=False):
     """M15 category of a tool's result: Read, Bash, Bash_direct, Grep, Glob, IgorLM, clew,
-    Task, Web, other_mcp or other."""
-    if name == "Bash":
+    Task, Web, other_mcp or other. Bash is the shell channel: both shell tools (see the
+    module docstring)."""
+    if name in SHELL_TOOLS:
         return "Bash_direct" if direct else "Bash"
     if name in _INTAKE_FIXED:
         return _INTAKE_FIXED[name]
@@ -529,29 +636,42 @@ def gate_kind(text):
     return gate_kinds.gate_kind(text)
 
 
+def _unquoted(text):
+    """A path as the gate wrote it between double quotes (JSON: a backslash and a character
+    outside ASCII are escaped there), read back; the text itself when it is no JSON string."""
+    if "\\" not in text:
+        return text
+    try:
+        value = json.loads(f'"{text}"')
+    except ValueError:
+        return text
+    return value if isinstance(value, str) else text
+
+
 def gate_target(text):
-    """The path a denial names, normalized, or None."""
-    for rx in _GATE_TARGETS:
-        m = rx.search(text)
-        if m:
-            return os.path.normpath(m.group(1))
-    return None
+    """The path a denial names, as a summary keeps paths (absp), or None."""
+    m = _GATE_QUOTED.search(text)
+    if m:
+        return spelling.recorded(_unquoted(m.group(1)))
+    m = _GATE_BARE.search(text)
+    return spelling.recorded(m.group(1)) if m else None
 
 
 def _line_heads(text):
     for line in text.splitlines():
-        head = line.split(":", 1)[0].strip()
+        head = spelling.listed_file(line)
         if head and PATHTOK.match(head):
             yield head
 
 
 def grep_tokens(text):
     """Basenames a grep output names (M10), first seen first, at most GREP_TOKEN_CAP: the
-    file part of each `path:line:text` line, then basename-like words in the text."""
+    file part of each `path:line:text` line, then basename-like words in the text. Kept as
+    the classifier compares them with a recorded path's basename (spelling.folded)."""
     found = {}
     words = _BASENAME_WORD.findall(text[:GREP_TEXT_SCAN])
     for cand in itertools.chain(_line_heads(text), words):
-        base = os.path.basename(cand.rstrip("/"))
+        base = spelling.folded(os.path.basename(cand.rstrip("/")))
         if len(base) >= MIN_CITED_BASENAME and base not in found:
             found[base] = None
             if len(found) >= GREP_TOKEN_CAP:

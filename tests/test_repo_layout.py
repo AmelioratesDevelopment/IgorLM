@@ -261,12 +261,30 @@ def entry_points_run_as_scripts():
 STDLIB_GATE_SIDE = ("igorlm/gate_journal.py", "igorlm/view_policy.py",
                     "igorlm/gate_kinds.py", "igorlm/locate.py", "igorlm/briefing_log.py",
                     "igorlm/gates/read_gate.py", "igorlm/gates/bash_gate.py",
+                    # the shell gate for Claude Code's PowerShell tool, and its parser
+                    "igorlm/gates/powershell_gate.py", "igorlm/gates/pwsh_grammar.py",
                     # feature_claude_code_plugin: the plugin entry and the wiring-mode owner it
                     # imports run on the system python3 too (Phase 2 acceptance)
                     "igorlm/gates/plugin_entry.py", "igorlm/integration.py",
+                    # the edits to Claude Code's files that integration.py imports, and that
+                    # lib/hooks.sh and lib/doctrine.sh run on the system python3
+                    "igorlm/claude_config.py", "igorlm/gates/launch.py",
+                    "igorlm/gates/client.py",
                     "igorlm/setting.py", "igorlm/statefile.py", "igorlm/clew_state.py",
                     "igorlm/routing_mode.py", "igorlm/backends.py",
-                    "igorlm/gates/clew_gate.py", "igorlm/gates/subagent_brief.py")
+                    "igorlm/gates/clew_gate.py", "igorlm/gates/subagent_brief.py",
+                    # the control command (bin/igorlmctl, bin/igorlmctl.cmd): status, version,
+                    # help and uninstall must work on the system Python where the venv is
+                    # missing or broken, so it and what it imports are stdlib only
+                    "igorlm/ctl.py", "igorlm/ctl_link.py", "igorlm/checkout.py",
+                    "igorlm/desktop_rule.py", "igorlm/update_result.py",
+                    "igorlm/service_control.py", "igorlm/hostos/launchers.py",
+                    "igorlm/hostos/_shortcut.py", "igorlm/hostos/desktop.py",
+                    "igorlm/hostos/terminal.py",
+                    "igorlm/release/layout.py", "igorlm/release/tree.py",
+                    # the installer runs on the system Python before any venv exists
+                    "igorlm/installer.py", "igorlm/legacy_tray.py",
+                    "igorlm/hostos/install.py")
 
 
 def _imported_roots(tree):

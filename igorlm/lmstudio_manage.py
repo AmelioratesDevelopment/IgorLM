@@ -35,6 +35,7 @@ from typing import Any, NamedTuple
 from igorlm import lmstudio_app
 from igorlm import lmstudio_runtimes
 from igorlm import statefile
+from igorlm.hostos import files as hostfiles
 
 CHECK_ARGV = ("lms", "runtime", "get", "--list")
 CHECK_FILE, CHECK_MODE = "lmstudio-runtime-check.json", 0o600
@@ -49,6 +50,7 @@ _KIND_TEXT = {
     lmstudio_app.LLMSTER: "headless (llmster)",
     lmstudio_app.DESKTOP_DEB: "desktop app, installed as a .deb package (owned by root)",
     lmstudio_app.DESKTOP_APPIMAGE: "desktop app, an AppImage",
+    lmstudio_app.DESKTOP_SYSTEM: "desktop app, installed for every user of this machine",
     lmstudio_app.DESKTOP_OTHER: "desktop app, in a folder you own",
     lmstudio_app.UNKNOWN: "not known",
 }
@@ -152,8 +154,7 @@ def read_check(state_dir: str) -> dict | None:
     """The last check {"ok_at", "checked_at", "families", "error"}, validated field by field,
     or None when there is none or it is not a check."""
     try:
-        with open(_path(state_dir), encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(_path(state_dir)).decode("utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(doc, dict) or not isinstance(doc.get("families"), list):
@@ -276,7 +277,8 @@ def _guidance(kind: str, version: str | None) -> list[str]:
                 "To bring the package record up to date as well, download the .deb from "
                 f"{DOWNLOAD_PAGE} and run, in a terminal:", f"  sudo apt install ./{deb}",
                 "IgorLM never runs either for you: this install is owned by root.", restart]
-    if kind in (lmstudio_app.DESKTOP_APPIMAGE, lmstudio_app.DESKTOP_OTHER):
+    if kind in (lmstudio_app.DESKTOP_APPIMAGE, lmstudio_app.DESKTOP_SYSTEM,
+                lmstudio_app.DESKTOP_OTHER):
         return ["Update LM Studio from its in-app updater (in LM Studio: Settings, then check "
                 f"for updates), or download the new version from {DOWNLOAD_PAGE}.", restart]
     if kind == lmstudio_app.LLMSTER:

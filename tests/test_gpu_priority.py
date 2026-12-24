@@ -15,7 +15,8 @@ IGORLM_LMSTUDIO_HOME is an empty temp dir, so no LM Studio install is detected a
 can be launched. That is configuration, not a test double. The only doubles are RTM-B1 and
 RTM-B2, approved by the user in chat on 2026-10-18, and bug_vision_two_variants' RTM-03
 (`server._lms` and `server._free_vram_mb`, approved by the user on 2026-11-18); each says so
-in its docstring.
+in its docstring. EC-14c (added with the Windows port) stands a program that prints pids in
+for `nvidia-smi`, for the reason its docstring gives; it is NOT yet approved by the user.
 
 Fixtures are literal text from the incident: the `lms load` output journalled at 19:38:55,
 LM Studio's own log line of the same second and the ledger's 400 body of 19:39:00 (all
@@ -71,6 +72,9 @@ for _k in ("IGORLM_CHAT_MODEL", "IGORLM_CHAT_VRAM_HEADROOM_MB", "IGORLM_LMS_WAKE
            "IGORLM_LMSTUDIO_AUTOSTART"):
     os.environ.pop(_k, None)
 from igorlm import server  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import standin  # noqa: E402  (stand-in programs both systems can start)
 
 DOCTOR = getattr(server.doctor, "fn", server.doctor)
 
@@ -247,6 +251,112 @@ def ec14_no_nvidia_smi_means_no_free_vram_and_no_orphans():
     assert server._orphan_engines() == []
 
 
+# ---- the orphan rule (the healer's step 1), one rule on Linux and Windows ------------------
+ENGINE_PATH = os.path.join("home", ".lmstudio", "extensions", "backends",
+                           "llama.cpp-x86_64-avx2-9.9.9", "llama-server")
+# Starts one sleeping process with the command line in argv[1:], holding none of this
+# process's pipes, prints its pid and exits: the started process's starter is then gone.
+LEAVES_ONE = ("import subprocess, sys; print(subprocess.Popen([sys.executable, *sys.argv[1:]], "
+              "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, "
+              "stderr=subprocess.DEVNULL).pid, flush=True)")
+FAKE_SMI_PY = '''
+"""A stand-in for nvidia-smi: prints the pids in the file beside it, one per line."""
+import os, sys
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "pids")) as f:
+    sys.stdout.write(f.read())
+'''
+
+
+def _left_behind(script, *args):
+    """A sleeping process with `args` on its command line whose starter has exited."""
+    r = subprocess.run([sys.executable, "-c", LEAVES_ONE, script, *args],
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr
+    return int(r.stdout)
+
+
+def _foreign_adopter(pid):
+    """The name of the process a Linux orphan was handed to when that is neither init nor
+    systemd (a subreaper of the test environment: WSL's "Relay(n)"); None elsewhere. The
+    orphan rule knows only init and systemd, so there an orphan does not read as one."""
+    adopter = hostprocs.parent(pid)
+    if not adopter or adopter == 1 or not os.path.isdir("/proc"):
+        return None
+    try:
+        with open(f"/proc/{adopter}/comm") as f:
+            name = f.read().strip()
+    except OSError:
+        return None
+    return None if name == "systemd" else name
+
+
+def ec14b_an_lmstudio_engine_is_told_by_its_command_line_on_both_systems():
+    """The rule's first half, pure: an LM Studio llama-server engine is a command line naming
+    llama-server under `.lmstudio/extensions/backends/`, whichever separator the system
+    writes paths with (Linux and Windows command lines are read the same way)."""
+    is_engine = server._is_lmstudio_engine
+    posix = "/home/u/.lmstudio/extensions/backends/llama.cpp-linux-x86_64-avx2-2.73.0/llama-server"
+    win = ("C:\\Users\\u\\.lmstudio\\extensions\\backends\\"
+           "llama.cpp-win-x86_64-avx2-2.73.0\\llama-server.exe")
+    assert is_engine([posix, "--model", "/m/w.gguf"]) and is_engine([win, "--port", "1"])
+    assert not is_engine(["/usr/bin/llama-server", "--model", "/m/w.gguf"]), "not LM Studio's"
+    assert not is_engine([posix.replace("llama-server", "node")]), "not an engine"
+    assert not is_engine([]) and not is_engine(None)
+
+
+def ec14c_only_an_orphaned_engine_of_this_user_is_reaped():
+    """The healer's step 1 on real processes. Each is this interpreter, asleep, with the
+    command line that makes it an engine or not (the rule reads the command line):
+      * an engine whose starter has exited is an orphan and is stopped,
+      * an engine whose starter (this test) lives is left running,
+      * a process whose starter has exited but which is no engine is left running.
+    The one double is `nvidia-smi` (server.NVIDIA_SMI names a stand-in that prints these
+    pids): no test can put a real process on the GPU's compute list, and the reaper asks
+    nvidia-smi only for that list of pids. Everything else is real: the command lines, the
+    owner, the parent links and the stop (the 3 s the reaper then gives the driver is real
+    time)."""
+    saved = server.NVIDIA_SMI
+    with isolated() as d:
+        script = os.path.join(d, "sleeper.py")
+        with open(script, "w") as f:
+            f.write("import time\ntime.sleep(120)\n")
+        tracked = subprocess.Popen([sys.executable, script, ENGINE_PATH])
+        orphan = _left_behind(script, ENGINE_PATH, "--model", "w.gguf")
+        bystander = _left_behind(script, "not-an-engine")
+        pids = [tracked.pid, orphan, bystander]
+        try:
+            with open(os.path.join(d, "pids"), "w") as f:
+                f.write("".join(f"{p}\n" for p in pids))
+            server.NVIDIA_SMI = standin.program(d, "nvidia-smi", FAKE_SMI_PY)
+            deadline = time.monotonic() + 10
+            while (not all(hostprocs.cmdline(p) for p in pids)) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert server._is_orphan_engine(tracked.pid) is False, "its starter lives"
+            assert server._is_orphan_engine(bystander) is False, "no engine"
+            home = _foreign_adopter(orphan)
+            if home:
+                assert server._orphan_engines() == []
+                print(f"  SKIP (ec14c, the reaped case): this environment hands orphans to "
+                      f"{home!r}, not to init or systemd")
+                return
+            assert server._is_orphan_engine(orphan) is True
+            assert server._orphan_engines() == [orphan], server._orphan_engines()
+            server._reap_orphans()
+            deadline = time.monotonic() + 10
+            while hostprocs.running_since(orphan) is not None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            assert hostprocs.running_since(orphan) is None, "the orphaned engine still runs"
+            assert tracked.poll() is None, "a tracked engine was stopped"
+            assert hostprocs.running_since(bystander) is not None, "a bystander was stopped"
+            assert server._orphan_engines() == []
+        finally:
+            server.NVIDIA_SMI = saved
+            for pid in (orphan, bystander):
+                hostprocs.end_group(pid, now=True)
+            tracked.kill()
+            tracked.wait(10)
+
+
 # ---- RT-B4..RT-B6: classifying the failures --------------------------------------------
 def rt_b4_a_cuda_out_of_memory_load_failure_is_recognised():
     """RT-B4 (FR-B3): the verbatim 19:38:55 lms output and LM Studio's cudaMalloc line read as
@@ -346,10 +456,14 @@ def t_b7_one_gpu_placement_at_a_time_across_threads():
         assert os.path.exists(os.path.join(d, "gpu-placement.lock"))
 
 
+# The child takes the lock the way IgorLM does on this system (igorlm.hostos.locks: flock on
+# Linux, a locked byte range on Windows), so the test holds on both.
 CHILD_HOLDS_FLOCK = """
-import fcntl, sys, time
+import sys, time
+sys.path.insert(0, sys.argv[2])
+from igorlm.hostos import locks
 f = open(sys.argv[1], "a")
-fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+locks.acquire(f.fileno())
 print("held", flush=True)
 time.sleep(1.0)
 """
@@ -361,7 +475,7 @@ def t_b8_the_lock_holds_across_processes():
     child exits."""
     with isolated() as d:
         path = os.path.join(d, "gpu-placement.lock")
-        child = subprocess.Popen([sys.executable, "-c", CHILD_HOLDS_FLOCK, path],
+        child = subprocess.Popen([sys.executable, "-c", CHILD_HOLDS_FLOCK, path, ROOT],
                                  stdout=subprocess.PIPE, text=True)
         try:
             assert child.stdout.readline().strip() == "held"
@@ -619,6 +733,8 @@ TESTS = [rt_b1_vision_stays_off_the_gpu_while_the_chat_model_is_still_loading,
          rt_b3_without_a_local_chat_model_todays_free_vram_rule_is_kept,
          t_b1_resident_means_a_local_settled_row_and_the_headroom_knob_is_read_per_use,
          ec14_no_nvidia_smi_means_no_free_vram_and_no_orphans,
+         ec14b_an_lmstudio_engine_is_told_by_its_command_line_on_both_systems,
+         ec14c_only_an_orphaned_engine_of_this_user_is_reaped,
          rt_b4_a_cuda_out_of_memory_load_failure_is_recognised,
          rt_b5_recovery_unloads_only_local_instances_of_the_vision_model,
          rt_b6_a_400_failed_to_load_the_chat_model_counts_as_a_stack_failure,

@@ -49,6 +49,10 @@ sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
 import bench_fixture as fx  # noqa: E402
+import ctl_fixture  # noqa: E402
+import file_trouble  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
+from igorlm.release import tree as release_tree  # noqa: E402
 
 FILES = st.stage("igorlm-p4-select-")
 LOCAL_URL, TUNNEL_URL = st.closed_url(), st.closed_url()
@@ -116,14 +120,12 @@ def clean_models():
     """No models.json (nor .bak) before and after; the in-process balancer back on the
     migrated tables afterwards."""
     for p in (FILES.models, FILES.models + ".bak"):
-        with contextlib.suppress(FileNotFoundError):
-            os.unlink(p)
+        st.remove(p)
     try:
         yield
     finally:
         for p in (FILES.models, FILES.models + ".bak"):
-            with contextlib.suppress(FileNotFoundError):
-                os.unlink(p)
+            st.remove(p)
         FILES.write_toml(TWO)
         bal.reload()
 
@@ -553,6 +555,29 @@ def t21_applied_against_the_real_balancer_and_reset():
         assert st.get(BAL_BASE, "/status")["selection_source"] == "migrated"
 
 
+def t21_a_save_and_a_reset_land_while_another_process_reads_the_model_list():
+    """The daemon, the balancer and every hook read models.json while Settings or the CLI
+    writes it. A reader process holds it for a second: the save and the reset's move to .bak
+    both land (on Windows a plain rename fails for as long as the reader has the file).
+    Against the running in-process balancer and with the list validated beforehand, so each
+    write begins within milliseconds of the reader being seen alive."""
+    with clean_models(), balancer(BAL_BASE):
+        selection = _valid()
+        ms.save(selection, 0)
+        for write, version in ((lambda: ms.save(selection, 1), 2), (lambda: ms.reset(2), None)):
+            with file_trouble.reader(FILES.models, hold_s=1.0) as holder:
+                assert holder.poll() is None, "the reader had gone before the write"
+                t0 = time.monotonic()
+                out = write()
+                waited = time.monotonic() - t0
+            assert out.ok and waited < 1.0 + statefile.hostfiles.REPLACE_WAIT_S, (out, waited)
+            if version:
+                assert out.version == version and saved_doc()["version"] == version, out
+        assert not os.path.exists(FILES.models)
+        with open(FILES.models + ".bak") as f:
+            assert json.load(f)["version"] == 2, "the reset keeps the list as .bak"
+
+
 def t21_an_older_ack_a_timeout_and_an_error_are_not_applied():
     with clean_models(), balancer(BAL_BASE):
         ms.save(_valid(), 0)
@@ -834,25 +859,27 @@ def t25_summary_names_the_first_enabled_model_and_the_count():
 
 
 def t4_4_igorlmctl_wrappers():
-    venv = os.path.join(ROOT, ".venv", "bin", "python")
-    if not os.access(venv, os.X_OK):
-        raise fx.Skip("no .venv in this checkout, and igorlmctl runs its Python on "
-                      "./.venv/bin/python")
-    ctl = os.path.join(ROOT, "bin", "igorlmctl")
+    venv = release_tree.venv_python(ROOT)
+    if not hosttools.is_program(venv):
+        raise fx.Skip("no .venv in this checkout, and igorlmctl runs `mode` on its "
+                      f"interpreter ({venv})")
     e = dict(os.environ, IGORLM_BALANCER=CLOSED_BALANCER)
     e.pop("DISPLAY", None)
     e.pop("WAYLAND_DISPLAY", None)
+
+    def ctl(*args):
+        return subprocess.run(ctl_fixture.argv(ROOT, *args), env=e, capture_output=True,
+                              text=True, encoding="utf-8", timeout=60)
     with clean_models():
-        r = subprocess.run([ctl, "models"], env=e, capture_output=True, text=True, timeout=60)
+        r = ctl("models")
         assert r.returncode == 0 and "local" in r.stdout, r
-        r = subprocess.run([ctl, "settings"], env=e, capture_output=True, text=True, timeout=60)
+        r = ctl("settings")
         port = os.environ["IGORLM_DAEMON_PORT"]
         assert r.returncode == 0 and f"http://127.0.0.1:{port}/settings" in r.stdout, r
-        r = subprocess.run([ctl, "reload"], env=e, capture_output=True, text=True, timeout=60)
+        r = ctl("reload")
         assert r.returncode != 0, r
         FILES.write_models(dict(prefill(), version=1))
-        r = subprocess.run([ctl, "mode", "local-only"], env=e, capture_output=True, text=True,
-                           timeout=60)
+        r = ctl("mode", "local-only")
         assert r.returncode != 0 and "routing follows your model list now" in r.stderr, r
 
 
@@ -934,6 +961,7 @@ TESTS = [
     t27_other_families_are_smart_only_with_a_warning, t28_privacy,
     t21_balancer_base, t21_save_writes_and_bumps_the_version_and_one_of_two_racers_wins,
     t21_applied_against_the_real_balancer_and_reset,
+    t21_a_save_and_a_reset_land_while_another_process_reads_the_model_list,
     t21_an_older_ack_a_timeout_and_an_error_are_not_applied,
     t21_degraded_ack_names_backends_toml, t21_state_lock_is_released_before_the_post,
     t21_a_stopped_balancer_is_pending_and_a_closed_port_says_when,

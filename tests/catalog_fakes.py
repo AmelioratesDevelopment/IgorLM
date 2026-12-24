@@ -15,17 +15,19 @@ the suites that use them. Nothing else is added to either; both are test code on
       TM-3 pattern) that prints fixture JSON for `ps --json`/`ls --json`, exits per a scenario
       file, appends each argv to a log and, under option (a), answers `ps` per call by call
       order and makes `load` block until the test releases a file. T-41 uses a scenario of
-      one static `ps` answer only.
+      one static `ps` answer only. It is installed with tests/standin.py, so the code under
+      test starts it by path on Linux and on Windows alike (FakeLms.exe is that path).
 """
 import contextlib
 import http.server
 import json
 import os
-import stat
-import sys
 import tempfile
 import threading
 import time
+
+import sparse_file                     # beside this file: a big placeholder that stores nothing
+import standin                         # tests/ is on sys.path of every suite that uses this
 
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
 
@@ -110,8 +112,7 @@ class FakeLMStudio:
         with open(self.path, "wb") as f:
             f.write(self.content)
         for path, size in self.extra:
-            with open(path, "wb") as f:
-                f.truncate(size)
+            sparse_file.make(path, size)
 
     def status(self, job_id):
         self.polls += 1
@@ -130,8 +131,7 @@ class FakeLMStudio:
 
 
 # ---- TM-2: the fake `lms` ------------------------------------------------------------------
-_FAKE_LMS = r"""#!{python}
-import json, os, sys, time
+_FAKE_LMS = r"""import json, os, sys, time
 HERE = {here!r}
 args = sys.argv[1:]
 with open(os.path.join(HERE, "argv.log"), "a") as f:
@@ -179,12 +179,10 @@ class FakeLms:
 
     def __init__(self, scenario):
         self.dir = tempfile.mkdtemp(prefix="igorlm-tm2-lms-")
-        self.exe = os.path.join(self.dir, "lms")
         with open(os.path.join(self.dir, "scenario.json"), "w") as f:
             json.dump(scenario, f)
-        with open(self.exe, "w") as f:
-            f.write(_FAKE_LMS.format(python=sys.executable, here=self.dir))
-        os.chmod(self.exe, os.stat(self.exe).st_mode | stat.S_IEXEC)
+        # started by path on Linux and on Windows (tests/standin.py)
+        self.exe = standin.program(self.dir, "lms", _FAKE_LMS.format(here=self.dir))
 
     def argv(self):
         """Every argv the fake was run with, in order."""

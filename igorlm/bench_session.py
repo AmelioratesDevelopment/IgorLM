@@ -52,6 +52,7 @@ from igorlm import lms_variants
 from igorlm import lmstudio_jobs as lj
 from igorlm import lmstudio_owner
 from igorlm import model_profiles
+from igorlm.hostos import files as hostfiles
 
 HOLD_KIND = lj.BENCH_HOLD
 ACTION = "bench"
@@ -756,12 +757,14 @@ def save_files(paths: Iterable[str], folder: str) -> list[dict]:
 
 
 def _replace_from(copy: str, path: str) -> None:
-    """Put `copy`'s bytes and mode at `path` through a temp sibling and one rename."""
+    """Put `copy`'s bytes and mode at `path` through a temp sibling and one rename
+    (hostfiles.replace: it outlasts a reader that has `path` open for a moment, which on
+    Windows would otherwise fail the rename)."""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     tmp = os.path.join(os.path.dirname(path), f".{os.path.basename(path)}.igorlm-restore")
     try:
         shutil.copy2(copy, tmp)
-        os.replace(tmp, path)
+        hostfiles.replace(tmp, path)
     finally:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(tmp)
@@ -865,6 +868,10 @@ def describe(job: Mapping, lease_until: float | None) -> dict:
             "lease_until": lease_until, "ends_by": session.get("ends_by"),
             "began_at": session.get("began_at"), "ended_at": session.get("ended_at"),
             "ended_by": session.get("ended_by"), "error": job.get("error"),
+            # Why it ended, from the moment it ended: the job's own `error` is written a
+            # step later (after the restore), and a poll in between showed only the
+            # restore's summary ("unloaded nothing; 2 file(s) put back") for a refused load.
+            "end_detail": session.get("end_detail"),
             "detail": job.get("detail"), "busy": job.get("busy"),
             "restore": session.get("restore")}
 

@@ -39,6 +39,8 @@ from igorlm import backends  # noqa: E402
 from igorlm import catalog  # noqa: E402
 from igorlm import lmstudio as _lmstudio  # noqa: E402
 from igorlm import statefile  # noqa: E402
+from igorlm.hostos import files as hostfiles  # noqa: E402
+from igorlm.hostos import net as hostnet  # noqa: E402
 
 DISCOVERY_TTL_S = 5.0                  # NFR-6: discovery is cached this long
 HTTP_TIMEOUT_S = 3.0                   # one LM Studio listing / the connection test
@@ -127,9 +129,6 @@ def daemon_base():
 # until the dashboard's page phase ships those fragments (test_settings_tabs T-28).
 # Listed here because this stdlib CLI cannot import the starlette page module.
 SETTINGS_PANELS = ("home", "performance", "models", "catalog", "lmstudio", "about")
-# The TUI's tabs (settings_client.PANELS), a subset of the page's: Home and Performance are on
-# the dashboard only until the TUI gets them in their own plan (feature_dashboard U-7).
-TUI_PANELS = ("models", "catalog", "lmstudio", "about")
 
 
 def settings_url(panel=None):
@@ -289,6 +288,14 @@ def merge_discovery(url, this_host, listings, taken=()):
     return _named(result, taken)
 
 
+def _refuse_if_down(url):
+    """Raise the URLError of a refused connection when `url` is a loopback port that accepts
+    none (hostnet.loopback_down, the host layer's one answer to "is this local service
+    down"). Any other address is left to the request."""
+    if hostnet.loopback_down(url):
+        raise urllib.error.URLError(hostnet.refusal())
+
+
 def get_json(url, timeout=HTTP_TIMEOUT_S):
     """GET `url` as JSON, never via a proxy and at most LISTING_MAX_BYTES (the catalog panel's
     /api/v1/models read). Raises OSError or ValueError on any failure, as _get_json does."""
@@ -298,7 +305,9 @@ def get_json(url, timeout=HTTP_TIMEOUT_S):
 def _get_json(url, timeout=HTTP_TIMEOUT_S):
     """GET `url` as JSON, at most LISTING_MAX_BYTES. Every failure is an OSError or a
     ValueError: a service that does not speak HTTP (http.client.HTTPException, which urllib
-    does not wrap) is an error answer, never a crash."""
+    does not wrap) is an error answer, never a crash. A loopback port nothing listens on is
+    refused at once (_refuse_if_down), not after the two seconds Windows takes over it."""
+    _refuse_if_down(url)
     try:
         with _OPENER.open(urllib.request.Request(url), timeout=timeout) as r:
             raw = r.read(LISTING_MAX_BYTES + 1)
@@ -774,8 +783,7 @@ def _bak_version(path):
     """The version in <path>.bak (the previous save, or the file a reset moved away), else 0.
     Read for numbering only, never for routing (H2-5)."""
     try:
-        with open(path + ".bak", "rb") as f:
-            doc = json.loads(f.read(LISTING_MAX_BYTES))
+        doc = json.loads(hostfiles.read_replaced(path + ".bak")[:LISTING_MAX_BYTES])
     except (OSError, ValueError):
         return 0
     v = doc.get("version") if isinstance(doc, dict) else None
@@ -842,7 +850,7 @@ def reset(expected_version=None, path=None):
                                                               expected_version):
             raise Stale(current_version(path))
         try:
-            os.replace(path, path + ".bak")
+            hostfiles.replace(path, path + ".bak")
         except FileNotFoundError:
             pass
     return _commit(None, reset=True)
@@ -851,6 +859,7 @@ def reset(expected_version=None, path=None):
 def _post_reload():
     """(HTTP status, body bytes) of POST <balancer>/admin/reload; raises OSError on failure."""
     req = urllib.request.Request(balancer_base() + "/admin/reload", data=b"", method="POST")
+    _refuse_if_down(req.full_url)
     try:
         with _OPENER.open(req, timeout=RELOAD_TIMEOUT_S) as r:
             return r.status, r.read()
@@ -1323,4 +1332,6 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    from igorlm.hostos import terminal as hostterminal
+    hostterminal.utf8_streams()
     sys.exit(main())

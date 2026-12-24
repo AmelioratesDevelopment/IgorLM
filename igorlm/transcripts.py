@@ -172,7 +172,8 @@ def agent_type_of(tf):
     if tf.kind == "main":
         return MAIN_AGENT
     try:
-        with open(os.path.join(os.path.dirname(tf.path), tf.agent + ".meta.json")) as f:
+        with open(os.path.join(os.path.dirname(tf.path), tf.agent + ".meta.json"),
+                  encoding="utf-8") as f:
             meta = json.load(f)
     except (OSError, ValueError):
         return UNKNOWN_AGENT

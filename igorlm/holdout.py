@@ -36,8 +36,9 @@ import hashlib
 import json
 import os
 import random
-import tempfile
 import time
+
+from igorlm.hostos import files as hostfiles
 
 ARM_ON, ARM_HOLDOUT = "on", "holdout"
 MAX_DAYS = 3_650                       # an absurd window length is clamped to this
@@ -72,7 +73,7 @@ def _write_stamp(path, record, replace=False):
     if the file is absent (two first calls racing leave one window), or, with `replace`,
     over it. Fails silently: the read that follows then finds the old file or nothing."""
     try:
-        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".holdout-")
+        fd, tmp = hostfiles.create_temp(os.path.dirname(path), prefix=".holdout-")
     except OSError:
         return
     try:
@@ -81,7 +82,7 @@ def _write_stamp(path, record, replace=False):
             f.flush()
             os.fsync(f.fileno())
         if replace:
-            os.replace(tmp, path)
+            hostfiles.replace(tmp, path)
         else:
             os.link(tmp, path)                 # fails if another call created it first
     except OSError:
@@ -97,8 +98,7 @@ def _read_stamp(path):
     """The stamp's fields, start/end/stamped_end as floats, or None when it is missing or
     unreadable. A stamp from before stamped_end existed has its end as the stamped one."""
     try:
-        with open(path) as f:
-            kept = json.load(f)
+        kept = json.loads(hostfiles.read_replaced(path).decode("utf-8"))
         kept["start"], kept["end"] = float(kept["start"]), float(kept["end"])
         kept["stamped_end"] = float(kept.get("stamped_end", kept["end"]))
         return kept

@@ -122,6 +122,7 @@ from igorlm import setup_actions
 from igorlm import setup_facts
 from igorlm import setup_fixes
 from igorlm import statefile
+from igorlm.hostos import files as hostfiles
 
 OK, WARN, FAIL, WAITING, UNKNOWN, NA = "ok", "warn", "fail", "waiting", "unknown", "n/a"
 STATUSES = (OK, WARN, FAIL, WAITING, UNKNOWN, NA)
@@ -1292,8 +1293,8 @@ def evaluate(facts: Mapping, system: str) -> dict:
 
 
 def summary(result: Mapping) -> dict:
-    """The ONE setup sentence's numbers (feature_dashboard Task 1.4), which the LM Studio tab,
-    the Home tab and the TUI read instead of counting for themselves.
+    """The ONE setup sentence's numbers (feature_dashboard Task 1.4), which the LM Studio tab
+    and the Home tab read instead of counting for themselves.
 
     Args:
         result: evaluate()'s result (its "checks", "counts", "ready" and, on a view-only host,
@@ -1356,8 +1357,7 @@ def read_summary(state_dir: str | None = None) -> dict | None:
     """The last written summary, or None when it is absent, unreadable or not this schema."""
     path = os.path.join(state_dir or briefing_log.state_dir(), SUMMARY_FILE)
     try:
-        with open(path, encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(path).decode("utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(doc, dict) or doc.get("schema") != SUMMARY_SCHEMA:
@@ -1519,4 +1519,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    from igorlm.hostos import terminal as hostterminal
+    hostterminal.utf8_streams()
     raise SystemExit(main())

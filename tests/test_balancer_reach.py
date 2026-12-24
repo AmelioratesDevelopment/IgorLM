@@ -79,7 +79,7 @@ def _join_probe():
 
 def _rows():
     with bal._lock:
-        return {r["name"]: r for r in bal._rows(time.time())}
+        return {r["name"]: r for r in bal._rows(bal._clock())}
 
 
 def rt_c1_status_rows_carry_reachability_from_the_existing_probe():
@@ -140,7 +140,7 @@ def rt_c6_an_old_reading_is_unknown_with_its_age():
     """RT-C6: REACH_MAX_AGE_S = 30; the age is always reported."""
     _saved(("closed", CLOSED))
     assert bal.REACH_MAX_AGE_S == 30
-    now = time.time()
+    now = bal._clock()
     with bal._lock:
         bal._reach[CLOSED] = (False, now - 31)
         old = bal._rows(now)[0]

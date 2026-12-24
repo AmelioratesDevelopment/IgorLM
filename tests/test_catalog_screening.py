@@ -175,6 +175,68 @@ def rt_s3_screening_refusal_candidates_only_and_the_setting_on():
     assert CHAT_ID in partial, "it names the entry that installs its file"
 
 
+def rt_s3b_an_approved_entry_is_screened_where_it_has_no_test_record_yet():
+    """The owner's decision, 2026-12-23: an approved entry may be verified for `bench
+    --profile` on a machine whose OS and accelerator it has no passing test record for,
+    with the catalog-candidates Setting on. Without that a new system could never get its
+    first record (found on Windows: Verify refused "no passing test record for windows with
+    cuda", and screening refused "only a candidate"). Where the entry has passed, where the
+    machine is not known, and with the Setting off, it is refused as before."""
+    by_id = _shipped()
+    chat = by_id[CHAT_ID]
+    assert any(t["os"] == "linux" and t["result"] == "pass" for t in chat["tested"])
+    assert not any(t["os"] == "windows" for t in chat["tested"]), \
+        "this case needs an approved entry with no Windows record: pick another system"
+    windows, linux = _machine(os_name="windows"), _machine(os_name="linux")
+    assert catalog.untested_here(chat, windows) and not catalog.untested_here(chat, linux)
+    assert not catalog.untested_here(chat, None)
+    assert not catalog.untested_here(chat, _machine(kind="unknown", os_name="windows"))
+    assert catalog.screening_refusal(chat, True, machine=windows) is None
+    off = catalog.screening_refusal(chat, False, machine=windows)
+    assert off and "catalog-candidates" in off, off
+    passed = catalog.screening_refusal(chat, True, machine=linux)
+    assert passed and "only a candidate" in passed, passed
+    unknown = catalog.screening_refusal(chat, True, machine=None)
+    assert unknown and "only a candidate" in unknown, unknown
+    with tempfile.TemporaryDirectory() as models:
+        shown = set(by_id)
+        on = _decision_facts(models, machine=windows, candidates_on=True)
+        assert cp.install_decision(chat, on, shown, screening=True) is None
+        normal = cp.install_decision(chat, on, shown)
+        assert normal and normal.startswith("no passing test record for windows with cuda")
+        for facts in (_decision_facts(models, machine=windows, candidates_on=False),
+                      _decision_facts(models, machine=windows)):
+            why = cp.install_decision(chat, facts, shown, screening=True)
+            assert why and "catalog-candidates" in why, \
+                "an approved entry is always shown: the Setting itself decides"
+        too_small = _decision_facts(models, machine=_machine(os_name="windows", vram=8192),
+                                    candidates_on=True)
+        why = cp.install_decision(chat, too_small, shown, screening=True)
+        assert why and "MiB" in why, "screening skips only the test-record clause"
+
+
+def rt_s3c_a_verify_of_files_already_here_needs_no_test_record():
+    """The owner's decision, 2026-12-24: where every file of an approved entry is already on
+    disk, Verify (a sha256 read: no download, no load) is not refused for want of a test
+    record on this system. On Windows, which had none, Verify was refused and Setup's "the
+    approved chat model is downloaded and verified" could never be met. A download there is
+    still refused, and so is a Verify for any other reason (a card too small, a view-only
+    host)."""
+    chat = _shipped()[CHAT_ID]
+    allowed = {"ok": True, "reason": ""}
+    untested = catalog.fit(chat, _machine(os_name="windows"))
+    assert untested[0] == catalog.UNTESTED, untested
+    assert cp.install_refusal(chat, untested, allowed, None, files_present=True) is None
+    download = cp.install_refusal(chat, untested, allowed, None, files_present=False)
+    assert download and download.startswith("no passing test record for windows with cuda")
+    small = catalog.fit(chat, _machine(vram=8192))
+    assert small[0] == catalog.TOO_LITTLE_VRAM, small
+    assert cp.install_refusal(chat, small, allowed, None, files_present=True) == small[1]
+    view_only = {"ok": False, "reason": "view only here"}
+    assert cp.install_refusal(chat, untested, view_only, None,
+                              files_present=True) == "view only here"
+
+
 # ---- RT-S4: the install route's decision --------------------------------------------------------
 def _decision_facts(models_dir, **over):
     facts = {"actions": {"ok": True, "reason": ""}, "maintenance": None,
@@ -300,7 +362,12 @@ def rt_s6_the_mark_is_written_before_any_byte_is_verified():
     try:
         r.start(GEMMA_ID, screening=True)
         assert until(lambda: (r.job() or {}).get("state") == cj.VERIFYING), r.job()
-        assert set(s.marks()) == {GEMMA_ID}, "marked while the file is still being checked"
+        # The job reads "verifying" a moment before _verify() writes the mark (the mark is its
+        # first act, before any hashing), so the mark is waited for; the gate still holds the
+        # hasher, which is what "before any byte is verified" means. Seen on a slow Windows
+        # machine, where the mark's atomic write takes longer than the test's next line.
+        assert until(lambda: set(s.marks()) == {GEMMA_ID}), \
+            "marked while the file is still being checked"
         assert catalog.read_hash_cache(s.state) == {}, "nothing is verified yet"
     finally:
         gate.set()
@@ -590,6 +657,8 @@ def rt_08_the_install_moves_nothing_in_the_models_folder():
 TESTS = [rt_s1_screening_skips_only_the_test_record_clause,
          rt_s2_screening_keeps_runtime_vram_machine_and_accelerator,
          rt_s3_screening_refusal_candidates_only_and_the_setting_on,
+         rt_s3b_an_approved_entry_is_screened_where_it_has_no_test_record_yet,
+         rt_s3c_a_verify_of_files_already_here_needs_no_test_record,
          rt_s4_install_decision_with_screening,
          rt_s5_a_screening_job_verifies_marks_and_bench_sees_it_verified,
          rt_s6_the_mark_is_written_before_any_byte_is_verified,

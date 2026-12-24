@@ -32,10 +32,16 @@ behaviour: the fixtures only point module attributes at temp directories.
   - The fail-if-called stand-in for `server._chat` and `server._chat_turn` (TM-11):
     approved 2026-11-16.
 
-Everything else is real: temp directories, a real `git init` inside them, a temp HOME, a
-temp PATH holding a real executable file named `clew-mcp` that is never run, a temp
-CLEW_STATE_HOME holding its own targets.json and an empty clew.db, and a temp ledger
-directory. T-27 and T-28 start real `sh` and `sleep` processes and signal only those. No
+  - The `git` on the build tests' narrowed PATH (`_world`): a program that starts the real
+    git with its own arguments (tests/standin.py). It was a link to the real git while
+    IgorLM was Linux-only; a link needs a privilege on Windows, and Git for Windows does
+    not run through one. The real git still counts the files.
+
+Everything else is real: temp directories that lie in no repository (tests/unenclosed.py:
+the system temp directory, unless a checkout encloses it), a real `git init` inside them, a
+temp HOME, a temp PATH holding a real executable file named `clew-mcp` (as this system names
+a program) that is never run, a temp CLEW_STATE_HOME holding its own targets.json and an
+empty clew.db, and a temp ledger directory. T-27 and T-28 start real `sh` and `sleep` processes and signal only those. No
 clew-mcp and no doxygen build is ever started, nothing under ~/.local/state/clew is read
 or written, and no model, balancer or live daemon is contacted.
 
@@ -74,13 +80,23 @@ with open(os.path.join(_BOOT.name, "backends.toml"), "w") as _f:
     _f.write(LOCAL_ONLY_CONFIG)
 os.environ["IGORLM_BACKENDS"] = os.path.join(_BOOT.name, "backends.toml")
 os.environ["CLEW_STATE_HOME"] = os.path.join(_BOOT.name, "clew-state")
-os.environ["IGORLM_CLEW_MCP"] = "/bin/sh"      # exists + executable, never run
+# A program that exists on every system and that this user may start. It only marks clew as
+# "detected" (os.access); it is never run as clew. (/bin/sh while IgorLM was Linux-only.)
+AN_EXECUTABLE = sys.executable
+os.environ["IGORLM_CLEW_MCP"] = AN_EXECUTABLE   # exists + executable, never run
 from igorlm import clew_state, server  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from clew_install import installed_clew  # noqa: E402
+from clew_install import installed_clew_here  # noqa: E402
+import standin  # noqa: E402  (stand-in programs both systems can start)
+import unenclosed  # noqa: E402  (a temp directory that lies in no repository)
 
 GIT = shutil.which("git") or "git"       # resolved before any test narrows PATH
+# The `git` a narrowed PATH holds: the real git, started with the same arguments.
+GIT_PROGRAM = ("import subprocess, sys\n"
+               f"sys.exit(subprocess.call([{GIT!r}] + sys.argv[1:]))\n")
 _GIT_ID = ("-c", "user.name=igorlm-test", "-c", "user.email=test@example.invalid",
            "-c", "init.defaultBranch=main", "-c", "commit.gpgsign=false")
 
@@ -106,9 +122,10 @@ def _env(**values):
 
 @contextlib.contextmanager
 def _sandbox():
-    """A temp directory (realpath'd) holding a temp HOME, an empty temp PATH directory and
-    an empty clew state home; the clew switches are unset. Yields the directory."""
-    with tempfile.TemporaryDirectory() as tmp:
+    """A temp directory (realpath'd) that lies in no repository, holding a temp HOME, an
+    empty temp PATH directory and an empty clew state home; the clew switches are unset.
+    Yields the directory."""
+    with unenclosed.tempdir() as tmp:
         d = os.path.realpath(tmp)
         for name in ("home", "bin", "clew-state"):
             os.makedirs(os.path.join(d, name))
@@ -121,8 +138,9 @@ def _sandbox():
 
 
 def _executable(*parts):
-    """A real executable file. It is only ever looked at (os.access), never run."""
-    path = os.path.join(*parts)
+    """A real executable file, named as this system names a program (`clew-mcp.exe` on
+    Windows). It is only ever looked at (os.access), never run."""
+    path = os.path.join(*parts[:-1], hosttools.exe_name(parts[-1]))
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
         f.write("#!/bin/sh\nexit 0\n")
@@ -208,7 +226,8 @@ def t01d_nothing_found_is_not_detected_and_says_where_it_looked():
         found = server._clew_find()
         with _clew_mcp(found):
             detected, message = server._clew_available(), server._clew_missing()
-    assert found == os.path.join(d, "home", ".local", "bin", "clew-mcp"), found
+    assert found == os.path.join(d, "home", ".local", "bin",
+                                 hosttools.exe_name("clew-mcp")), found
     assert detected is False
     assert message.startswith("IGORLM ERROR: clew-mcp not found at " + found), message
     for searched in ("IGORLM_CLEW_MCP", ".local", "PATH", "pipx install clew-trace"):
@@ -218,7 +237,7 @@ def t01d_nothing_found_is_not_detected_and_says_where_it_looked():
 def t01e_one_function_decides_for_an_assigned_clew_mcp():
     """`server.CLEW_MCP` stays a module attribute the suites assign."""
     with _sandbox() as d:
-        with _clew_mcp("/bin/sh"):
+        with _clew_mcp(AN_EXECUTABLE):
             present = server._clew_available()
         with _clew_mcp(os.path.join(d, "no-clew-mcp")):
             absent = server._clew_available()
@@ -228,10 +247,13 @@ def t01e_one_function_decides_for_an_assigned_clew_mcp():
 
 
 def t01f_the_hand_written_checks_are_gone():
-    """FR-1: the three `os.access(CLEW_MCP, …)` sites became one."""
-    with open(server.__file__) as f:
+    """FR-1: the three `os.access(CLEW_MCP, …)` sites became one, and that one asks the
+    host layer (hosttools.is_program: os.access says "executable" of every file on
+    Windows)."""
+    with open(server.__file__, encoding="utf-8") as f:
         src = f.read()
-    assert src.count("os.access(CLEW_MCP") == 1, src.count("os.access(CLEW_MCP")
+    assert src.count("hosttools.is_program(CLEW_MCP)") == 1 and "os.access(CLEW_MCP" not in src, \
+        (src.count("hosttools.is_program(CLEW_MCP)"), src.count("os.access(CLEW_MCP"))
     assert src.count("clew-mcp not found at") == 1, src.count("clew-mcp not found at")
 
 
@@ -284,14 +306,12 @@ def t10d_the_switch_refuses_every_build_session():
 
 
 # ---- P1-B (FR-15): server.DOXYGEN and doctor's doxygen line ---------------------------
-def _fake_doxygen(directory, name="doxygen", body="echo 'GENERATE_SQLITE3 = NO'\nexit 0\n"):
-    """Stand-in B2 (approved by the user 2026-11-16): a "doxygen" shell script that prints
-    one line containing GENERATE_SQLITE3 and exits 0. It builds nothing."""
-    path = os.path.join(directory, name)
-    with open(path, "w") as f:
-        f.write("#!/bin/sh\n" + body)
-    os.chmod(path, 0o755)
-    return path
+def _fake_doxygen(directory, name="doxygen", prints="GENERATE_SQLITE3 = NO"):
+    """Stand-in B2 (approved by the user 2026-11-16): a "doxygen" program that prints
+    one line containing GENERATE_SQLITE3 and exits 0. It builds nothing. (Installed by
+    tests/standin.py so that Linux and Windows both start it by path; it was a shell script
+    while IgorLM was Linux-only.)"""
+    return standin.program(directory, name, f"print({prints!r})\n")
 
 
 @contextlib.contextmanager
@@ -312,12 +332,12 @@ def p1b_doxygen_is_an_assignable_module_attribute():
 def p1b_doctor_prints_a_doxygen_line_only_when_clew_is_detected():
     with _sandbox() as d:
         good = _fake_doxygen(d)
-        with _clew_mcp("/bin/sh"):
+        with _clew_mcp(AN_EXECUTABLE):
             with _doxygen(good):
                 ready = server._doctor_clew_lines()
             with _doxygen(os.path.join(d, "no-doxygen")):
                 missing = server._doctor_clew_lines()
-            with _doxygen("/bin/echo"):
+            with _doxygen(_fake_doxygen(d, "echo-only", prints="-g -")):     # as /bin/echo
                 no_tag = server._doctor_clew_lines()
         with _clew_mcp(os.path.join(d, "no-clew-mcp")), _doxygen(good):
             absent = server._doctor_clew_lines()
@@ -339,9 +359,21 @@ def p1b_doctor_prints_a_doxygen_line_only_when_clew_is_detected():
 # (the Phase 3 tests below call the tool itself).
 # ======================================================================================
 REAL_SESSION = server._ClewSession       # kept: the fixture below replaces the attribute
-SETSID = shutil.which("setsid")          # resolved before any test narrows PATH
-SLEEP = shutil.which("sleep") or "/bin/sleep"
-LINUX = sys.platform.startswith("linux") and os.path.isdir("/proc/self")
+# The interpreter itself, not a venv's launcher: on Windows a venv's python.exe starts the
+# real interpreter as a child, which would add a process to every tree counted below.
+PYTHON = getattr(sys, "_base_executable", None) or sys.executable
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SLEEPER = [PYTHON, "-c", "import time; time.sleep(300)"]
+# A parent that starts two sleeping children and waits: one the head of its own group (as
+# clew starts doxygen: hostprocs.group_kwargs, a new session on Linux) and one in the
+# parent's own group (as clew starts its parse workers).
+TREE_PARENT = (
+    "import subprocess, sys, time; sys.path.insert(0, sys.argv[1]); "
+    "from igorlm.hostos import procs; "
+    "quiet = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); "
+    "sleeper = [sys.executable, '-c', 'import time; time.sleep(300)']; "
+    "subprocess.Popen(sleeper, **quiet, **procs.group_kwargs()); "
+    "subprocess.Popen(sleeper, **quiet); time.sleep(300)")
 
 HEALTHY_STATUS = {
     "exists": True, "build_version": 7, "expected_build_version": 7, "stale": False,
@@ -459,10 +491,11 @@ def _world(real_session=False, **script):
     """The sandbox plus everything a build job touches, all temporary: the ledger and
     transcript directory, B1 as `server._ClewSession` (the real class when
     `real_session`), stand-in B2 as `server.DOXYGEN`, an empty job table and one
-    eligible git repository. The sandbox's PATH holds one program, a link to the real
-    git, which the size rule counts files with."""
+    eligible git repository. The sandbox's PATH holds one program, `git`, which the size
+    rule counts files with: it starts the real git with the same arguments (see STAND-INS
+    in the module docstring)."""
     with _sandbox() as d:
-        os.symlink(GIT, os.path.join(d, "bin", "git"))
+        standin.program(os.path.join(d, "bin"), "git", GIT_PROGRAM)
         saved = (server._ClewSession, server.LEDGER_DIR, server.LEDGER, server.DOXYGEN,
                  server.CLEW_MCP, dict(server._clew_jobs))
         b1 = B1(**script)
@@ -470,7 +503,7 @@ def _world(real_session=False, **script):
         server.LEDGER_DIR = os.path.join(d, "state")
         server.LEDGER = os.path.join(server.LEDGER_DIR, "ledger.jsonl")
         server.DOXYGEN = _fake_doxygen(d)
-        server.CLEW_MCP = "/bin/sh"                  # exists + executable, never run
+        server.CLEW_MCP = AN_EXECUTABLE                # exists + executable, never run
         server._clew_jobs.clear()
         world = types.SimpleNamespace(d=d, b1=b1, root=_git_repo(d, "proj"))
         try:
@@ -683,8 +716,9 @@ def t26_a_build_session_sends_index_only():
 
 
 # ---- T-27, T-28 (FR-7, NFR-8): the process-tree stop ----------------------------------
-# Real `sh` and `sleep` processes, started here and stopped here. Nothing else is
-# signalled: every pid below is a child (or grandchild) of a Popen this test made.
+# Real processes (this interpreter, asleep), started here and stopped here, on Linux and on
+# Windows alike. Nothing else is signalled: every pid below is a child (or grandchild) of a
+# Popen this test made.
 def _alive(pid):
     return server._proc_start(pid) is not None
 
@@ -692,10 +726,7 @@ def _alive(pid):
 def _reap(procs, pids=()):
     """Test cleanup: kill only what this test started."""
     for pid in pids:
-        try:
-            os.kill(pid, 9)
-        except OSError:
-            pass
+        hostprocs.end_group(pid, now=True)
     for proc in procs:
         try:
             proc.kill()
@@ -704,32 +735,41 @@ def _reap(procs, pids=()):
         proc.wait(5)
 
 
+def _leads_a_group(pid):
+    """Whether `pid` leads its own session (Linux). Windows has no sessions to ask about:
+    None."""
+    return os.getsid(pid) == pid if hasattr(os, "getsid") else None
+
+
 def _tree():
-    """A `sh` parent, in its own session as the MCP SDK starts clew-mcp, with one `sleep`
-    in a NEW session (as clew starts doxygen) and one in the parent's OWN group (as clew
-    starts its parse workers). Returns (parent, listing) once both are listed."""
+    """A parent in its own group, as the MCP SDK starts clew-mcp, with one sleeping child
+    that leads a NEW group (as clew starts doxygen) and one in the parent's OWN group (as
+    clew starts its parse workers). Returns (parent, listing) once both are listed."""
     parent = subprocess.Popen(
-        ["/bin/sh", "-c", f"{SETSID} {SLEEP} 300 & {SLEEP} 301 & wait"],
+        [PYTHON, "-c", TREE_PARENT, ROOT_DIR],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        start_new_session=True)
+        **hostprocs.group_kwargs())
     deadline, listing = time.monotonic() + 10, []
     while time.monotonic() < deadline:
         listing = server._descendants(parent.pid) or []
-        if len(listing) == 2 and any(os.getsid(p) == p for p, _ in listing):
+        if len(listing) == 2 and any(_leads_a_group(p) is not False for p, _ in listing):
             break
         time.sleep(0.05)
     return parent, listing
 
 
 def t27a_the_listed_tree_is_stopped_after_the_parent_is_gone():
-    if not (LINUX and SETSID):
-        print("SKIP t27a: needs Linux /proc and setsid")
-        return
+    """FR-7 on real processes, on both systems: the two children are listed with their
+    start times while the parent lives; killing the parent (as a cancel kills clew-mcp)
+    stops neither; _stop_processes then stops both. Where the system has sessions (Linux)
+    the two are also checked to be what they stand for: one leads its own session, the
+    other is in the parent's group."""
     parent, listing = _tree()
     try:
         pids = [p for p, _ in listing]
-        sessions = sorted(os.getsid(p) == p for p in pids)
-        groups = sorted(os.getpgid(p) == parent.pid for p in pids)
+        sessions = sorted(_leads_a_group(p) for p in pids) if hasattr(os, "getsid") else None
+        groups = (sorted(os.getpgid(p) == parent.pid for p in pids)
+                  if hasattr(os, "getpgid") else None)
         starts = [server._proc_start(p) for p in pids]
         parent.kill()                       # as a cancel kills clew-mcp: children orphaned
         parent.wait(5)
@@ -739,8 +779,8 @@ def t27a_the_listed_tree_is_stopped_after_the_parent_is_gone():
     finally:
         _reap([parent], [p for p, _ in listing])
     assert len(listing) == 2, listing
-    assert sessions == [False, True], sessions      # doxygen-like: its own session
-    assert groups == [False, True], groups          # worker-like: the parent's group
+    assert sessions in (None, [False, True]), sessions      # doxygen-like: its own session
+    assert groups in (None, [False, True]), groups          # worker-like: the parent's group
     assert [s for _, s in listing] == starts and all(starts), (listing, starts)
     assert orphaned == [True, True], orphaned       # killing the parent stopped nothing
     assert survivors == [] and left == [], (survivors, left)
@@ -748,11 +788,10 @@ def t27a_the_listed_tree_is_stopped_after_the_parent_is_gone():
 
 def t27b_a_reused_pid_is_not_signalled():
     """NFR-8: a listed pid whose start time no longer matches is another process."""
-    if not LINUX:
-        print("SKIP t27b: needs Linux /proc")
-        return
-    proc = subprocess.Popen([SLEEP, "300"], stdin=subprocess.DEVNULL,
-                            start_new_session=True)
+    proc = subprocess.Popen(SLEEPER, stdin=subprocess.DEVNULL, **hostprocs.group_kwargs())
+    deadline = time.monotonic() + 10
+    while server._proc_start(proc.pid) is None and time.monotonic() < deadline:
+        time.sleep(0.02)
     try:
         start = server._proc_start(proc.pid)
         wrong = [(proc.pid, start + 1)]
@@ -768,12 +807,10 @@ def t27b_a_reused_pid_is_not_signalled():
 
 
 def t27c_descendants_of_nothing():
-    if not LINUX:
-        assert server._descendants(os.getpid()) is None     # "cannot list on this OS"
-        print("SKIP t27c: needs Linux /proc")
-        return
-    done = subprocess.Popen(["/bin/sh", "-c", "exit 0"])
-    done.wait(5)
+    """A process that has exited has no descendants to list ([]); what is no pid cannot be
+    listed (None). The same on Linux and Windows: both can read their process table."""
+    done = subprocess.Popen([PYTHON, "-c", "pass"])
+    done.wait(20)
     assert server._descendants(done.pid) == []
     assert server._descendants(None) is None
     assert server._descendants(0) is None and server._descendants(-5) is None
@@ -784,9 +821,6 @@ def t27d_the_tree_is_listed_only_from_a_child_that_is_verifiably_alive():
     """Task 2.4: a build's clew-mcp that already died has lost its children to
     re-parenting, so its tree is UNKNOWN (None), never "nothing left" ([]). `sh` plays
     the child as in T-27."""
-    if not (LINUX and SETSID):
-        print("SKIP t27d: needs Linux /proc and setsid")
-        return
     parent, listing = _tree()
     try:
         start = server._proc_start(parent.pid)
@@ -806,6 +840,33 @@ def t27d_the_tree_is_listed_only_from_a_child_that_is_verifiably_alive():
     assert gone is None and orphans == [True, True], (gone, orphans)
 
 
+def t27f_a_sessions_own_child_is_found_by_the_token_in_its_environment():
+    """M2 / Task 2.4: a session finds ITS clew-mcp among the daemon's children by the token
+    it put in that child's environment (the MCP SDK starts the child, so the session never
+    holds its pid). A real child of this process carries the token; it is found by it, a
+    sibling with another token is not confused with it, and an unknown token finds nothing.
+    The same on Linux (/proc/<pid>/environ) and Windows (the process's parameter block)."""
+    def child(token):
+        return subprocess.Popen(SLEEPER, stdin=subprocess.DEVNULL,
+                                env=dict(os.environ, **{server.CLEW_SESSION_ENV: token}))
+
+    mine, other = child("token-mine"), child("token-other")
+    try:
+        deadline = time.monotonic() + 10
+        while (server._child_with_token("token-other") is None
+               or server._child_with_token("token-mine") is None) \
+                and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert server._child_with_token("token-mine") == mine.pid
+        assert server._child_with_token("token-other") == other.pid
+        assert server._child_with_token("token-nobody-has") is None
+        args, env = server._clew_child_params(os.getcwd(), "tok")
+        assert env[server.CLEW_SESSION_ENV] == "tok", "the session's child is given the token"
+    finally:
+        _reap([mine, other])
+    assert server._child_with_token("token-mine") is None, "a child that is gone is not found"
+
+
 def t27e_a_build_session_that_never_opened_has_nothing_to_stop():
     with _sandbox() as d:
         sess = REAL_SESSION(_git_repo(d, "proj"), for_build=True)
@@ -815,11 +876,8 @@ def t27e_a_build_session_that_never_opened_has_nothing_to_stop():
 
 
 def t28_pid_0_pid_1_this_process_and_a_dead_pid_are_never_signalled():
-    if not LINUX:
-        print("SKIP t28: needs Linux /proc")
-        return
-    done = subprocess.Popen(["/bin/sh", "-c", "exit 0"])
-    done.wait(5)
+    done = subprocess.Popen([PYTHON, "-c", "pass"])
+    done.wait(20)
     me = os.getpid()
     listing = [(0, 1), (1, server._proc_start(1) or 1), (me, server._proc_start(me)),
                (done.pid, 12345), (-1, 1), ("7", 1), (me,), None]
@@ -1936,9 +1994,9 @@ def buc_doctor_warns_about_an_older_clew_and_names_the_version():
     warning line with the upgrade command, the tested one none; no clew is today's one
     line, byte for byte."""
     with _sandbox() as d:
-        with _clew_mcp(installed_clew(d, "1.3.0")):
+        with _clew_mcp(installed_clew_here(d, "1.3.0")):
             old = server._doctor_clew_lines()
-        with _clew_mcp(installed_clew(d, "2.1.0")):
+        with _clew_mcp(installed_clew_here(d, "2.1.0")):
             new = server._doctor_clew_lines()
         with _clew_mcp(os.path.join(d, "no-clew-mcp")):
             absent = server._doctor_clew_lines()
@@ -1957,9 +2015,9 @@ def buc_clew_build_replies_carry_the_older_clew_warning():
     def body(reply):
         return reply.rsplit("\n[ms:", 1)[0]          # the call's own footer differs per call
     with _sandbox() as d, _ledger_in(d):
-        with _clew_mcp(installed_clew(d, "1.3.0")):
+        with _clew_mcp(installed_clew_here(d, "1.3.0")):
             old = body(_tool(target="some/relative"))
-        with _clew_mcp(installed_clew(d, "2.1.0")):
+        with _clew_mcp(installed_clew_here(d, "2.1.0")):
             new = body(_tool(target="some/relative"))
         with _clew_mcp(os.path.join(d, "no-clew-mcp")):
             absent = body(_tool(target="some/relative"))
@@ -2013,6 +2071,7 @@ TESTS = [buc_doctor_warns_about_an_older_clew_and_names_the_version,
          t27a_the_listed_tree_is_stopped_after_the_parent_is_gone,
          t27b_a_reused_pid_is_not_signalled,
          t27c_descendants_of_nothing,
+         t27f_a_sessions_own_child_is_found_by_the_token_in_its_environment,
          t27d_the_tree_is_listed_only_from_a_child_that_is_verifiably_alive,
          t27e_a_build_session_that_never_opened_has_nothing_to_stop,
          t28_pid_0_pid_1_this_process_and_a_dead_pid_are_never_signalled,

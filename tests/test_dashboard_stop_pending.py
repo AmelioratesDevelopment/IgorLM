@@ -33,6 +33,12 @@ unit names it answers for are staged names no real unit has. PATH is checked to 
 igorlm/server.py (`--transport http`) in its own process group, and the routes, the guard,
 dashboard_api and service_control are the real code. RT-07 uses no double at all.
 
+On Windows the units are real and there is no stand-in (tests/unit_fixture.py): the daemon is
+the main process of a real supervisor and the balancer's unit runs a stand-in that only sleeps.
+A stop that is queued there really ends the daemon, so RTM-01 reads (rtm01w): pending is False
+before; True in the answer that follows the 202; True in EVERY answer the daemon still gives
+until the stop ends it; and then both units were asked for one stop and are down.
+
 HERMETIC: balancer_stage.stage() points HOME and the config files into a throwaway directory;
 LM Studio, the balancer and the vision port are closed ports; no `lms` exists and
 IGORLM_LMSTUDIO_HOME is an empty staged directory, so Quit finds no LM Studio; each daemon runs
@@ -59,12 +65,16 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
+import bench_fixture as fx  # noqa: E402
 
 FILES = st.stage("igorlm-stop-pending-")
 FILES.write_toml(st.toml_engine("local", st.closed_url(), "test-local-model"))
 _NOWHERE = os.path.join(tempfile.gettempdir(), "no-such-dir-igorlm-stop-pending")
-DAEMON_UNIT = "igorlm-test-stop-pending.service"
-BALANCER_UNIT = "igorlm-test-stop-pending-balancer.service"
+import unit_fixture as uf  # noqa: E402  (after stage(): the units are made in the staged home)
+
+UNITS = uf.Units("pending") if uf.TASKS else None  # Windows: real units of this suite's own
+DAEMON_UNIT = UNITS.daemon_unit if UNITS else "igorlm-test-stop-pending.service"
+BALANCER_UNIT = UNITS.balancer_unit if UNITS else "igorlm-test-stop-pending-balancer.service"
 LIVE_PORTS = range(1234, 1238)
 START_WAIT_S = 60
 EXIT_WAIT_S = 15
@@ -247,6 +257,10 @@ def stop_all():
         end(p)
     for d in (FAKE_DIR, os.environ["IGORLM_LMSTUDIO_HOME"]):
         shutil.rmtree(d, ignore_errors=True)
+    global UNITS
+    if UNITS:
+        UNITS, units = None, UNITS
+        units.close()
 
 
 atexit.register(stop_all)
@@ -260,6 +274,8 @@ def wait_for_stops(n):
 
 
 def _assert_pending_from_the_click_until_the_process_dies(path):
+    if not uf.SYSTEMD:
+        raise fx.Skip(uf.NOT_SYSTEMD)
     install_fake()
     p = start_daemon()
     try:
@@ -325,11 +341,68 @@ def rtm01_stop_everything_is_pending_over_http_until_the_process_dies():
     _assert_pending_from_the_click_until_the_process_dies(STOP_ALL_PATH)
 
 
+# ---- RTM-01 on real units (Windows) -----------------------------------------------------------
+def _answering():
+    deadline = time.monotonic() + START_WAIT_S
+    while time.monotonic() < deadline:
+        assert UNITS.active(DAEMON_UNIT), f"the staged daemon ended:\n{UNITS.log(DAEMON_UNIT)}"
+        try:
+            if request("GET", "/settings/api/home")[0] == 200:
+                return
+        except OSError:
+            pass
+        time.sleep(0.2)
+    raise AssertionError(f"the staged daemon did not answer within {START_WAIT_S} s")
+
+
+def _assert_pending_from_the_click_until_the_units_stop(path):
+    if not uf.TASKS:
+        raise fx.Skip(uf.NOT_HERE)
+    UNITS.sleeper(BALANCER_UNIT)
+    daemon = UNITS.daemon(PORT)
+    try:
+        _answering()
+        before = power_stop()
+        assert before["pending"] is False and before["available"] is True, before
+        status, body = request("POST", path, tok=token(), body=b"{}")
+        assert status == 202, (path, status, body[:300])
+        after = power_stop()
+        assert after["pending"] is True, (path, after)
+        assert after["available"] is False and "stopping" in after["reason"], (path, after)
+        answers, deadline = 1, time.monotonic() + EXIT_WAIT_S
+        while time.monotonic() < deadline:   # until the queued stop has ended the daemon
+            try:
+                seen = power_stop()
+            except (OSError, http.client.HTTPException):
+                break
+            assert seen["pending"] is True, (path, answers, seen)
+            answers += 1
+        assert UNITS.down(BALANCER_UNIT, DAEMON_UNIT, seconds=EXIT_WAIT_S), \
+            (path, UNITS.notes(BALANCER_UNIT), UNITS.notes(DAEMON_UNIT))
+        assert UNITS.asked(BALANCER_UNIT) == ["stop"] == UNITS.asked(DAEMON_UNIT), \
+            (path, UNITS.notes(BALANCER_UNIT), UNITS.notes(DAEMON_UNIT))
+        assert UNITS.gone(daemon), "the stop ended the daemon"
+        print(f"  {path}: {answers} answers between the 202 and the daemon's end, "
+              "each with pending true")
+    finally:
+        UNITS.stop()
+
+
+def rtm01w_stop_is_pending_over_http_until_the_units_stop():
+    _assert_pending_from_the_click_until_the_units_stop(STOP_PATH)
+
+
+def rtm01w_stop_everything_is_pending_over_http_until_the_units_stop():
+    _assert_pending_from_the_click_until_the_units_stop(STOP_ALL_PATH)
+
+
 TESTS = [rt07_stop_block_says_pending_only_for_a_pending_stop,
          rt07_a_failed_stop_reads_not_pending_with_its_error,
          rt07_stop_block_keeps_the_unmanaged_and_update_reasons,
          rtm01_stop_is_pending_over_http_until_the_process_dies,
-         rtm01_stop_everything_is_pending_over_http_until_the_process_dies]
+         rtm01_stop_everything_is_pending_over_http_until_the_process_dies,
+         rtm01w_stop_is_pending_over_http_until_the_units_stop,
+         rtm01w_stop_everything_is_pending_over_http_until_the_units_stop]
 
 if __name__ == "__main__":
-    st.run(TESTS, cleanup=(stop_all,))
+    fx.run(TESTS, cleanup=(stop_all,))

@@ -25,10 +25,13 @@ restart (feature_lmstudio_management Phase 2, Tasks 2.2-2.4; FR-14, FR-15, FR-16
                             run the step, release the hold, launch through the healer, kick the
                             healer's load of the approved profile, verify
   long verbs                in a Launcher, bounded (NFR-4, D-M9): TransientLauncher runs them in
-                            a transient systemd user unit through service_control (it survives a
-                            daemon restart, as update_job does), LocalLauncher in a process
-                            group elsewhere. Both wrap the argv so the log's last line records
-                            its exit code, and the job reads its outcome from there
+                            a transient unit of the service manager through service_control (a
+                            systemd user unit on Linux, a supervised run on Windows; it
+                            survives a daemon restart, as update_job does), LocalLauncher in a
+                            process tree of the daemon's own where there is no service manager.
+                            Both wrap the argv (igorlm/marked_run.py, no shell) so the log's
+                            last line records its exit code, and the job reads its outcome
+                            from there
   resume()                  at daemon start: waiting-idle resumes, a long verb is re-attached
                             to by its handle, a quick step that died with the daemon is
                             interrupted, and a restart sequence is finished from the record
@@ -48,16 +51,15 @@ the hold and the sequence, wired in server.py and resumed at daemon start. Stdli
 from __future__ import annotations
 
 import contextlib
-import fcntl
 import json
 import math
 import os
 import re
 import secrets
 import shlex
-import signal
 import stat
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -65,8 +67,12 @@ from typing import Any, NamedTuple, Protocol
 
 from igorlm import lmstudio_busy
 from igorlm import lms_variants
+from igorlm import marked_run
 from igorlm import service_control
 from igorlm import statefile
+from igorlm.hostos import files as hostfiles
+from igorlm.hostos import locks
+from igorlm.hostos import procs as hostprocs
 
 WAITING_IDLE, HOLDING, RUNNING = "waiting-idle", "holding", "running"
 RESTARTING, RELOADING, VERIFYING = "restarting", "reloading", "verifying"
@@ -89,7 +95,7 @@ QUICK_TIMEOUT_S = 120.0      # quick verbs, as server._lms's default
 KILL_GRACE_S = 2.0
 LOG_TAIL_BYTES = 4096
 UNIT_PREFIX = "igorlm-lmstudio-job-"
-EXIT_MARK = "igorlm-exit:"
+EXIT_MARK = marked_run.MARK      # "igorlm-exit:", the last line of a long verb's log
 _EXIT_RE = re.compile(rf"^{EXIT_MARK} (-?\d+)$", re.M)
 _ELEVATORS = frozenset({"sudo", "pkexec", "doas", "su", "runas", "osascript"})
 VIEW_ONLY = ("view-only: IgorLM does not manage this LM Studio (no engine here uses it), so "
@@ -211,8 +217,7 @@ def _hold_path(state_dir: str, name: str = HOLD_FILE) -> str:
 
 def _read_hold(state_dir: str, name: str = HOLD_FILE) -> dict | None:
     try:
-        with open(_hold_path(state_dir, name), encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(_hold_path(state_dir, name)).decode("utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(doc, dict) or not isinstance(doc.get("until"), (int, float)) or \
@@ -348,8 +353,10 @@ def read_window(state_dir: str) -> Window | None:
     over WINDOW_FILE_MAX bytes, or anything a valid record does not hold (NFR-K12)."""
     path = _hold_path(state_dir, WINDOW_FILE)
     try:
+        if os.path.islink(path):        # where the open itself cannot refuse a link (Windows)
+            return None
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)   # a FIFO never blocks
-                     | getattr(os, "O_NONBLOCK", 0))
+                     | getattr(os, "O_NONBLOCK", 0) | hostfiles.O_BINARY)
     except OSError:
         return None
     with os.fdopen(fd, "rb") as f:
@@ -554,8 +561,9 @@ class Launcher(Protocol):
 
 
 def wrap(argv: Sequence[str]) -> list[str]:
-    """`argv` under a shell that appends its exit code to the log as the last line."""
-    return ["/bin/sh", "-c", f'"$@"; echo "{EXIT_MARK} $?"', "sh", *argv]
+    """`argv` under the wrapper that appends its exit code to the log as the last line
+    (igorlm/marked_run.py, run by this interpreter: no shell, so the same on every system)."""
+    return [sys.executable, os.path.abspath(marked_run.__file__), *argv]
 
 
 def exit_from_log(text: str) -> int | None:
@@ -587,31 +595,33 @@ def _outcome(log_path: str) -> Ended:
     return Ended(True, code == 0, "exit 0" if code == 0 else f"exit {code}")
 
 
-def _kill_group(pgid: int, sig: int) -> bool:
-    """The one place this module signals: a long verb's own process group (NFR-4), which
-    LocalLauncher started with start_new_session, so it holds nothing else. Signal 0 only asks
-    whether any member is left. False once the group is gone."""
-    try:
-        os.killpg(pgid, sig)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+def _kill_group(proc: subprocess.Popen) -> None:
+    """The one place this module stops a process: a long verb's own process tree (NFR-4),
+    which LocalLauncher started with hostprocs.start_tree, so it holds nothing else. The
+    whole tree is asked first where the system can ask (SIGTERM to the group on Linux), and
+    whoever is left KILL_GRACE_S later (one that ignores it) is ended; the leader is reaped
+    (hostprocs.end_tree: Windows cannot ask a tree with no window, and ends it at once)."""
+    hostprocs.end_tree(proc, KILL_GRACE_S)
+
+
+# Every local verb this process started and has not seen end, by handle (the leader's pid).
+# One table for every LocalLauncher of the process: a handle is "ours" exactly while this
+# process holds its Popen, whichever launcher object is asked.
+_LOCAL_VERBS: dict[str, subprocess.Popen] = {}
 
 
 class LocalLauncher:
-    """A long verb in its own process group (a daemon child): where systemd is not available,
-    and in tests. A daemon restart ends it with the daemon (D-M9 b)."""
+    """A long verb in its own process tree (a daemon child): where no service manager is
+    available, and in tests. A daemon restart ends it with the daemon (D-M9 b)."""
 
     def __init__(self) -> None:
-        self._procs: dict[str, subprocess.Popen] = {}
+        self._procs = _LOCAL_VERBS
 
     def start(self, argv: Sequence[str], log_path: str, limit_s: float) -> Launched:
         try:
             with open(log_path, "ab") as log:
-                proc = subprocess.Popen(wrap(argv), stdin=subprocess.DEVNULL, stdout=log,
-                                        stderr=subprocess.STDOUT, start_new_session=True)
+                proc = hostprocs.start_tree(wrap(argv), stdin=subprocess.DEVNULL, stdout=log,
+                                            stderr=subprocess.STDOUT)
         except OSError as e:
             return Launched(False, "", f"could not start {argv[0]}: {e}")
         self._procs[str(proc.pid)] = proc
@@ -619,22 +629,10 @@ class LocalLauncher:
 
     def _alive(self, handle: str) -> bool:
         """The verb's leader still runs (reaped when it ended). A handle this process did not
-        start, or no longer has as a child, reads as ended: a daemon restart ends a local verb
+        start, or has already seen end, reads as ended: a daemon restart ends a local verb
         (D-M9 b), and a bare pid may have been reused by another process."""
         proc = self._procs.get(handle)
-        if proc is not None:
-            return proc.poll() is None
-        try:
-            done, _status = os.waitpid(int(handle), os.WNOHANG)
-        except ChildProcessError:
-            return False
-        return done == 0
-
-    def _group_alive(self, handle: str) -> bool:
-        """Any member of the verb's process group is left (the leader is reaped first, so a
-        zombie leader does not count)."""
-        self._alive(handle)
-        return _kill_group(int(handle), 0)
+        return proc is not None and proc.poll() is None
 
     def status(self, handle: str, log_path: str) -> Ended:
         if not handle.isdigit():
@@ -645,37 +643,29 @@ class LocalLauncher:
         return _outcome(log_path)
 
     def stop(self, handle: str) -> None:
-        """SIGTERM to the whole process group, then SIGKILL after KILL_GRACE_S if any member
-        is left (one that ignores SIGTERM too); the leader is reaped. A handle this process
-        did not start is never signalled (its pid may belong to someone else now)."""
-        if not handle.isdigit() or (handle not in self._procs and not self._alive(handle)):
-            return
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            _kill_group(int(handle), sig)
-            deadline = time.monotonic() + KILL_GRACE_S
-            while time.monotonic() < deadline and self._group_alive(handle):
-                time.sleep(0.05)
-            if not self._group_alive(handle):
-                break
+        """Stop the verb's whole process tree (_kill_group: asked first, then ended; the
+        leader is reaped). A handle this process did not start is never signalled (its pid
+        may belong to someone else now)."""
         proc = self._procs.pop(handle, None)
         if proc is not None:
-            with contextlib.suppress(subprocess.TimeoutExpired):
-                proc.wait(KILL_GRACE_S)
+            _kill_group(proc)
 
 
 class TransientLauncher:
-    """A long verb in a transient systemd user unit (service_control.run_transient), outside
-    the daemon's cgroup, so an IgorLM restart or update never reaches it (D-M9 a). systemd ends
-    it at RuntimeMaxSec; the job stops it at its own bound too."""
+    """A long verb in a transient unit of the service manager (service_control.run_transient:
+    a systemd user unit on Linux, a supervised run on Windows), outside the daemon's cgroup
+    (its Job Object), so an IgorLM restart or update never reaches it (D-M9 a). The manager
+    ends it at RuntimeMaxSec; the job stops it at its own bound too."""
 
     STATUS_ERRORS_MAX = 5           # consecutive unreadable statuses before it is given up
 
-    def __init__(self, platform: str | None = None) -> None:
+    def __init__(self, platform: str | None = None, unit_prefix: str = UNIT_PREFIX) -> None:
         self._platform = platform
+        self._prefix = unit_prefix          # a test names its throwaway units apart
         self._errors: dict[str, int] = {}
 
     def start(self, argv: Sequence[str], log_path: str, limit_s: float) -> Launched:
-        unit = UNIT_PREFIX + time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2)
+        unit = self._prefix + time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(2)
         out = service_control.run_transient(
             unit, wrap(argv), log_path=log_path, description="IgorLM LM Studio job",
             properties=(f"RuntimeMaxSec={int(limit_s)}",), platform=self._platform)
@@ -695,8 +685,8 @@ class TransientLauncher:
             return Ended(False, False, "running")
         ended = _outcome(log_path)
         if ended.detail == NO_EXIT_CODE:
-            return Ended(True, False, "it ended without recording an exit code (systemd may "
-                                      "have stopped it at its time limit)")
+            return Ended(True, False, "it ended without recording an exit code (its service "
+                                      "manager may have stopped it at its time limit)")
         return ended
 
     def stop(self, handle: str) -> None:
@@ -1142,7 +1132,7 @@ class Runner:
             raise Refused(f"the state directory is not writable: {folder} "
                           f"({e.strerror or e})") from e
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locks.acquire(fd)
         except OSError:
             os.close(fd)
             return None
@@ -1566,8 +1556,7 @@ class Runner:
 def read_record(state_dir: str) -> dict | None:
     """The persisted job (schema 1), or None when there is none or the file is unreadable."""
     try:
-        with open(os.path.join(state_dir, JOB_FILE), encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(os.path.join(state_dir, JOB_FILE)).decode("utf-8"))
     except (OSError, ValueError):
         return None
     job = doc.get("job") if isinstance(doc, dict) and doc.get("schema") == SCHEMA else None

@@ -259,7 +259,13 @@ def m3_the_panel_joins_s12_the_profiles_and_the_runtimes_card_on_one_inventory()
     is gone, while 2.80.1 is installed. host() carries selected_installed False, S12 fails
     naming it, the profile rows were resolved with the same fact, and the Runtimes card lists
     the tested runtime as not installed. This test machine's GPU is not known, so no approved
-    profile applies and S16 is n/a; S12/S16 agreement with a GPU is IT-4 in test_setup_check."""
+    profile applies and S16 is n/a; S12/S16 agreement with a GPU is IT-4 in test_setup_check.
+
+    "The tested runtime" is the record set S12 itself compares with
+    (model_profiles.runtime_judgement over the Panel's host facts): the pass records that
+    apply to this machine. The catalog's records were measured on Linux, so there it is
+    2.31.2 by name; on a system no record was measured on (EC-6, "untested here") the same
+    join gives the card nothing to list."""
     home = os.environ["IGORLM_LMSTUDIO_HOME"]
     rt = "llama.cpp-linux-x86_64-nvidia-cuda12-avx2"
     os.makedirs(os.path.join(home, "extensions", "backends", f"{rt}-2.80.1"), exist_ok=True)
@@ -281,7 +287,12 @@ def m3_the_panel_joins_s12_the_profiles_and_the_runtimes_card_on_one_inventory()
         assert s16.status == "n/a", s16
         card = panel.state()["manage"]["runtimes"]
         assert card["selected"]["installed"] is False, card["selected"]
-        assert card["tested_missing"] == [f"{rt} 2.31.2"], card
+        chat = cp.machine_chat(catalog.load()[0], facts["machine"])
+        tested = mp.runtime_judgement(chat, panel.host())["tested"]
+        assert f"{rt} 2.80.1" not in tested, "the one installed runtime is not a tested one"
+        assert card["tested_missing"] == tested, (card, tested)
+        if facts["machine"]["os"] == "linux":       # where the pass records were measured
+            assert tested == [f"{rt} 2.31.2"], tested
     finally:
         os.unlink(prefs)
         os.rmdir(folder)

@@ -55,7 +55,7 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_fixture as fx  # noqa: E402
 from release_fixture import (CONFIG, LOCK, REQS, ROOT, MinisignKey, git,  # noqa: E402
-                             make_repo, write_files)
+                             git_symlink, make_repo, write_files)
 
 sys.path.insert(0, ROOT)
 from igorlm.release import manifest  # noqa: E402
@@ -138,6 +138,35 @@ def t5_the_same_tag_builds_byte_identical_zips():
             assert z.read("igorlm-0.9.4/igorlm/app.py") == b"print('hi')\n", "read the work tree"
 
 
+def t5_the_zip_does_not_depend_on_the_maintainers_line_end_setting():
+    """The same tag builds the same bytes whatever the maintainer's own git says about line
+    ends: core.autocrlf=true (Git for Windows' usual setting, and legal on Linux) makes
+    `git archive` hand out "\\r\\n", which would ship a `#!` script that does not start. The
+    setting is given the way a user has it, in a global config file, for the builder's own
+    git calls."""
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = make_repo(tmp, MinisignKey())
+        config = os.path.join(tmp, "gitconfig")
+        shas = {}
+        saved = os.environ.get("GIT_CONFIG_GLOBAL")
+        try:
+            for setting in ("false", "true", "input"):
+                with open(config, "w", encoding="utf-8", newline="\n") as f:
+                    f.write(f"[core]\n\tautocrlf = {setting}\n")
+                os.environ["GIT_CONFIG_GLOBAL"] = config
+                res = build(repo, os.path.join(tmp, "dist-" + setting))
+                shas[setting] = res.sha256
+                with zipfile.ZipFile(res.zip_path) as z:
+                    assert z.read("igorlm-0.9.4/install.sh") == b"#!/bin/sh\necho install\n", \
+                        (setting, z.read("igorlm-0.9.4/install.sh"))
+        finally:
+            if saved is None:
+                del os.environ["GIT_CONFIG_GLOBAL"]
+            else:
+                os.environ["GIT_CONFIG_GLOBAL"] = saved
+        assert len(set(shas.values())) == 1, shas
+
+
 def t6_the_real_head_archive_holds_the_runtime_data():
     with open(os.path.join(ROOT, "tools", "release", "include.txt"), encoding="utf-8") as f:
         allow = archive.parse_allowlist(f.read())
@@ -191,7 +220,7 @@ def ec1_build_refuses_unclassified_paths_symlinks_and_no_channel_url():
         refused(lambda: build(repo, os.path.join(tmp, "dist")), "newdir", "include.txt")
     with tempfile.TemporaryDirectory() as tmp:
         repo = make_repo(tmp, MinisignKey(), tag=None)
-        os.symlink("app.py", os.path.join(repo, "igorlm", "alias.py"))
+        git_symlink(repo, "igorlm/alias.py", "app.py")
         git(repo, "add", "-A")
         git(repo, "commit", "-qm", "symlink")
         git(repo, "tag", "v0.9.4")
@@ -679,8 +708,9 @@ def t37_check_public_refuses_odd_member_names_and_broken_zips():
     offset."""
     with tempfile.TemporaryDirectory() as tmp:
         repo, res = _signed_public(tmp)
-        good = zipfile.ZipFile(res.zip_path)
-        members = [(i.filename, good.read(i)) for i in good.infolist() if not i.is_dir()]
+        with zipfile.ZipFile(res.zip_path) as good:      # closed: Windows deletes no open file
+            members = [(i.filename, good.read(i)) for i in good.infolist() if not i.is_dir()]
+            info = good.getinfo(DAMAGED_MEMBER)
         lan = "192." + "168.4.2"
         cases = {
             "duplicate": [(PREFIX + "README.md", f"{lan}\n".encode())] + members,
@@ -696,7 +726,6 @@ def t37_check_public_refuses_odd_member_names_and_broken_zips():
             code, out = _cli("check-public", path, "--repo", repo)
             assert code == 1 and "refused" in out and "Traceback" not in out, (label, out)
         data = _bytes(res.zip_path)
-        info = good.getinfo(DAMAGED_MEMBER)
         broken = {"corrupt-deflate-stream": _with_a_corrupt_stream(data, info),
                   "bad-header-signature": _with_a_bad_header_signature(data, info)}
         for label, damaged in broken.items():
@@ -832,6 +861,7 @@ if __name__ == "__main__":
             t33_the_tracked_lock_covers_requirements_and_pins_cryptography,
             t33_build_accepts_the_real_tree, t33_lock_command_is_the_one_uv_compile,
             t4_the_manifest_describes_the_archive, t5_the_same_tag_builds_byte_identical_zips,
+            t5_the_zip_does_not_depend_on_the_maintainers_line_end_setting,
             t6_the_real_head_archive_holds_the_runtime_data, ec1_build_refuses_a_dirty_tree,
             ec1_build_refuses_a_missing_tag_and_a_version_mismatch, ec1_build_refuses_a_stale_lock,
             ec1_build_refuses_unclassified_paths_symlinks_and_no_channel_url,

@@ -88,15 +88,30 @@ _url_ok stub, the fake clock, the captured log, TM-K1's launcher recorder, TM-K1
 RestReader) and no other. RT-B1..RT-B4 use no double: the real Writer over temp files, and
 for RT-B3 the server's _KEEPER_LEASE set to that real Writer, as _start_keeper sets it.
 
+THE WINDOWS PORT. The suite runs on both systems; what a guarantee rests on differs, and each
+test says which. Identities come from the host layer (ME: a uid on Linux, a SID on Windows).
+The lease files' rules are staged with what each system has: a symbolic link (where this user
+may make one), a FIFO on Linux and a named pipe on Windows (multiprocessing's own listener),
+an identity of no account, a file of the operating system's own for "the administrator's
+file", and a directory that refuses new files (mode 0555 on Linux; on Windows a deny rule
+that the system's own icacls adds and removes). T-K34's Linux paths are asserted unchanged
+on Linux and the Windows location beside them; modes are asserted where modes are what
+protects a file, and on Windows the inherited access list is
+(t_port_who_may_write_the_lease, t_port_whose_file_an_ack_may_be). Real paths in a TOML
+table are written as literal strings. No double is added here; the staging's "this host has
+units" stand-in is test_lmstudio_owner.py's, described there.
+
 Run: .venv/bin/python tests/test_keeper_lease.py (from the repo root)
 """
 import ast
+import contextlib
 import functools
 import inspect
 import json
 import os
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -111,12 +126,17 @@ from igorlm import keeper as kp  # noqa: E402
 from igorlm import lmstudio_jobs  # noqa: E402
 from igorlm import lmstudio_owner as lo  # noqa: E402
 from igorlm import server  # noqa: E402
+from igorlm.hostos import WINDOWS  # noqa: E402
+from igorlm.hostos import files as hostfiles  # noqa: E402
+from igorlm.hostos import paths as hostpaths  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
 try:
     from igorlm import keeper_lease as kl  # noqa: E402
 except ImportError:                  # red phase: the module does not exist yet
     kl = None
 
 ot = tk.ot
+ME = hostprocs.me()                  # this user's identity: a uid on Linux, a SID on Windows
 NOW = tk.NOW
 IDENT = "kept-chat"
 TIMER = "system:lmstudio-health.timer"
@@ -125,6 +145,44 @@ CLAIM = "9f2c4e7a1b3d5f60"
 HEX16 = re.compile(r"[0-9a-f]{16}")
 RECORD_COPIES = ("keeper_pid", "keeper_started", "keeper_start_ticks", "tick", "verdict", "rule",
                  "unit", "first_by", "error", "error_at")
+
+
+def _text(who):
+    """An identity in words, or "-" when there is none."""
+    return "-" if who is None else hostpaths.owner_text(who)
+
+
+def _resolved(path):
+    """How `path` resolves, in few characters: "same", or the front of the resolved path up
+    to where it meets the one given again, then "..." (a short name or a junction changes
+    the front: `D:\\TEMPOR~1\\x\\y` -> `D:\\temporary\\...`)."""
+    real = os.path.realpath(path)
+    if os.path.normcase(real) == os.path.normcase(path):
+        return "same"
+    given, got = path.split(os.sep), real.split(os.sep)
+    while len(given) > 1 and len(got) > 1 and \
+            os.path.normcase(given[-1]) == os.path.normcase(got[-1]):
+        given.pop()
+        got.pop()
+    return os.sep.join(got + ["..."]) if len(got) < len(real.split(os.sep)) else real
+
+
+def _owner_facts(path, asked=None):
+    """The facts keeper_lease's ownership rule decides on for `path`, as ONE compact line
+    (about 160 characters): the owner in words, whether it is the administrator, this user,
+    who else asked, and the path as given and as resolved."""
+    owner = hostpaths.owner(path)
+    other = "" if asked is None or asked == ME else " asked=another"
+    return (f"facts: owner={_text(owner)} admin={hostpaths.administrator(owner)} "
+            f"me={_text(ME)}{other} path={path} real={_resolved(path)}")
+
+
+def check(ok, message, facts):
+    """Assert `ok`. A failure's message ENDS with one line of the facts the rule decided on
+    (`facts`, or what it returns when it is callable): the hosted runs show only the first
+    and the last line of a failing case."""
+    if not ok:
+        raise AssertionError(f"{message}\n{facts() if callable(facts) else facts}")
 
 
 def lease_cfg(**kw):
@@ -312,15 +370,53 @@ def t_k42_claiming_times_out_and_is_retried():
 
 # ---- T-K34 / EC-K12 / EC-K13: where, and the directory rule --------------------------------------
 def t_k34_lease_path():
+    """Where the lease lives. The configured file wins and an absolute XDG_RUNTIME_DIR is
+    used on both systems; without one the lease lies under the user's runtime directory as
+    the system has it: /run/user/<uid> on Linux (the first block, unchanged), .local\\state
+    under the user profile on Windows, which is IgorLM's state directory there."""
     assert kl.lease_path(lease_cfg(file="/srv/x/lease.json"), {"XDG_RUNTIME_DIR": "/r"},
                          1000) == "/srv/x/lease.json", "the configured file wins"
-    assert kl.lease_path(lease_cfg(), {"XDG_RUNTIME_DIR": "/run/user/77"}, 1000) == \
-        "/run/user/77/igorlm/keeper-lease.json"
-    assert kl.lease_path(lease_cfg(), {}, 1000) == "/run/user/1000/igorlm/keeper-lease.json"
-    assert kl.lease_path(lease_cfg(), {"XDG_RUNTIME_DIR": ""}, 5) == \
-        "/run/user/5/igorlm/keeper-lease.json", "empty: unset"
-    assert kl.lease_path(lease_cfg(), {"XDG_RUNTIME_DIR": "rel/dir"}, 5) == \
-        "/run/user/5/igorlm/keeper-lease.json", "relative: invalid, so unset"
+    if not WINDOWS:
+        assert kl.lease_path(lease_cfg(), {"XDG_RUNTIME_DIR": "/run/user/77"}, 1000) == \
+            "/run/user/77/igorlm/keeper-lease.json"
+        assert kl.lease_path(lease_cfg(), {}, 1000) == "/run/user/1000/igorlm/keeper-lease.json"
+        assert kl.lease_path(lease_cfg(), {"XDG_RUNTIME_DIR": ""}, 5) == \
+            "/run/user/5/igorlm/keeper-lease.json", "empty: unset"
+        assert kl.lease_path(lease_cfg(), {"XDG_RUNTIME_DIR": "rel/dir"}, 5) == \
+            "/run/user/5/igorlm/keeper-lease.json", "relative: invalid, so unset"
+    else:
+        profile = {"USERPROFILE": "D:\\profiles\\someone"}
+        default = "D:\\profiles\\someone\\.local\\state\\igorlm\\keeper-lease.json"
+        assert kl.lease_path(lease_cfg(), {"XDG_RUNTIME_DIR": "D:\\rt", **profile}, ME) == \
+            "D:\\rt\\igorlm\\keeper-lease.json"
+        assert kl.lease_path(lease_cfg(), profile, ME) == default
+        assert kl.lease_path(lease_cfg(), {"XDG_RUNTIME_DIR": "", **profile}, ME) == default, \
+            "empty: unset"
+        assert kl.lease_path(lease_cfg(), {"XDG_RUNTIME_DIR": "rel\\dir", **profile}, ME) == \
+            default, "relative: invalid, so unset"
+        # A path with no drive (or a drive and no root) depends on where the daemon stands:
+        # never absolute, whatever this Python's own isabs says (3.11 and 3.12 call the
+        # first two absolute, 3.13 does not): hostpaths.absolute is the one rule.
+        for loose in ("/run/user/77", "\\rt", "D:rt"):
+            got = kl.lease_path(lease_cfg(), {"XDG_RUNTIME_DIR": loose, **profile}, ME)
+            check(got == default, f"{loose!r} is not an absolute path here",
+                  f"facts: python={sys.version_info[0]}.{sys.version_info[1]} given={loose!r} "
+                  f"absolute={hostpaths.absolute(loose)} isabs={os.path.isabs(loose)} "
+                  f"got={got}")
+        assert "S-1-" not in default, "the identity is no part of the path there"
+    # the same rule on both: an absolute runtime directory of this system, then igorlm/
+    with tempfile.TemporaryDirectory() as runtime:
+        assert kl.lease_path(lease_cfg(), {"XDG_RUNTIME_DIR": runtime}, ME) == \
+            os.path.join(runtime, "igorlm", "keeper-lease.json")
+    # the server's own default (this process's environment) is under the staged home, in the
+    # directory the keeper's state file is in on Windows, and never under the real profile
+    here = kl.lease_path(lease_cfg(), {k: v for k, v in os.environ.items()
+                                       if k != "XDG_RUNTIME_DIR"}, ME)
+    assert here == os.path.join(hostpaths.runtime_dir(ME, os.environ), "igorlm",
+                                "keeper-lease.json"), here
+    if WINDOWS:
+        assert os.path.dirname(here) == os.path.expanduser(os.path.join(
+            "~", ".local", "state", "igorlm")), here
 
 
 def t_k34_the_igorlm_dir_is_made_but_never_a_missing_parent():
@@ -338,7 +434,10 @@ def t_k34_the_igorlm_dir_is_made_but_never_a_missing_parent():
         os.mkdir(runtime, 0o700)
         assert w.at(kp.LEASE_TICK, record(), target(), NOW + 120) is True
         mode = stat.S_IMODE(os.stat(os.path.join(runtime, "igorlm")).st_mode)
-        assert mode == 0o755, oct(mode)
+        # where mode bits are what protects a file (Linux); Windows has none: the directory
+        # inherits the access list of the one above, which t_port_who_may_write_the_lease
+        # pins there
+        assert mode == 0o755 or not hostfiles.MODES_ENFORCED, oct(mode)
         assert w.wrote_ok and w.error == "", w.error
         assert len(journal) == 2 and "written again" in journal[1], journal
         # a configured file in a directory that does not exist: an error, nothing created
@@ -348,19 +447,37 @@ def t_k34_the_igorlm_dir_is_made_but_never_a_missing_parent():
         assert not os.path.exists(os.path.join(tmp, "absent"))
 
 
+@contextlib.contextmanager
+def _no_new_files(d):
+    """The directory `d` refuses new files for the block (fault injection through the real
+    filesystem, no double). Linux: mode 0555. Windows has no mode bits: the system's own
+    icacls adds an access rule that denies this user "add file" on `d`, and removes it."""
+    if not WINDOWS:
+        os.chmod(d, 0o555)
+        try:
+            yield
+        finally:
+            os.chmod(d, 0o755)
+        return
+    rule = [f"*{ME}:(WD)"]
+    subprocess.run(["icacls", d, "/deny", *rule], check=True, capture_output=True)
+    try:
+        yield
+    finally:
+        subprocess.run(["icacls", d, "/remove:d", f"*{ME}"], check=True, capture_output=True)
+
+
 def t_ec_k13_an_unwritable_directory_is_a_surfaced_error():
     with tempfile.TemporaryDirectory() as tmp:
         d = os.path.join(tmp, "igorlm")
-        os.mkdir(d, 0o555)
-        try:
+        os.mkdir(d)
+        with _no_new_files(d):
             journal = []
             w = kl.Writer(lease_cfg(), os.path.join(d, kl.FILE_NAME), journal.append)
             assert w.at(kp.LEASE_START, record(), target(), NOW) is False
             assert not w.wrote_ok and w.error, w.error
             assert len(journal) == 1 and "Permission denied" in journal[0], journal
             assert os.listdir(d) == [], "no fallback location, no temp file"
-        finally:
-            os.chmod(d, 0o755)
 
 
 # ---- T-K33: publish() ----------------------------------------------------------------------------
@@ -372,7 +489,7 @@ def t_k33_publish_is_atomic_0644_bounded():
         doc = kl.lease_doc(rec, state_of(rec=rec), claim(), kl.Publish(kp.LEASE_TICK, NOW, MODELS))
         assert len(doc["reason"]) == kl.REASON_MAX == 200, len(doc["reason"])
         kl.publish(path, doc)
-        assert stat.S_IMODE(os.stat(path).st_mode) == 0o644
+        assert stat.S_IMODE(os.stat(path).st_mode) == 0o644 or not hostfiles.MODES_ENFORCED
         assert os.listdir(os.path.dirname(path)) == [kl.FILE_NAME], "no temp file left behind"
         assert os.path.getsize(path) <= kl.DOC_MAX == 4096
         with open(path) as f:
@@ -556,12 +673,14 @@ def t_k46_startup_release():
 # ---- T-K35 (lease part): the [lmstudio.lease] sub-table -----------------------------------------
 def t_k35_the_lease_sub_table():
     base = {"owner": "system:lmstudio.service", "conflicting_units": [TIMER, OTHER]}
-    good = {"ack_file": "/run/lmstudio-keeper-ack.json", "partners": [TIMER]}
+    # absolute paths of this system (ot.host_abs: the literal POSIX path on Linux)
+    ack, srv = ot.host_abs("/run/lmstudio-keeper-ack.json"), ot.host_abs("/srv/lease.json")
+    good = {"ack_file": ack, "partners": [TIMER]}
     c = lo.parse({**base, "lease": good})
     assert not c.problems and c.lease == lo.LeaseConfig(
-        ack_file="/run/lmstudio-keeper-ack.json", partners=(TIMER,), file="", ack_ttl_s=300), c
-    c = lo.parse({**base, "lease": {**good, "file": "/srv/lease.json", "ack_ttl_s": 60}})
-    assert c.lease.file == "/srv/lease.json" and c.lease.ack_ttl_s == 60, c
+        ack_file=ack, partners=(TIMER,), file="", ack_ttl_s=300), c
+    c = lo.parse({**base, "lease": {**good, "file": srv, "ack_ttl_s": 60}})
+    assert c.lease.file == srv and c.lease.ack_ttl_s == 60, c
     assert lo.parse({**base, "lease": {**good, "ack_ttl_s": 1800}}).lease.ack_ttl_s == 1800
     bad = {"partner not in conflicting_units": {**good, "partners": [OTHER, "user:x.timer"]},
            "relative ack_file": {**good, "ack_file": "ack.json"},
@@ -570,7 +689,7 @@ def t_k35_the_lease_sub_table():
            "ack_ttl_s true": {**good, "ack_ttl_s": True},
            "ack_ttl_s float": {**good, "ack_ttl_s": 300.0},
            "no ack_file": {"partners": [TIMER]},
-           "no partners": {"ack_file": "/run/a.json"},
+           "no partners": {"ack_file": ot.host_abs("/run/a.json")},
            "empty partners": {**good, "partners": []},
            "a partner that is no unit ref": {**good, "partners": ["lmstudio-health.timer"]},
            "relative file": {**good, "file": "lease.json"},
@@ -593,7 +712,7 @@ def t_k35_protected_identifiers_and_the_lease_in_one_table():
     """Phase 6's protected_identifiers beside Phase 7's lease: both valid fill both fields;
     either one invalid takes the fail-safe with neither (gate M1 on 3028dbf..e9556ba)."""
     base = {"owner": "system:lmstudio.service", "conflicting_units": [TIMER]}
-    lease = {"ack_file": "/run/lmstudio-keeper-ack.json", "partners": [TIMER]}
+    lease = {"ack_file": ot.host_abs("/run/lmstudio-keeper-ack.json"), "partners": [TIMER]}
     c = lo.parse({**base, "protected_identifiers": ["kept-chat"], "lease": lease})
     assert not c.problems and c.protected_identifiers == ("kept-chat",), c
     assert c.lease == lo.LeaseConfig(ack_file=lease["ack_file"], partners=(TIMER,)), c
@@ -610,7 +729,8 @@ def t_k35_lease_problems_carry_one_table_prefix():
     """Gate L4: a lease problem reads "[lmstudio] lease: ...", never "[lmstudio]
     [lmstudio.lease] ..."."""
     base = {"owner": "system:lmstudio.service", "conflicting_units": [TIMER]}
-    for lease in ({"partners": [TIMER]}, {"ack_file": "/a", "partners": [OTHER]}, "yes"):
+    for lease in ({"partners": [TIMER]}, {"ack_file": ot.host_abs("/a"), "partners": [OTHER]},
+                  "yes"):
         problems = lo.parse({**base, "lease": lease}).problems
         assert problems and all(p.startswith("[lmstudio] lease") for p in problems), problems
         assert not any("[lmstudio] [" in p for p in problems), problems
@@ -627,8 +747,43 @@ def _write_ack(path, doc):
         f.write(doc if isinstance(doc, str) else json.dumps(doc))
 
 
+def _stranger(me):
+    """An identity that is neither this user's nor the administrator's: the next uid on
+    Linux, the SID of no account on Windows."""
+    return me + 1 if isinstance(me, int) else "S-1-5-21-1-2-3-1001"
+
+
+def _symlink(target, link):
+    """Make the symbolic link `link` to `target`. False where this system does not let this
+    user make one (Windows without developer mode: error 1314), so the caller can say that
+    its link case did not run instead of failing for the machine's settings."""
+    try:
+        os.symlink(target, link)
+    except OSError as e:
+        if WINDOWS and getattr(e, "winerror", None) == 1314:
+            return False
+        raise
+    return True
+
+
+@contextlib.contextmanager
+def _never_answers(tmp):
+    """A path at which there is no regular file and a plain open-and-read would wait for
+    ever: a FIFO nobody writes to on Linux; on Windows, which has no FIFO files, a named pipe
+    whose server end never writes (multiprocessing's own listener makes it)."""
+    if not WINDOWS:
+        fifo = os.path.join(tmp, "fifo")
+        os.mkfifo(fifo)
+        yield fifo
+        return
+    from multiprocessing.connection import Listener
+    name = rf"\\.\pipe\igorlm-test-{os.getpid()}-{os.urandom(4).hex()}"
+    with Listener(name, family="AF_PIPE"):
+        yield name
+
+
 def t_k36_read_ack():
-    uid = os.getuid()
+    uid = ME
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "ack.json")
         ack, why = kl.read_ack(path, uid, NOW)
@@ -637,13 +792,30 @@ def t_k36_read_ack():
         ack, why = kl.read_ack(path, uid, NOW)
         assert ack == ACK and why == "", (ack, why)
         link = os.path.join(tmp, "link.json")
-        os.symlink(path, link)
-        assert kl.read_ack(link, uid, NOW)[0] is None, "a symlink to a valid ack is no ack"
-        assert kl.read_ack(path, uid + 1, NOW)[0] is None, "owned by neither root nor the user"
-        fifo = os.path.join(tmp, "fifo")
-        os.mkfifo(fifo)
-        t0 = time.monotonic()
-        assert kl.read_ack(fifo, uid, NOW)[0] is None and time.monotonic() - t0 < 5, "a FIFO"
+        if _symlink(path, link):
+            assert kl.read_ack(link, uid, NOW)[0] is None, "a symlink to a valid ack is no ack"
+        else:
+            print("NOTE t_k36_read_ack: this user may not make symbolic links on this "
+                  "machine, so the link case did not run")
+        # Someone else asks for the file this test wrote. Whose file that is depends on who
+        # runs the test: this user's own, or the administrator's when the test runs as root
+        # or in an elevated Windows session (there a new file belongs to the Administrators
+        # group). The rule is judged on the owner the file really has; both of its halves are
+        # pinned for every owner by t_port_the_ownership_rule_for_every_owner.
+        stranger = _stranger(uid)
+        ack, why = kl.read_ack(path, stranger, NOW)
+        if hostpaths.administrator(hostpaths.owner(path)):
+            check(ack == ACK, "the administrator's file passes whoever asks: " + why,
+                  lambda: _owner_facts(path, stranger))
+        else:
+            check(ack is None and "owned by" in why,
+                  "owned by neither root nor the user: " + why,
+                  lambda: _owner_facts(path, stranger))
+        with _never_answers(tmp) as fifo:
+            t0 = time.monotonic()
+            ack, why = kl.read_ack(fifo, uid, NOW)
+            assert ack is None and time.monotonic() - t0 < 5, "a FIFO"
+            assert "not a regular file" in why, why
         cases = {"5 KiB": json.dumps(dict(ACK, reason="r" * 5000)),
                  "wrong kind": dict(ACK, kind="igorlm-keeper-lease"),
                  "schema 2": dict(ACK, schema=2),
@@ -762,7 +934,8 @@ def t_tick_bound_covers_one_ticks_bounded_reads():
 
 # ---- RT-K7 / wiring ------------------------------------------------------------------------------
 LEASE_TABLE = (f'{ot.SYSTEM_OWNER}\nconflicting_units = ["{TIMER}"]\n\n[lmstudio.lease]\n'
-               f'ack_file = "/run/test-keeper-ack.json"\npartners = ["{TIMER}"]\n')
+               f'ack_file = "{ot.host_abs("/run/test-keeper-ack.json")}"\n'
+               f'partners = ["{TIMER}"]\n')
 
 
 def rt_k7_without_the_sub_table_no_writer_and_no_file():
@@ -870,7 +1043,7 @@ def t_k30_protected_drift_keeps_the_lease_in_charge():
 def t_the_server_builds_the_writer_from_the_config():
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "lease.json")
-        with ot.host(LEASE_TABLE + f'file = "{path}"\n'):
+        with ot.host(LEASE_TABLE + f"file = '{path}'\n"):
             w = server._keeper_lease_writer()
             assert w is not None and w.path == path, w
             now = time.time()
@@ -885,7 +1058,7 @@ def t_k46_wiring_the_boot_release_where_the_keeper_is_not_wanted():
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "lease.json")
         table = LEASE_TABLE.replace(ot.SYSTEM_OWNER, f'{ot.SYSTEM_OWNER}\nkeeper = "off"')
-        with ot.host(table + f'file = "{path}"\n'):
+        with ot.host(table + f"file = '{path}'\n"):
             saved = server._KEEPER.ports
             try:
                 assert server._start_keeper() is False
@@ -909,7 +1082,7 @@ def tm_k12_start_tick_loading_and_stop_publish_in_order():
             tk.keeper_host(ps=[[], [], [tk._row()]], load_block=True,
                            rest=[tk.models_doc([]), tk.models_doc([tk._row()])]) as \
             (base, fake, rec, journal, clock):
-        path = kl.lease_path(lease_cfg(), {"XDG_RUNTIME_DIR": runtime}, os.getuid())
+        path = kl.lease_path(lease_cfg(), {"XDG_RUNTIME_DIR": runtime}, ME)
         driver, w = _wired(base, lease_cfg(), path, journal)
         state_path = os.path.join(server.LEDGER_DIR, kp.STATE_FILE)
         try:
@@ -1262,7 +1435,7 @@ def t_k44_status_lines_carry_the_lease_line():
 def t_file_handshake_for_a_process_without_the_writer():
     """The handshake from the files alone (doctor, setup or bench outside the keeper's
     process): the lease file's claim, fresh (not past expires_at), and the ack."""
-    uid = os.getuid()
+    uid = ME
     with tempfile.TemporaryDirectory() as tmp:
         ack, path = os.path.join(tmp, "ack.json"), os.path.join(tmp, kl.FILE_NAME)
         cfg = lease_cfg(ack_file=ack, file=path)
@@ -1317,11 +1490,12 @@ def t_the_lease_unit_is_bounded_on_the_surfaces():
 # ---- TM-K12, the handshake/REST part (APPROVED 2026-11-30): the TM-K9 doubles, real files ----
 def _handshake_table(tmp, partners=(TIMER,)):
     """A shared host whose conflicting TIMER is a lease partner; the ack and the lease are
-    real files under `tmp`. (table, ack path, lease path)"""
+    real files under `tmp` (written as TOML literal strings: a Windows path's backslashes
+    would be escapes in a basic one). (table, ack path, lease path)"""
     ack, lease = os.path.join(tmp, "ack.json"), os.path.join(tmp, kl.FILE_NAME)
     plist = ", ".join(f'"{p}"' for p in partners)
     table = (f'{ot.SYSTEM_OWNER}\nconflicting_units = ["{TIMER}"]\n\n[lmstudio.lease]\n'
-             f'ack_file = "{ack}"\npartners = [{plist}]\nfile = "{lease}"\n')
+             f"ack_file = '{ack}'\npartners = [{plist}]\nfile = '{lease}'\n")
     return table, ack, lease
 
 
@@ -1330,7 +1504,7 @@ def _server_writer(journal):
     journaling to the test's list."""
     cfg = server._owner.read_config().lease
     assert cfg is not None, "staging: the lease table parses"
-    return kl.Writer(cfg, kl.lease_path(cfg, {}, os.getuid()), journal.append)
+    return kl.Writer(cfg, kl.lease_path(cfg, {}, ME), journal.append)
 
 
 def tm_k12_beside_an_active_partner_nothing_loads_until_a_matching_ack():
@@ -1463,10 +1637,15 @@ def tm_k12_the_retried_load_refreshes_the_loading_lease():
     loads = [{"rc": 1, "out": OOM}, {"rc": 0, "out": "loaded", "block": True}]
     with tempfile.TemporaryDirectory() as runtime, \
             tk.keeper_host(ps=[[vision], [tk._row()]], loads=loads) as (base, fake, rec,
-                                                                        journal, clock):
+                                                                        journal, clock), \
+            contextlib.ExitStack() as cleanup:
         path = os.path.join(runtime, kl.FILE_NAME)
         driver, _w = _wired(base, lease_cfg(), path, journal)
         driver.start()
+        # The started thread checks by itself about a minute later. It is stopped when this
+        # test ends, so that check never runs inside a later test and takes its `lms ps`
+        # answers (it did on Windows, where the suite runs for minutes, not seconds).
+        cleanup.callback(driver.stop)
         loading = kp.loading(kp.read_state(os.path.join(server.LEDGER_DIR, kp.STATE_FILE)),
                              kp.Decision(kp.LOAD, "absent", "load"),
                              tk.facts(target=target()), clock.t)
@@ -1512,7 +1691,7 @@ def t_m1_an_ack_never_revives_a_released_claim():
     files; the retry claims anew, and only an ack naming the new claim is live."""
     conflicting = record(verdict=kp.STAND_DOWN, rule="conflicting", unit=TIMER,
                          detail=f"{TIMER} is active and has not acknowledged the keeper lease")
-    uid = os.getuid()
+    uid = ME
     with tempfile.TemporaryDirectory() as tmp:
         ack, path = os.path.join(tmp, "ack.json"), os.path.join(tmp, kl.FILE_NAME)
         cfg = lease_cfg(ack_file=ack, ack_ttl_s=300, file=path)
@@ -1705,7 +1884,7 @@ def tm_k12_one_tick_republishes_loading_before_the_retried_load():
 def t_l1_crafted_lease_stamps_are_invalid_never_a_crash():
     """Gate L1: a lease file whose stamps are huge, not finite or outside any clock (claimed_at
     included) reads as invalid, so the lease line says "not written", and nothing raises."""
-    uid = os.getuid()
+    uid = ME
     base_doc = json.dumps(_lease_doc(state="claiming", unit=TIMER, claimed_at=111.0))
     crafted = [base_doc.replace('"claimed_at": 111.0', '"claimed_at": ' + v)
                for v in ("1" + "0" * 400, "NaN", "Infinity", "1e300", "-1e300", "true")]
@@ -1945,7 +2124,7 @@ def rt_b3_the_server_judges_the_outlook_on_the_checks_clock():
 def rt_b4_bench_and_setup_reads_are_unchanged():
     """RT-B4 (FR-5, a guard): a read that is not the keeper's own check (record=False: bench
     begin, setup S18) and file_handshake answer the lease as it stands, as before."""
-    uid = os.getuid()
+    uid = ME
     with tempfile.TemporaryDirectory() as tmp:
         w, cfg, path, _ack = _timeline(tmp)
         for at in (NOW + 60, NOW + 360):
@@ -1996,6 +2175,299 @@ def rtm_b1_the_keeper_line_and_the_lease_agree_on_every_check():
                 finally:
                     driver.stop()
             assert ot.forbidden(rec) == []
+
+
+def t_port_the_server_reads_the_lease_files_without_raising_on_any_system():
+    """The Windows port. The server's two readers of the lease files (_lease_handshake in a
+    process without the keeper's Writer, and _keeper_lease_now) take this user's identity
+    from the host layer (os.getuid does not exist on Windows) and read the files through it
+    (keeper_lease._read_capped over igorlm.hostos.paths.open_nofollow), so they answer on
+    both systems in keeper_lease's own words: a lease that was never written is a handshake
+    that is not live and a lease "not written: no lease file". Real paths in a temp dir; no
+    double."""
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg = lease_cfg(ack_file=os.path.join(tmp, "ack.json"),
+                        file=os.path.join(tmp, "lease.json"))
+        live, why = server._lease_handshake(cfg)
+        view, path = server._keeper_lease_now(cfg, time.time())
+    assert (live, why) == (False, "no keeper lease is written"), (live, why)
+    assert path == cfg.file and view.kind == kl.NOT_WRITTEN, (path, view)
+    assert view.text == "not written: no lease file", view
+    assert not hasattr(server, "LEASE_UNREADABLE"), "the stopgap of the first port is gone"
+
+
+# ---- who may write the lease (Windows: the access list; Linux: the modes) -------------------
+# Trustees of an access entry that are never "someone else": the Administrators group, SYSTEM,
+# and the two names the system uses for "whoever owns this" (OWNER RIGHTS, CREATOR OWNER), as
+# the system's own text form of an access list (SDDL) writes them: by alias, or by number.
+_OWN_TRUSTEES = frozenset({"BA", "SY", "OW", "CO", "S-1-3-4", "S-1-3-0"})
+
+
+def _allowed(sddl):
+    """The trustees of the allow entries in an access list's text form (SDDL), in order:
+    "D:P(A;OICI;FA;;;SY)(A;OICIID;FA;;;S-1-5-21-...)" -> ["SY", "S-1-5-21-..."]. Deny entries
+    admit nobody and are left out. Pure."""
+    return [who for kind, who in re.findall(r"\(([A-Z]+);[^;()]*;[^;()]*;[^;()]*;[^;()]*;"
+                                            r"([^;()]+)\)", sddl) if kind == "A"]
+
+
+def _admitted_beyond(made, above, me):
+    """THE RULE for what IgorLM creates on Windows, over plain texts: the trustees that the
+    access list `made` (SDDL) admits although the list of the directory `above` does not, and
+    who are neither this user (`me`, a SID), nor an administrator identity, nor the owner's
+    own names. Empty when IgorLM widened nothing. Whether an entry is marked as inherited is
+    deliberately not asked: a system may mark the entries it takes from the directory above,
+    or copy them unmarked (GitHub's hosted Windows machines do), and a directory made with
+    mode 0700 carries the three entries Python itself writes (SYSTEM, Administrators, the
+    owner). What matters is whom the list lets in. Pure."""
+    known = set(_allowed(above)) | _OWN_TRUSTEES | {me}
+    return [who for who in _allowed(made)
+            if who not in known and not hostpaths.administrator(who)]
+
+
+def _sddl(path):
+    """Windows: the access list of `path` in the system's own text form, from the system's
+    own icacls (`/save`: no account names, so no language and no name lookup in it)."""
+    with tempfile.TemporaryDirectory() as out:
+        saved = os.path.join(out, "acl.txt")
+        subprocess.run(["icacls", path, "/save", saved], check=True, capture_output=True)
+        with open(saved, encoding="utf-16-le") as f:
+            lines = [line.strip() for line in f.read().lstrip("\ufeff").splitlines()]
+    return [line for line in lines if line][-1]
+
+
+def _who(sddl):
+    """An access list's allow trustees in few characters: each once, this user as "me", any
+    other account by the last part of its number ("..-1002")."""
+    short = []
+    for who in _allowed(sddl):
+        name = "me" if who == ME else (".." + who[who.rindex("-"):] if "-" in who else who)
+        if name not in short:
+            short.append(name)
+    return ",".join(short)
+
+
+def _write_facts(made, above):
+    """One compact line (about 160 characters) of what the write rule decided on for `made`:
+    its owner, whether that is the administrator, this user, whom its access list admits and
+    whom the list of the directory above admits."""
+    owner = hostpaths.owner(made)
+    return (f"facts: {os.path.basename(made)} owner={_text(owner)} "
+            f"admin={hostpaths.administrator(owner)} me={_text(ME)} "
+            f"admits={_who(_sddl(made))} above={_who(_sddl(above))}")
+
+
+def t_port_the_write_rule_over_plain_access_lists():
+    """_admitted_beyond(), the rule t_port_who_may_write_the_lease applies to the real
+    directory, over access lists written out here, so every case is judged on every machine
+    (this test cannot become an administrator): the two lists GitHub's hosted Windows
+    machines showed for `igorlm/` (entries copied from the directory above without the
+    inherited mark: under Python 3.13 the three of a 0700 directory, under 3.11 SYSTEM,
+    Administrators and the account), an elevated creator under a CREATOR OWNER entry, the
+    ordinary marked case, and three lists that DO let someone else in. Pure: SIDs and SDDL
+    are plain text, so it runs on Linux too."""
+    me, other = "S-1-5-21-1-2-3-1001", "S-1-5-21-1-2-3-1002"
+    py313 = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)"
+    account = f"(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{me})"
+    marked = f"D:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;;;{me})"
+    quiet = [("hosted, 3.13: unmarked copies of a 0700 directory's entries",
+              "D:(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)", py313, other),
+             ("hosted, 3.11: unmarked copies, the account's own entry", "D:" + account,
+              "D:AI" + account, me),
+             ("the same list for another user: the directory above admits that account",
+              "D:" + account, "D:AI" + account, other),
+             ("marked as inherited (a standard account)", marked, marked, me),
+             ("the lease file: no inheritance flags",
+              f"D:AI(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;FA;;;{me})", marked, me),
+             ("an elevated creator under CREATOR OWNER: the owner is Administrators",
+              "D:AI(A;ID;FA;;;BA)(A;OICIIOID;GA;;;CO)(A;OICIID;FA;;;SY)",
+              "D:AI(A;OICIIO;GA;;;CO)(A;OICI;FA;;;SY)", me),
+             ("this user's own entry, not in the list above", f"D:(A;;FA;;;{me})",
+              "D:(A;OICI;FA;;;SY)", me),
+             ("a deny entry admits nobody", "D:(D;;FA;;;WD)(A;;FA;;;SY)", "D:(A;;FA;;;SY)", me)]
+    for name, made, above, who in quiet:
+        assert _admitted_beyond(made, above, who) == [], (name, _admitted_beyond(made, above,
+                                                                                 who))
+    loud = [("everyone", "D:(A;;FA;;;WD)(A;;FA;;;SY)", "D:(A;OICI;FA;;;SY)", ["WD"]),
+            ("the users group", f"{py313}(A;OICI;0x1301bf;;;BU)", py313, ["BU"]),
+            ("another account", f"D:(A;;FA;;;{other})(A;;FA;;;{me})", f"D:(A;;FA;;;{me})",
+             [other])]
+    for name, made, above, want in loud:
+        assert _admitted_beyond(made, above, me) == want, (name, _admitted_beyond(made, above,
+                                                                                 me))
+    assert _allowed("O:BAG:SYD:PAI(A;OICI;FA;;;SY)(D;;FA;;;WD)(A;ID;0x1200a9;;;S-1-5-32-545)") \
+        == ["SY", "S-1-5-32-545"]
+
+
+def t_port_the_write_rule_on_real_access_lists():
+    """The same rule over real directories whose access lists this test changes with the
+    system's own icacls, as a standard account may on what it owns (Windows; on Linux the
+    modes are the guarantee and t_port_who_may_write_the_lease pins them):
+
+      * a directory whose entries are COPIES of the ones above, not marked as inherited
+        (`/inheritance:d` makes exactly the list GitHub's hosted machines showed for
+        `igorlm/`): nobody is admitted beyond the directory above;
+      * the same directory once it also admits everyone: the rule names them;
+      * a lease published into the copied-entries directory admits nobody beyond it, and
+        IgorLM reads it back."""
+    if hostfiles.MODES_ENFORCED:
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = os.path.join(tmp, kl.DIR_NAME)
+        os.mkdir(folder)
+        subprocess.run(["icacls", folder, "/inheritance:d"], check=True, capture_output=True)
+        made, above = _sddl(folder), _sddl(tmp)
+        marks = re.findall(r"\(A;([A-Z]*);", made)
+        check(marks and not any("ID" in flags for flags in marks),
+              "staging: the entries are copies, none marked as inherited: " + made,
+              lambda: _write_facts(folder, tmp))
+        check(_admitted_beyond(made, above, ME) == [],
+              f"copied entries read as someone new: {_admitted_beyond(made, above, ME)}",
+              lambda: _write_facts(folder, tmp))
+        path = os.path.join(folder, kl.FILE_NAME)
+        w = kl.Writer(lease_cfg(), path, [].append)
+        assert w.at(kp.LEASE_START, record(), target(), NOW) is True, w.error
+        check(_admitted_beyond(_sddl(path), made, ME) == [], "the lease admits someone new",
+              lambda: _write_facts(path, folder))
+        check(kl.read_lease(path, ME)[0] is not None, "the lease is not read back",
+              lambda: _owner_facts(path))
+        subprocess.run(["icacls", folder, "/grant", "*S-1-1-0:(RX)"], check=True,
+                       capture_output=True)
+        try:
+            check(_admitted_beyond(_sddl(folder), above, ME) == ["WD"],
+                  "everyone was admitted and the rule did not say so",
+                  lambda: _write_facts(folder, tmp))
+        finally:
+            subprocess.run(["icacls", folder, "/remove:g", "*S-1-1-0"], check=True,
+                           capture_output=True)
+
+
+def t_port_who_may_write_the_lease():
+    """Who may write the lease is decided by its directory, by each system's own means.
+    Linux: IgorLM makes `igorlm/` 0755 and the lease 0644 whatever the umask (the unchanged
+    guarantee, here under a umask of 077). Windows has no mode bits, and IgorLM sets no
+    access rule: the directory it makes and the lease in it admit nobody beyond whom the
+    directory above admits, this user and the administrator (_admitted_beyond over the
+    system's own text of the three access lists), and their owner is whom the system makes
+    the creator: this user, or the Administrators group when the suite runs elevated. Both
+    owners read the lease back. Real files, the system's own icacls. A failure ends with the
+    facts the rule decided on."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, kl.DIR_NAME, kl.FILE_NAME)
+        saved = os.umask(0o077)
+        try:
+            w = kl.Writer(lease_cfg(), path, [].append)
+            assert w.at(kp.LEASE_START, record(), target(), NOW) is True, w.error
+        finally:
+            os.umask(saved)
+        folder = os.path.dirname(path)
+        if hostfiles.MODES_ENFORCED:
+            assert stat.S_IMODE(os.stat(folder).st_mode) == 0o755, oct(os.stat(folder).st_mode)
+            assert stat.S_IMODE(os.stat(path).st_mode) == 0o644, oct(os.stat(path).st_mode)
+        else:
+            for made, above in ((folder, tmp), (path, folder)):
+                beyond = _admitted_beyond(_sddl(made), _sddl(above), ME)
+                check(not beyond, f"{made} admits someone the directory above does not: "
+                                  f"{beyond}", lambda: _write_facts(made, above))
+        for made, above in ((folder, tmp), (path, folder)):
+            owner = hostpaths.owner(made)
+            check(kl.owner_problem(owner, ME) == "", f"{made} is not this user's to read back",
+                  (lambda: _write_facts(made, above)) if WINDOWS
+                  else (lambda: _owner_facts(made)))
+        # and IgorLM reads its own lease back through the same door as an ack
+        doc, why = kl.read_lease(path, ME)
+        check(doc is not None and why == "" and doc["state"] == "starting",
+              f"the lease IgorLM wrote is not read back: {why}", lambda: _owner_facts(path))
+
+
+def t_port_the_ownership_rule_for_every_owner():
+    """keeper_lease.owner_problem(), the one ownership rule of FR-K27, with the identities as
+    arguments, so the administrator's half is judged on a machine where this test is no
+    administrator (and the plain user's half where it is one: GitHub's hosted Windows
+    account is an elevated administrator, whose new files belong to the Administrators
+    group). A file may be read when its owner is the asking user or an administrator
+    identity of this system; a person's own file passes for that person under either owner.
+    Pure; then the same rule on a real file this test wrote, whoever its owner is here."""
+    stranger = _stranger(ME)
+    admins = (("S-1-5-32-544", "S-1-5-18",
+               "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464")
+              if WINDOWS else (0,))
+    for admin in admins:
+        for asked in (ME, stranger):
+            assert kl.owner_problem(admin, asked) == "", (admin, asked)
+    assert kl.owner_problem(ME, ME) == "" and kl.owner_problem(stranger, stranger) == ""
+    for owner, asked in ((stranger, ME), (ME, stranger)):
+        if hostpaths.administrator(owner):          # this suite runs as root: uid 0 is ME
+            continue
+        why = kl.owner_problem(owner, asked)
+        assert why == (f"owned by {hostpaths.owner_text(owner)}, not by "
+                       f"{hostpaths.owner_text(asked)} or the system's administrator"), why
+    assert kl.owner_problem(None, ME) == "its owner could not be read"
+    if WINDOWS:
+        # membership is not ownership: an account is never itself "the administrator", and
+        # the users' group and everyone are not either
+        for owner in ("S-1-5-32-545", "S-1-1-0", "S-1-5-21-1-2-3-500", "S-1-5-32-5440"):
+            assert kl.owner_problem(owner, ME).startswith("owned by "), owner
+    else:
+        assert kl.owner_problem(False, 1000).startswith("owned by "), "False is not uid 0"
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "ack.json")
+        _write_ack(path, ACK)
+        owner = hostpaths.owner(path)
+        check(kl.owner_problem(owner, ME) == "", "this test's own file is refused to itself",
+              lambda: _owner_facts(path))
+        ack, why = kl.read_ack(path, ME, NOW)
+        check(ack == ACK, "this test's own ack is not read: " + why,
+              lambda: _owner_facts(path))
+        refused = kl.owner_problem(owner, stranger)
+        ack, why = kl.read_ack(path, stranger, NOW)
+        check((ack is None) == bool(refused) and refused in why,
+              "the reader and the rule disagree: " + why, lambda: _owner_facts(path, stranger))
+
+
+# A file of the operating system's own: owned by its administrator, readable by everyone.
+SYSTEM_FILE = (os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32",
+                            "kernel32.dll") if WINDOWS else "/etc/passwd")
+
+
+def t_port_whose_file_an_ack_may_be():
+    """The ownership rule of FR-K27 on both systems, on the file that was opened: a file the
+    system's administrator owns passes it (root on Linux; Administrators, SYSTEM or
+    TrustedInstaller on Windows: a watchdog that runs as a service writes such a file), a
+    file this user wrote passes it, and for any other identity both are refused with the
+    owner named. The administrator's file here is one of the operating system's own, so its
+    content is no ack: it is refused for its size or content, never for its owner."""
+    ack, why = kl.read_ack(SYSTEM_FILE, ME, NOW)
+    assert ack is None and "owned by" not in why, why
+    assert "larger than" in why or "not JSON" in why or "invalid" in why, why
+    stranger = _stranger(ME)
+    ack, why = kl.read_ack(SYSTEM_FILE, stranger, NOW)
+    assert ack is None and "owned by" not in why, "the administrator's file, whoever asks: " + why
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "ack.json")
+        _write_ack(path, ACK)
+        assert kl.read_ack(path, ME, NOW) == (ACK, "")
+        ack, why = kl.read_ack(path, stranger, NOW)
+        mine = hostpaths.owner(path)
+        if hostpaths.administrator(mine):
+            # root, or an elevated Windows session whose files belong to the administrators
+            assert ack == ACK, "this user is the administrator: its files pass for everyone"
+        else:
+            assert ack is None and hostpaths.owner_text(mine) in why, why
+            assert why.startswith("acknowledgement not read: owned by "), why
+        lease = os.path.join(tmp, "lease.json")
+        kl.publish(lease, kl.lease_doc(record(), state_of(), claim(),
+                                       kl.Publish(kp.LEASE_TICK, NOW, MODELS)))
+        assert kl.read_lease(lease, ME)[0] is not None
+        link = os.path.join(tmp, "lease-link.json")
+        if _symlink(lease, link):
+            doc, why = kl.read_lease(link, ME)
+            assert doc is None and why.startswith("lease not read: "), (doc, why)
+            assert kl.file_handshake(lease_cfg(ack_file=path), link, ME, NOW) == \
+                (False, "no keeper lease is written"), "a link is no lease"
+        else:
+            print("NOTE t_port_whose_file_an_ack_may_be: this user may not make symbolic "
+                  "links on this machine, so the link case did not run")
 
 
 TESTS = [t_k32_the_keeping_document_exactly,
@@ -2070,7 +2542,13 @@ TESTS = [t_k32_the_keeping_document_exactly,
          rt_b2_the_release_check_reads_the_release_it_makes,
          rt_b3_the_server_judges_the_outlook_on_the_checks_clock,
          rt_b4_bench_and_setup_reads_are_unchanged,
-         rtm_b1_the_keeper_line_and_the_lease_agree_on_every_check]
+         rtm_b1_the_keeper_line_and_the_lease_agree_on_every_check,
+         t_port_the_server_reads_the_lease_files_without_raising_on_any_system,
+         t_port_the_write_rule_over_plain_access_lists,
+         t_port_the_write_rule_on_real_access_lists,
+         t_port_who_may_write_the_lease,
+         t_port_the_ownership_rule_for_every_owner,
+         t_port_whose_file_an_ack_may_be]
 
 if __name__ == "__main__":
     ot.write_cfg()

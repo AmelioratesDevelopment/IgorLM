@@ -33,12 +33,15 @@ oversized diffs. Portion a job over the window (patterns below) or do it yoursel
 deny, naming the IgorLM call to use: a whole-file `Read` or `cat` of a big file; a `Read`
 range or Bash view (`sed -n`/`head`/`tail`/`cat`/`nl`/`awk NR`) of a source file
 over 120 lines and 6 KB (defaults; `IGORLM_VIEW_MAX_LINES` sets them); a recursive
-`grep`; an uncapped `journalctl`/`git log`; a build/test run. They fire only for work that
+`grep`; an uncapped `journalctl`/`git log`; a build/test run. The PowerShell tool is gated
+alike: `Get-Content`/`gc`/`type` views (`-TotalCount`, `-Tail`, `| Select-Object`),
+`Get-ChildItem -Recurse | Select-String` or `findstr /s`, test runs (a `run_and_digest`
+`script` is bash). They fire only for work that
 fits, never while IgorLM is down. Ranges and views always pass for what IgorLM just
 cited (±20 lines, 30 minutes), files modified in the last 20 minutes, instruction files
 (`.claude/`, `CLAUDE.md`) and files an IgorLM call just failed on; a whole-file `Read` of
 a big file gets none of these. To edit or quote a denied range, repeat the identical `Read`
-within 2 minutes; it passes. If a Bash redirect is wrong for the job (raw output
+within 2 minutes; it passes. If a Bash or PowerShell redirect is wrong for the job (raw output
 needed, interactive, won't work locally), append `# direct: <reason>` and handle the output
 yourself; per command, never a default suffix; a bare `# direct` is refused while
 IgorLM is up. After a read-gate denial, `Read` known lines with offset/limit

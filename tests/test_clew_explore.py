@@ -13,7 +13,9 @@ root before anything opens.
 
 Fixtures are real data: reply shapes captured from the live stack on 2026-10-09 (clew
 1.0.39 dossier/search JSON; an LM Studio tool-call response through the balancer) and a
-real CLEW_STATE_HOME registry of temp files.
+real CLEW_STATE_HOME registry of temp files. The repo each test asks about is a temp
+directory with no marker of its own, so it is staged where no repository encloses it
+(tests/unenclosed.py): otherwise the root clew_explore derives is the enclosing checkout.
 
 Since 2026-11-06 (feature_offset_gaps_round2 Phase 3) it also pins: one shared answer budget
 for every turn, default 3,000 and clamped to 6,000 (FR-3.1), and files Claude's own question
@@ -29,7 +31,8 @@ budget (T-3.1); RTM-01 APPROVED by the user 2026-11-16 (bug_clew_explore_sub_ind
   D2 "scripted clew session"  replaces server._ClewSession
   D3 "spawn recorder"         replaces server._clew_call (any call is a test failure)
 plus the existing patterns: _clew_ensure_fresh neutralised, ledger isolated,
-CLEW_MCP=/bin/sh (exists + executable, never run).
+CLEW_MCP = this interpreter (a program that exists on Linux and Windows and that this user
+may start; it only marks clew as detected and is never run as clew).
 
 Run: .venv/bin/python tests/test_clew_explore.py
 """
@@ -69,6 +72,11 @@ for _k in ("IGORLM_EXPLORE_EVIDENCE_CHARS", "IGORLM_EXPLORE_RESULT_CHARS",
            "IGORLM_EXPLORE_DEADLINE"):
     os.environ.pop(_k, None)
 from igorlm import server  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import unenclosed  # noqa: E402  (a temp directory that lies in no repository)
+
+AN_EXECUTABLE = sys.executable          # exists + executable on every system, never run
 
 EXPLORE = getattr(server.clew_explore, "fn", server.clew_explore)
 
@@ -209,7 +217,7 @@ class _Explore:
         self.saved_env = {k: os.environ.get(k) for k in
                           list(self.env) + ["CLEW_STATE_HOME"]}
         os.environ.update(self.env)
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = unenclosed.tempdir()
         self.root = os.path.realpath(os.path.join(self.tmp.name, "repo"))
         os.makedirs(self.root)
         home, self.dbs = write_registry(self.tmp.name, self.root, self.register,
@@ -217,7 +225,7 @@ class _Explore:
         os.environ["CLEW_STATE_HOME"] = home
         server.LEDGER_DIR = os.path.join(self.tmp.name, "state")
         server.LEDGER = os.path.join(server.LEDGER_DIR, "ledger.jsonl")
-        server.CLEW_MCP = "/bin/sh"
+        server.CLEW_MCP = AN_EXECUTABLE
         server._clew_ensure_fresh = lambda root, wait: self.fresh_calls.append(root) or SENTINEL
         server._clew_call = lambda root, calls, timeout=120: self.spawns.append(calls) or []
         server._chat_turn = self.model
@@ -780,21 +788,34 @@ def tm15d_final_turn_timeout_and_deadline_cut_without_evidence():
 
 
 def t35_flock_holders_reads_proc_locks():
-    """M2 detector on a REAL flock held by a REAL child process (no double)."""
+    """M2 detector on a REAL lock held by a REAL child process (no double). The child takes
+    the lock as IgorLM takes one on this system (igorlm.hostos.locks: flock on Linux). Where
+    the system lists lock holders (Linux, /proc/locks: hostprocs.LOCK_HOLDERS_KNOWN) the
+    holder is found; where it lists none (Windows) no holder is ever known, the answer is the
+    empty set, and the timeout rule then kills the child instead of leaving it (t36)."""
     import subprocess
+    from igorlm.hostos import procs as hostprocs
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    # The interpreter itself (on Windows a venv's python.exe is a launcher whose child would
+    # hold the lock, and outlive the launcher's kill by a moment).
+    python = getattr(sys, "_base_executable", None) or sys.executable
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "clew.db.buildlock")
         open(path, "w").close()
         assert server._flock_holders(path) == set()
         holder = subprocess.Popen(
-            [sys.executable, "-c",
-             "import fcntl,os,sys,time; fd=os.open(sys.argv[1], os.O_RDWR); "
-             "fcntl.flock(fd, fcntl.LOCK_EX); print('locked', flush=True); time.sleep(30)",
-             path], stdout=subprocess.PIPE, text=True)
+            [python, "-c",
+             "import os,sys,time; sys.path.insert(0, sys.argv[2]); "
+             "from igorlm.hostos import locks; fd=os.open(sys.argv[1], os.O_RDWR); "
+             "locks.acquire(fd); print('locked', flush=True); time.sleep(30)",
+             path, root], stdout=subprocess.PIPE, text=True)
         try:
             assert holder.stdout.readline().strip() == "locked"
-            assert server._flock_holders(path) == {holder.pid}, server._flock_holders(path)
-            assert holder.pid in server._flock_holders(None), "any-lock form misses it"
+            known = {holder.pid} if hostprocs.LOCK_HOLDERS_KNOWN else set()
+            assert server._flock_holders(path) == known, server._flock_holders(path)
+            assert known <= server._flock_holders(None), "any-lock form misses it"
+            assert server._timeout_action(holder.pid, server._flock_holders()) == (
+                "detach" if known else "kill")
         finally:
             holder.kill()
             holder.wait()

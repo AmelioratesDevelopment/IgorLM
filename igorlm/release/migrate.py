@@ -19,12 +19,12 @@ from __future__ import annotations
 
 import os
 import shutil
-import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from igorlm import integration
 from igorlm import update_result as ur
+from igorlm.hostos import files as hostfiles
 from igorlm.release import layout as lo
 from igorlm.release import service_ops as so
 from igorlm.release import state, tree, venv
@@ -32,6 +32,7 @@ from igorlm.release import state, tree, venv
 Out = Callable[[str], None]
 COPY_IGNORE = (tree.VENV_DIR, "__pycache__", "*.pyc", ".git")
 ADOPT, MIGRATE = "adopt", "migrate"
+SHARED_INSTALLER = ("igorlm", "installer.py")     # the installer both systems share
 
 
 class MigrateError(Exception):
@@ -69,7 +70,7 @@ def _copy_version(source: str, lay: lo.Layout, version: str) -> str:
     vdir = lay.version_dir(version)
     os.makedirs(lay.staging, exist_ok=True)
     os.makedirs(lay.versions, exist_ok=True)
-    work = tempfile.mkdtemp(prefix=f"adopt-{version}-", dir=lay.staging)
+    work = hostfiles.create_temp_dir(lay.staging, prefix=f"adopt-{version}-")
     try:
         copy = os.path.join(work, "tree")
         shutil.copytree(source, copy, symlinks=True, ignore=shutil.ignore_patterns(*COPY_IGNORE))
@@ -78,7 +79,7 @@ def _copy_version(source: str, lay: lo.Layout, version: str) -> str:
             if lo.is_link(vdir):
                 raise MigrateError("layout", f"{vdir} is a link, not a version directory")
             shutil.rmtree(vdir)
-        os.replace(copy, vdir)
+        hostfiles.replace(copy, vdir)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return vdir
@@ -155,8 +156,15 @@ def adopt(source: str, lay: lo.Layout, *, base: Sequence[str] | None = None,
 
 # ---- rehome -----------------------------------------------------------------------------------
 def supports_refresh(root: str) -> bool:
-    """Whether `root`/install.sh knows --refresh (a checkout from before release installs does
-    not, and a rehome onto it would fail only after the services stopped)."""
+    """Whether the installer of the tree at `root` knows --refresh (a checkout from before
+    release installs does not, and a rehome onto it would fail only after the services
+    stopped). It does when the tree has the installer both systems share
+    (igorlm/installer.py, which install.sh and install.cmd only start), or when its
+    install.sh is still the whole installer and handles the flag itself."""
+    if not os.path.isfile(so.installer_path(root)):
+        return False
+    if os.path.isfile(os.path.join(root, *SHARED_INSTALLER)):
+        return True
     try:
         with open(os.path.join(root, so.INSTALLER), encoding="utf-8", errors="replace") as f:
             return f"{so.REFRESH_FLAG})" in f.read()
@@ -183,7 +191,8 @@ def rehome(old_root: str, new_root: str, *, home: str | None = None, out: Out = 
         raise MigrateError("hooks", f"the hooks of {old_root} could not be retired: {e}") from e
     for line in lines:
         out(ur.step(line))
-    out(ur.step(f"registering {new_root} ({so.INSTALLER} {so.REFRESH_FLAG} {so.FORCE_FLAG})"))
+    out(ur.step(f"registering {new_root} ({os.path.basename(so.installer_path(new_root))} "
+                f"{so.REFRESH_FLAG} {so.FORCE_FLAG})"))
     try:
         so.refresh_tree(new_root, force=True, env=env)
     except so.OpsError as e:

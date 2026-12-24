@@ -21,13 +21,14 @@ Stdlib only (`igorlmctl` runs it on the system python3).
 import collections
 import contextlib
 import datetime as _dt
-import fcntl
 import hashlib
 import json
 import os
 import shutil
-import tempfile
 import time
+
+from igorlm.hostos import files as hostfiles
+from igorlm.hostos import locks
 
 # How long a consumer waits for another process's lock before running unsaved instead.
 LOCK_TIMEOUT_S = 30.0
@@ -45,7 +46,7 @@ def _acquire(f, timeout):
     deadline = time.monotonic() + timeout
     while True:
         try:
-            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            locks.acquire(f.fileno())
             return True
         except BlockingIOError:
             if time.monotonic() >= deadline:
@@ -84,12 +85,12 @@ def _copy(src, dst, mode=None):
         shutil.copyfile(src, dst)
         return
     d = os.path.dirname(dst) or "."
-    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(dst) + ".", suffix=".tmp", dir=d)
+    fd, tmp = hostfiles.create_temp(d, prefix=os.path.basename(dst) + ".", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as out, open(src, "rb") as inp:
-            os.fchmod(out.fileno(), mode)
+            hostfiles.private(out.fileno(), mode)
             shutil.copyfileobj(inp, out)
-        os.replace(tmp, dst)
+        hostfiles.replace(tmp, dst)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
@@ -101,22 +102,23 @@ def _atomic_write(path, write, mode=None, keep_bak=True, makedirs=True):
     fsync, the previous version kept as `<path>.bak` when `keep_bak` (only when there is a
     current file to keep; with the same mode), then os.replace and a directory fsync. The
     directory is created when missing, unless `makedirs` is False (then a missing one is
-    the caller's FileNotFoundError)."""
+    the caller's FileNotFoundError). A directory that refuses the tmp is a PermissionError
+    at once on both systems (hostfiles.create_temp). The text is UTF-8 with "\n" line ends
+    on both, so a file reads the same wherever it was written."""
     d = os.path.dirname(path) or "."
     if makedirs:
         os.makedirs(d, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp", dir=d)
+    fd, tmp = hostfiles.create_temp(d, prefix=os.path.basename(path) + ".", suffix=".tmp")
     done = False
     try:
-        with os.fdopen(fd, "w") as f:
-            if mode is not None:
-                os.fchmod(f.fileno(), mode)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            hostfiles.private(f.fileno(), mode)
             write(f)
             f.flush()
             os.fsync(f.fileno())
         if keep_bak and os.path.exists(path):
             _copy(path, path + ".bak", mode)
-        os.replace(tmp, path)
+        hostfiles.replace(tmp, path)
         done = True
     finally:
         if not done:
@@ -141,6 +143,13 @@ def save_text(path, text, mode=None, makedirs=True):
 
 
 # ---- opening -------------------------------------------------------------------------
+def _read_text(path):
+    """The UTF-8 text of a state file another process may be replacing right now
+    (hostfiles.read_replaced); raises OSError, and UnicodeDecodeError for bytes that are
+    not text, as open(path, encoding="utf-8").read() did."""
+    return hostfiles.read_replaced(path).decode("utf-8")
+
+
 def _parsed(raw):
     try:
         return json.loads(raw)
@@ -159,8 +168,7 @@ def _is_state(d, spec):
 def read_state(path, spec):
     """A readable, well-formed current-schema state at `path`, else None."""
     try:
-        with open(path) as f:
-            d = _parsed(f.read())
+        d = _parsed(_read_text(path))
     except OSError:
         return None
     return d if _is_state(d, spec) and d.get("schema") == spec.schema else None
@@ -170,7 +178,7 @@ def move_aside(path):
     """Rename a corrupt file to .corrupt-<ts>. The new path, or None if it would not move."""
     dest = f"{path}.corrupt-{_dt.datetime.now().strftime('%Y%m%dT%H%M%S')}"
     try:
-        os.replace(path, dest)
+        hostfiles.replace(path, dest)
     except OSError:
         return None
     return dest
@@ -216,8 +224,7 @@ def open_state(path, spec, roots):
     -> empty, in memory; corrupt -> _recover; older schema -> one rebuild; NEWER schema ->
     never overwritten (in memory)."""
     try:
-        with open(path) as f:
-            d = _parsed(f.read())
+        d = _parsed(_read_text(path))
     except FileNotFoundError:
         return spec.fresh(roots), None, True
     except OSError as e:
@@ -254,8 +261,7 @@ def probe_state(path, spec, roots):
     "missing" | "unreadable" | "corrupt" | "older schema" | "newer schema" | "other roots",
     "rebuilt": the index's `rebuilt` record or None}. The rebuild policy reads this."""
     try:
-        with open(path) as f:
-            d = _parsed(f.read())
+        d = _parsed(_read_text(path))
     except FileNotFoundError:
         return {"status": "missing", "rebuilt": None}
     except OSError:

@@ -29,7 +29,8 @@ added here, once:
                   (keeper.setup_fact(), built by server._setup_owner_facts()); None where the
                   Panel was given no owner port.
   interfaces      (Phase 5) S8's fact: this machine's interfaces, which are bridges and their
-                  networks (net_interfaces.read_interfaces(), read-only), or None off Linux.
+                  networks (net_interfaces.read_interfaces(), read-only), or None where they
+                  could not be read.
 
 This module is also the one site of FR-S9: on a view-only host (`applies()` False) setup runs
 no `lms` command of its own, not even to read a fact. gated_runner() is that refusal, and
@@ -45,8 +46,8 @@ parser written without it would be a guess (D11). The confirmed link actions (Ph
 their verb and then re-read this fact; they parse nothing. Until S-13, "no peer seen" is
 `unknown`, never `off`.
 
-OS-specific detection stays behind the injected locator (igorlm.lmstudio_locate today, the
-hostos layer later). Stdlib only.
+OS-specific detection stays behind the injected locator (igorlm.lmstudio_locate, which covers
+Linux and Windows) and igorlm.hostos. Stdlib only.
 """
 from __future__ import annotations
 
@@ -155,7 +156,7 @@ def extra(host: Mapping, applies: bool, rows: Iterable[Mapping], compat: bool | 
     answered), `engines` are engine_rows()'s rows, `launch` the launch preview (None where it
     was not asked), `link_last` setup_actions.last_link_change()'s answer, `owner` S17's and
     S18's fact (keeper.setup_fact(), None where no port gave it) and `interfaces` S8's
-    (net_interfaces.read_interfaces(), None off Linux)."""
+    (net_interfaces.read_interfaces(), None where they could not be read)."""
     return dict(host, compat_api_up=compat, link=link_fact(applies, rows),
                 engines=list(engines), launch=dict(launch) if launch else None,
                 link_last=dict(link_last) if link_last else None,

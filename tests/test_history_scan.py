@@ -9,13 +9,15 @@ switchable entry (T-04, stdlib half; the import half needs the daemon's venv and
 test_history_scan_daemon.py with IT-1). T-05 pins NFR-1 structurally. Two concurrent scans
 of one state count every record once (Design Risk 1.1: an overlap of scanners).
 
-HERMETIC: HOME points into a throwaway directory before igorlm is imported, and every
-child gets an environment whose HOME is a staged directory, so no test reads ~/.claude or
-writes ~/.local/state. Every transcript is a real JSONL file, every child the real CLI.
+HERMETIC: the home (HOME, and USERPROFILE where the system names it there) points into a
+throwaway directory before igorlm is imported, and every child gets an environment whose
+home is a staged directory, so no test reads ~/.claude or writes ~/.local/state. Every
+transcript is a real JSONL file, every child the real CLI.
 
 MOCKING (RULE 5): none. The slow child of T-03 is the real CLI on a real transcript tree large
 enough to outlast the limit; the crashing child is the real argv run from a directory that
-holds no `igorlm` package; the failing scan is a real scan of a read-only state dir.
+holds no `igorlm` package; the failing scan is a real scan of a state dir that refuses new
+files (tests/file_trouble.py makes one on both systems).
 
 Run: python3 tests/test_history_scan.py
 """
@@ -33,9 +35,14 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import bench_fixture  # noqa: E402  home_vars: every variable that names the home here
+import file_trouble  # noqa: E402  a directory that refuses new files, on both systems
+from igorlm.hostos import procs as hostprocs  # noqa: E402
 _SANDBOX = tempfile.mkdtemp(prefix="igorlm-history-scan-")
-os.environ["HOME"] = os.path.join(_SANDBOX, "home")
-os.makedirs(os.environ["HOME"])
+OWN_HOME = os.path.join(_SANDBOX, "home")
+os.environ.update(bench_fixture.home_vars(OWN_HOME))
+os.makedirs(OWN_HOME)
 _OVERRIDES = ("IGORLM_CLAUDE_PROJECTS", "IGORLM_EFF_INDEX", "IGORLM_USAGE_INDEX",
               "IGORLM_LEDGER", "IGORLM_PRICING", "IGORLM_HISTORY_SCAN",
               "IGORLM_HISTORY_SCAN_FIRST_S", "IGORLM_HISTORY_SCAN_EVERY", "XDG_STATE_HOME",
@@ -90,7 +97,7 @@ def stage_home(files=0, rows=20, result_lines=5):
     t0 = time.time() - 3 * 86400
     for k in range(files):
         path = os.path.join(proj, f"s{k:04d}.jsonl")
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write("".join(json.dumps(r) + "\n" for r in _rows(f"s{k}", rows, t0, result_lines)))
         os.utime(path, (t0 + 3600, t0 + 3600))
     return home
@@ -98,7 +105,7 @@ def stage_home(files=0, rows=20, result_lines=5):
 
 def env_for(home):
     env = {k: v for k, v in os.environ.items() if k not in _OVERRIDES}
-    env["HOME"] = home
+    env.update(bench_fixture.home_vars(home))
     return env
 
 
@@ -123,7 +130,7 @@ def wait_runs(sched, n, timeout=WAIT_S):
 
 
 def journal(path):
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return [ln for ln in f.read().splitlines() if ln]
 
 
@@ -133,7 +140,7 @@ class scheduler:
 
     def __init__(self, home, timing, cwd=ROOT):
         self.log = os.path.join(home, "journal.log")
-        self.stream = open(self.log, "a", buffering=1)
+        self.stream = open(self.log, "a", buffering=1, encoding="utf-8")
         self.sched = hs.Scheduler(timing, cwd=cwd, env=env_for(home), stream=self.stream)
 
     def __enter__(self):
@@ -145,12 +152,13 @@ class scheduler:
         self.stream.close()
 
 
-def as_root():
-    """chmod cannot make a directory read-only for root, so those tests skip there."""
-    if hasattr(os, "geteuid") and os.geteuid() == 0:
-        print("  SKIP: running as root, a 0o500 state dir is still writable")
-        return True
-    return False
+def not_refused(refused):
+    """True (with a SKIP line) when file_trouble.refusing could not close the directory: root
+    writes into any directory, so the case cannot be made for that user."""
+    if not refused:
+        print("  SKIP: this user (root) writes into a directory that refuses files; the "
+              "case runs for every other user")
+    return not refused
 
 
 # ---- T-01: the pure timing rule ------------------------------------------------------------
@@ -182,7 +190,7 @@ def t02_once_on_staged_empty_roots_writes_scan_status():
     with open(os.path.join(state_dir(home), INDEX + ".status")) as f:
         st = json.load(f)
     assert st["last_success"] and not st.get("last_error"), st
-    assert not os.path.exists(os.path.join(os.environ["HOME"], STATE_REL)), \
+    assert not os.path.exists(os.path.join(OWN_HOME, STATE_REL)), \
         "the child wrote into the test's own HOME, not the staged one"
 
 
@@ -200,15 +208,12 @@ def rt2_a_second_once_is_not_due_and_keeps_last_scan():
 
 
 def t02_once_on_a_read_only_state_dir_exits_1():
-    if as_root():
-        return
     home = stage_home(files=1)
     os.makedirs(state_dir(home))
-    os.chmod(state_dir(home), 0o500)
-    try:
+    with file_trouble.refusing(state_dir(home)) as refused:
+        if not_refused(refused):
+            return
         p = run_once(home)
-    finally:
-        os.chmod(state_dir(home), 0o700)
     assert p.returncode == 1, (p.returncode, p.stdout, p.stderr[-2000:])
     out = json.loads(p.stdout)
     assert out["due"] is True and out["ok"] is False, out
@@ -241,12 +246,8 @@ def t03_a_child_past_its_limit_is_killed_and_backs_off():
         snap = wait_runs(sched, 1)
     assert snap["outcome"] == hs.TIMEOUT and snap["next_wait_s"] == 40, snap
     assert time.monotonic() - t < 15, "the child was not killed at its limit"
-    assert snap["returncode"] is not None and snap["returncode"] < 0, snap
-    try:
-        os.kill(snap["pid"], 0)
-        raise AssertionError(f"child {snap['pid']} still runs after its limit")
-    except ProcessLookupError:
-        pass
+    assert hostprocs.killed(snap["returncode"]), snap
+    assert not hostprocs.alive(snap["pid"]), f"child {snap['pid']} still runs after its limit"
     lines = journal(log)
     assert len(lines) == 1 and lines[0].startswith("igorlm: history scan FAILED: "), lines
     assert "killed" in lines[0] and "0.2 s" in lines[0], lines[0]
@@ -263,7 +264,7 @@ def t03_stop_kills_a_running_child():
         assert child is not None, "the child never started"
         t = time.monotonic()
     assert time.monotonic() - t < 5 and not sched.alive(), "stop() waited for the scan"
-    assert child.returncode is not None and child.returncode < 0, child.returncode
+    assert hostprocs.killed(child.returncode), child.returncode
     assert journal(log) == [], "a child killed by stop() is not journaled as a failure"
 
 
@@ -280,17 +281,14 @@ def t03_a_crashed_child_counts_as_a_failure():
 
 
 def t03_a_failed_scan_logs_each_index_status_and_backs_off():
-    if as_root():
-        return
     home = stage_home(files=1)
     os.makedirs(state_dir(home))
-    os.chmod(state_dir(home), 0o500)
-    try:
+    with file_trouble.refusing(state_dir(home)) as refused:
+        if not_refused(refused):
+            return
         with scheduler(home, hs.Timing(first_s=0.05, every_s=30, backoff_s=40,
                                        limit_s=WAIT_S)) as (sched, log):
             snap = wait_runs(sched, 1)
-    finally:
-        os.chmod(state_dir(home), 0o700)
     assert snap["outcome"] == hs.FAILED and snap["next_wait_s"] == 40, snap
     lines = journal(log)
     assert len(lines) == 1, lines
@@ -353,7 +351,7 @@ def _imported_modules(node):
 
 
 def t05_the_scan_runs_only_in_the_once_entry_never_in_the_daemon():
-    with open(HS_PY) as f:
+    with open(HS_PY, encoding="utf-8") as f:
         tree = ast.parse(f.read())
     owner = _enclosing_functions(tree)
     for node in ast.walk(tree):
@@ -372,7 +370,7 @@ def t05_the_scan_runs_only_in_the_once_entry_never_in_the_daemon():
 
 
 def t05_the_daemon_starts_the_scheduler_only_in_its_http_branch():
-    with open(SERVER_PY) as f:
+    with open(SERVER_PY, encoding="utf-8") as f:
         src = f.read()
     tree = ast.parse(src)
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
@@ -455,7 +453,7 @@ def t61_the_scheduler_honours_the_setting_without_a_restart():
     home = stage_home(files=3)
     write_cadence(home, "off")
     log = os.path.join(home, "journal.log")
-    with open(log, "a", buffering=1) as stream:
+    with open(log, "a", buffering=1, encoding="utf-8") as stream:
         sched = hs.Scheduler(hs.Timing(first_s=0.05, every_s=0.2, backoff_s=30, limit_s=WAIT_S),
                              cwd=ROOT, env=env_for(home), stream=stream,
                              interval=staged_interval(home))
@@ -483,7 +481,7 @@ def t61_the_scheduler_honours_the_setting_without_a_restart():
 
 def t61_the_default_reader_is_this_process_cadence():
     home = stage_home(files=1)
-    own_state = os.path.join(os.environ["HOME"], STATE_REL)
+    own_state = os.path.join(OWN_HOME, STATE_REL)
     sc.cadence_setting(own_state).write("off")
     try:
         sched = hs.Scheduler(hs.Timing(first_s=0.05, every_s=0.2, backoff_s=30, limit_s=WAIT_S),
@@ -496,13 +494,13 @@ def t61_the_default_reader_is_this_process_cadence():
         assert snap["outcome"] == hs.SWITCHED_OFF and snap["pid"] is None, snap
     finally:
         sc.cadence_setting(own_state).clear()
-        shutil.rmtree(os.path.join(os.environ["HOME"], ".local"), ignore_errors=True)
+        shutil.rmtree(os.path.join(OWN_HOME, ".local"), ignore_errors=True)
 
 
 def t63_the_on_demand_scan_is_single_flight_and_runs_in_a_child():
     home = stage_home(files=200, rows=40, result_lines=20)
     log = os.path.join(home, "journal.log")
-    with open(log, "a", buffering=1) as stream:
+    with open(log, "a", buffering=1, encoding="utf-8") as stream:
         now = hs.OnDemand(limit_s=WAIT_S, cwd=ROOT, env=env_for(home), stream=stream,
                           interval=staged_interval(home))
         try:
@@ -576,7 +574,7 @@ def t63_stop_kills_a_running_on_demand_child_and_the_singleton_is_renewed():
     t = time.monotonic()
     now.stop()
     assert time.monotonic() - t < 10, "stop() did not kill the child"
-    assert child.poll() is not None and child.returncode < 0, child.returncode
+    assert child.poll() is not None and hostprocs.killed(child.returncode), child.returncode
     assert not now.running() and not now.alive()
     assert now.trigger(environ={}) == hs.TRIGGER_OFF, "a stopped runner starts nothing"
     first = hs.on_demand()
@@ -607,7 +605,7 @@ def t05_no_daemon_side_module_runs_the_scan():
     banned = _SCAN_NAMES | {"update_index", "update_usage_index"}
     for name in ("history_scan_api.py", "dashboard_api.py", "settings_page.py", "server.py",
                  "scan_cadence.py"):
-        with open(os.path.join(ROOT, "igorlm", name)) as f:
+        with open(os.path.join(ROOT, "igorlm", name), encoding="utf-8") as f:
             tree = ast.parse(f.read())
         for node in ast.walk(tree):
             ident = node.attr if isinstance(node, ast.Attribute) else \

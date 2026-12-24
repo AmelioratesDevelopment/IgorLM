@@ -24,6 +24,11 @@ installed), every file and every raw output are real. Configuration overrides as
 test_ledger_telemetry.py: the ledger dir, IGORLM_BACKENDS, IGORLM_MAX_INPUT_TOKENS,
 CLEW_MCP and the IGORLM_SEARCH_* / IGORLM_EVIDENCE_* knobs.
 
+The same assertions hold on Linux and on Windows: a path the hits or the evidence block
+prints is compared in the one spelling IgorLM prints (hostpaths.shown, the path itself on
+Linux), while a citation in the scripted reply names its file as the system spells it
+(`C:\\dir\\a.py:4` on Windows) and must verify all the same.
+
 Run: .venv/bin/python tests/test_search_output.py
 """
 import contextlib
@@ -60,11 +65,15 @@ from igorlm import answer_signals as sig  # noqa: E402
 from igorlm import eff_classify as cl  # noqa: E402
 from igorlm import evidence as ev  # noqa: E402
 from igorlm import search_hits as sh  # noqa: E402
+from igorlm.hostos import paths as hostpaths  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
+
+shown = hostpaths.shown     # a path as the blocks print it: `/` between its parts on both systems
 
 KNOBS = ("IGORLM_SEARCH_LISTING", "IGORLM_SEARCH_BLOCK_CHARS", "IGORLM_SEARCH_PARSE_BYTES",
          "IGORLM_EVIDENCE", "IGORLM_EVIDENCE_HOLDOUT", "IGORLM_EVIDENCE_HOLDOUT_DAYS",
          "IGORLM_EVIDENCE_HOLDOUT_END")
-GREP = shutil.which("grep") or "/usr/bin/grep"
+GREP = hosttools.find("grep") or "/usr/bin/grep"     # the grep search() itself falls back to
 MODE_TEXT = "regex · case-sensitive · hidden and .gitignored files searched"
 OLD_SEARCH_SYSTEM = (
     "You are IgorLM, a distillation engine. You are given ripgrep output "
@@ -138,10 +147,13 @@ def scripted(reply, finish="stop"):
 
 
 def grep_into(raw, targets, pattern, context=2):
-    """The raw output search's grep fallback writes (same flags), into `raw`."""
-    with open(raw, "w") as sink:
-        r = subprocess.run([GREP, "-rnH", f"-C{context}", "-E", "-e", pattern, "--", *targets],
-                           stdout=sink, stderr=subprocess.PIPE, text=True, timeout=60)
+    """The raw output search's grep fallback writes (same flags, the paths and the locale
+    given to the engine the same way), into `raw`."""
+    with open(raw, "wb") as sink:
+        r = subprocess.run([GREP, "-rnH", f"-C{context}", "-E", "-e", pattern, "--",
+                            *map(hosttools.slashed, targets)],
+                           stdout=sink, stderr=subprocess.PIPE, text=True, timeout=60,
+                           env=hosttools.unix_env())
     assert r.returncode == 0 and not r.stderr, (r.returncode, r.stderr)
     return os.path.getsize(raw)
 
@@ -214,8 +226,8 @@ def so_t12_the_tail_orders_the_block_and_charges_one_grep_per_pattern():
         cut = server._search_finish(small, server._parse_hits(small), reply,
                                     server._Evidence(True))
     head = f"~{run.nlines:,} result lines scanned; raw hits: {raw}\n\n"
-    assert out.startswith(head + synth + f"\n\n── hits: 1,000 in 40 files under {tree} · "), \
-        out[:400]
+    assert out.startswith(head + synth
+                          + f"\n\n── hits: 1,000 in 40 files under {shown(tree)} · "), out[:400]
     assert out.endswith("\n" + sh.CLOSE) and "\nm00.py (25)\n* 1: needle_q = 0" in out, out
     assert sig.nlines(out) == run.nlines and sig.raw_paths(out) == [raw]
     assert sig.flags(out) == [] and sig.citations(out) == [[first, 1]]
@@ -279,9 +291,107 @@ def so_t17_one_owner_per_citation_with_a_clew_dossier():
     assert "\n* 2: helper_z()\n" in hits_part and "unverified" not in hits_part, hits_part
     defs = os.path.join(tree, "defs.py")
     assert ev_part == "\n\n" + "\n".join([
-        ev.OPEN, f"✓ {defs}:1-3", "1\timport os", "2\tdef helper_impl():", "3\t    pass",
+        ev.OPEN, f"✓ {shown(defs)}:1-3", "1\timport os", "2\tdef helper_impl():", "3\t    pass",
         "⚠ unverified q.py:1: not among the files the model was shown", ev.CLOSE]), ev_part
     assert "helper_z()" not in ev_part and a not in ev_part, "nothing quoted twice"
+
+
+def so_t18_pcre_syntax_is_retried_even_when_the_engine_did_not_warn():
+    """An inline flag in a regex (`(?i)`) is PCRE syntax. GNU grep in ERE mode matches nothing
+    and exits 1; grep 3.8 and later also warn, the 3.0 that Git for Windows ships says nothing.
+    search() retries the pattern in PCRE mode either way, so the hits are found, never a
+    silent "no matches". (ripgrep, where installed, reads the flag natively.) TM-01's scripted
+    model reply stands in for the model."""
+    with isolated() as d, tempfile.TemporaryDirectory() as tree:
+        write(os.path.join(tree, "a.py"), "pad\nNeedle_X = 1\nneedle_x = 2\n")
+        with scripted("Two assignments."):
+            out = server.search(pattern="(?i)needle_x", paths=[tree], question="where?")
+        (row,) = rows(d)
+    assert "no matches" not in out and "IGORLM ERROR" not in out, out
+    assert (row["ok"], row.get("hits_total")) == (True, 2), row
+    assert "\n  2: Needle_X = 1\n" in out and "\n  3: needle_x = 2\n" in out, out
+
+
+def so_t19_a_machine_with_no_search_engine_fails_loud_and_names_the_fix():
+    """search needs ripgrep or grep. With neither (PATH names an empty directory, and
+    IGORLM_BASH a file that is not there, so Git for Windows' grep cannot be found either)
+    the tool fails loud, says what to install, and runs nothing: never a "no matches". No
+    double: the environment is the configuration."""
+    with isolated() as d, tempfile.TemporaryDirectory() as tree:
+        write(os.path.join(tree, "a.py"), "needle_x = 1\n")
+        saved = {k: os.environ.get(k) for k in ("PATH", "IGORLM_BASH")}
+        os.makedirs(os.path.join(d, "empty-bin"))
+        os.environ.update(PATH=os.path.join(d, "empty-bin"),
+                          IGORLM_BASH=os.path.join(d, "no-bash"))
+        try:
+            assert server._search_engines() == (None, None)
+            out = server.search(pattern="needle_x", paths=[tree], question="where?")
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+    assert sig.strip_footer(out) == f"IGORLM ERROR: {server.NO_SEARCH_ENGINE}", out
+    assert "ripgrep" in out and "grep" in out and "no matches" not in out, out
+
+
+def so_t20_the_pattern_reaches_the_engine_as_it_was_given():
+    """A pattern is searched for as written, by ripgrep and by the grep fallback alike.
+    Measured 2026-12-20 with Git for Windows' grep (the fallback on a Windows machine without
+    ripgrep): started from Python it expands an argument as a file pattern and drops its
+    backslashes, so `log\.error\(` failed with "Unmatched ( or \(", and a pattern with `*`
+    or braces could become file names. hosttools.command gives it the arguments unchanged.
+    Each pattern is run on this machine's engine and on grep alone. TM-01's scripted model
+    reply stands in for the model."""
+    lines = ["log.error('boom')", "logXerror(", "it's {a,b} here", "back\\slash", 'say "hi"',
+             "star*name", "plain"]
+    cases = [("log\\.error\\(", True, 1), ("it's", False, 3), ("{a,b}", False, 3),
+             ("\\{a,b\\}", True, 3), ("back\\\\slash", True, 4), ("back\\slash", False, 4),
+             ('say "hi"', False, 5), ('"hi"', False, 5), ("star*name", False, 6),
+             ("star\\*name", True, 6), ("^plain$", True, 7)]
+    grep_only = (None, hosttools.find("grep"))
+    assert grep_only[1], "this machine has a grep"
+    real = server._search_engines
+    with isolated() as d, tempfile.TemporaryDirectory() as tree:
+        write(os.path.join(tree, "a.py"), "".join(line + "\n" for line in lines))
+        write(os.path.join(tree, "star-name"), "a file a pattern could expand to\n")
+        try:
+            for engines in (real, lambda: grep_only):
+                server._search_engines = engines
+                for pattern, regex, line in cases:
+                    with scripted("One hit."):
+                        out = server.search(pattern=pattern, paths=[tree], question="where?",
+                                            regex=regex)
+                    row = rows(d)[-1]
+                    assert "IGORLM ERROR" not in out and "no matches" not in out, (pattern, out)
+                    assert (row["ok"], row.get("hits_total")) == (True, 1), (pattern, row)
+                    assert f"\n  {line}: {lines[line - 1]}\n" in out, (pattern, out)
+        finally:
+            server._search_engines = real
+
+
+def so_w01_a_path_that_names_no_drive_is_refused_like_a_relative_one():
+    """FR-7 on both systems: the shared daemon (--transport http) refuses a relative path
+    and searches an absolute one, `~/x` included. A path that starts at a separator is
+    absolute on Linux; on Windows it names no drive (the system has to add the daemon's
+    current one), so it is refused too, never searched on a drive the caller did not name."""
+    saved, server._TRANSPORT = server._TRANSPORT, "http"
+    try:
+        with isolated(), tempfile.TemporaryDirectory() as tree:
+            write(os.path.join(tree, "a.py"), "hay\n")
+            rooted = os.sep + "igorlm-absent-dir"
+            needs_drive = os.path.splitdrive(os.path.abspath(rooted))[0] != ""
+            for path, refused in ((tree, False), (shown(tree), False),
+                                  (os.path.join("~", "igorlm-absent-dir"), False),
+                                  ("rel/x", True), (".", True), ("a.py", True),
+                                  (rooted, needs_drive), ("/igorlm-absent-dir", needs_drive)):
+                out = server.search(pattern="absent_zz", paths=[path], question="q")
+                assert out.startswith("IGORLM ERROR: relative path(s)") == refused, (path, out)
+                assert refused or out.startswith(("no matches for", "IGORLM ERROR: no such "
+                                                  "paths")), (path, out)
+    finally:
+        server._TRANSPORT = saved
 
 
 # ---- TM-01: search end to end with a scripted model reply -----------------------------------
@@ -314,11 +424,11 @@ def tm01_search_lists_every_hit_under_the_synthesis():
         with open(raw) as f:
             nlines = f.read().count("\n")
     src = os.path.join(tree, "src")
-    lines = [f"── hits: 3 in 2 files under {src} · {MODE_TEXT} ──", "a.py (2)",
+    lines = [f"── hits: 3 in 2 files under {shown(src)} · {MODE_TEXT} ──", "a.py (2)",
              "  2- pad 2", "  3- pad 3", "* 4: needle_x = 4  # IGORLM ERROR in a hit",
              "  5- pad 5", "  6- pad 6", "  7- pad 7", "  8- pad 8",
              "* 9: needle_x = 9  # results may be PARTIAL, see b.c:7", "  10- pad 10",
-             "  11- pad 11", "b.py (1)", "  2: needle_x = 2", f"no hits: {other}",
+             "  11- pad 11", "b.py (1)", "  2: needle_x = 2", f"no hits: {shown(other)}",
              "⚠ unverified b.py:300: not a hit or context line",
              "⚠ unverified z.txt:1: not among the files with hits", sh.CLOSE]
     block = "\n\n" + "\n".join(lines)
@@ -347,7 +457,7 @@ def tm01_search_without_evidence_keeps_numbers_and_drops_text():
             with scripted(f"needle_x is set at {a}:4 and a.py:9."):
                 out = server.search(pattern="needle_x", paths=[tree], question="q", **kwargs)
             (row,) = rows(d)
-        tail = "\n".join([f"── hits: 3 in 2 files under {os.path.join(tree, 'src')} · "
+        tail = "\n".join([f"── hits: 3 in 2 files under {shown(os.path.join(tree, 'src'))} · "
                           f"{MODE_TEXT} ──", "a.py (2)", "  lines: *4 *9", "b.py (1)",
                           "  lines: 2", sh.CLOSE])
         assert sig.strip_footer(out).endswith("a.py:9.\n\n" + tail), (arm, out)
@@ -368,7 +478,7 @@ def tm01_the_kill_switch_restores_mains_prose_answer():
         size = os.path.getsize(row["raw_path"])
     body = sig.strip_footer(out)
     assert "── hits" not in body and body.split(reply)[1].startswith("\n\n" + ev.OPEN), body
-    assert f"\n✓ {a}:2-6\n" in body, body
+    assert f"\n✓ {shown(a)}:2-6\n" in body, body
     assert model.calls[0][0]["content"] == OLD_SEARCH_SYSTEM + server.SEARCH_CLEW_HINT
     assert "hits_total" not in row and row["claim_cap"] == 30_000, row
     assert row["est_claude_tokens_avoided"] == min(size, 30_000) // 4 - len(body) // 4, row
@@ -379,6 +489,10 @@ TESTS = [so_t11_the_absence_report_names_what_was_searched,
          so_t13_the_counterfactual_cap_is_the_analyzers,
          so_t14_the_prompt_follows_the_kill_switch,
          so_t17_one_owner_per_citation_with_a_clew_dossier,
+         so_t18_pcre_syntax_is_retried_even_when_the_engine_did_not_warn,
+         so_t19_a_machine_with_no_search_engine_fails_loud_and_names_the_fix,
+         so_t20_the_pattern_reaches_the_engine_as_it_was_given,
+         so_w01_a_path_that_names_no_drive_is_refused_like_a_relative_one,
          tm01_search_lists_every_hit_under_the_synthesis,
          tm01_search_without_evidence_keeps_numbers_and_drops_text,
          tm01_the_kill_switch_restores_mains_prose_answer]

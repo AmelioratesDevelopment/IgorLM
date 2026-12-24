@@ -29,10 +29,11 @@ from igorlm import transcripts as tx
 
 
 def put(root, rel, rows=(), raw=None):
-    """Write a file under root; rows are JSON objects, one per line."""
+    """Write a file under root; rows are JSON objects, one per line. The bytes are the ones
+    Claude Code writes on both systems: UTF-8, lines ended by a bare newline."""
     p = os.path.join(root, *rel.split("/"))
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    with open(p, "w") as f:
+    with open(p, "w", encoding="utf-8", newline="\n") as f:
         if raw is not None:
             f.write(raw)
         for r in rows:
@@ -49,6 +50,11 @@ def usage_row(mid, out=1):
 def tool_row(n):
     return {"type": "assistant", "message": {"content": [
         {"type": "tool_use", "id": f"t{i}", "name": "Read", "input": {}} for i in range(n)]}}
+
+
+def rel_to(root, path):
+    """`path` under `root`, spelled with `/` on both systems (the layout's own spelling)."""
+    return os.path.relpath(path, root).replace(os.sep, "/")
 
 
 def tree(d):
@@ -74,8 +80,8 @@ def discover_classifies_every_shape_deterministically():
         again = tx.discover([root])
         assert got == again, "discovery order must be deterministic"
         assert [f.path for f in got] == sorted(f.path for f in got), [f.path for f in got]
-        rel = {os.path.relpath(f.path, root): (f.kind, f.project, f.session, f.workflow,
-                                               f.agent, f.root) for f in got}
+        rel = {rel_to(root, f.path): (f.kind, f.project, f.session, f.workflow,
+                                      f.agent, f.root) for f in got}
         assert rel == {
             "p1/s1.jsonl": ("main", "p1", "s1", "", "", root),
             "p1/s1/subagents/agent-a.jsonl": ("subagent", "p1", "s1", "", "agent-a", root),
@@ -84,7 +90,7 @@ def discover_classifies_every_shape_deterministically():
             "p2/s2.jsonl": ("main", "p2", "s2", "", "", root),
         }, rel
         journals = tx.discover([root], kinds=("workflow_journal",))
-        assert [os.path.relpath(f.path, root) for f in journals] == \
+        assert [rel_to(root, f.path) for f in journals] == \
             ["p1/s1/subagents/workflows/wf_x/journal.jsonl"], journals
         assert tx.discover([os.path.join(d, "missing")]) == []
 
@@ -116,7 +122,7 @@ def a_partial_last_line_is_read_exactly_once_when_complete():
         state, seen = {}, []
         tx.scan(state, [root], on_row=lambda tf, e, r: seen.append(r["message"]["id"]))
         assert seen == ["m1"], seen
-        with open(path, "a") as f:
+        with open(path, "a", encoding="utf-8", newline="\n") as f:
             f.write(second[25:] + "\n")
         tx.scan(state, [root], on_row=lambda tf, e, r: seen.append(r["message"]["id"]))
         assert seen == ["m1", "m2"], f"the completed line must be read exactly once: {seen}"
@@ -248,7 +254,7 @@ def a_known_agent_type_is_read_once_and_an_unknown_one_is_retried():
         meta(root, sub + "agent-a1.meta.json", json.dumps({"agentType": "Plan"}))
         meta(root, sub + "agent-c3.meta.json", json.dumps({"agentType": "general-purpose"}))
         for path in (a, c):
-            with open(path, "a") as f:
+            with open(path, "a", encoding="utf-8", newline="\n") as f:
                 f.write(json.dumps(tool_row(1)) + "\n")
         tx.scan(state, [root])
         assert state[a]["agent_type"] == "Explore", state[a]

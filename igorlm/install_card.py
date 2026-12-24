@@ -1,4 +1,5 @@
-"""The card the Linux installer picks its chat model for (feature_vram_tiers FR-15, OD-11).
+"""The card the installer picks its chat model for (feature_vram_tiers FR-15, OD-11), on
+Linux and on Windows.
 
 `python3 -m igorlm.catalog installer-pins --card` (install.sh) and `--vram-mib MIB` (a
 named card) come here: the card is read with H5's read-only nvidia-smi query, the catalog's one
@@ -10,9 +11,10 @@ entry's CHAT_* pins plus three lines of its own:
   CARD_LINE      one sentence: the card, then the pick with its size first
 
 No card read (no nvidia-smi, a failed run, no memory listed) picks what no machine facts pick,
-the largest approved entry, and the line says why the card was not read (EC-12). sysfs is read
-only to word that line (is an NVIDIA GPU on the PCI bus at all?); it never changes the pick.
-Nothing here writes anything or needs root. Stdlib only, on the system python3.
+the largest approved entry, and the line says why the card was not read (EC-12). The PCI bus
+is read only to word that line (is an NVIDIA GPU on the bus at all? igorlm.hostos.devices:
+sysfs on Linux, the device tree on Windows); it never changes the pick.
+Nothing here writes anything or needs root. Stdlib only, on the system Python.
 """
 from __future__ import annotations
 
@@ -22,10 +24,10 @@ from typing import Any, NamedTuple
 
 from igorlm import catalog
 from igorlm import lmstudio_locate
+from igorlm.hostos import devices as hostdevices
 
-PCI_DEVICES = "/sys/bus/pci/devices"
+PCI_DEVICES = hostdevices.PCI_DEVICES
 NVIDIA_PCI_VENDOR = "0x10de"
-DISPLAY_CLASS_PREFIX = "0x03"          # PCI base class 03: display controller (VGA, 3D, other)
 NOT_READ = "the card could not be read"
 _DETAIL_MAX = 100                      # characters of nvidia-smi's own message kept in the line
 
@@ -57,7 +59,8 @@ def card_from_smi(rc: int, output: str) -> Card:
 
 
 def card_without_smi(nvidia_present: bool) -> Card:
-    """No nvidia-smi was found: why there is no card, by whether sysfs shows an NVIDIA GPU."""
+    """No nvidia-smi was found: why there is no card, by whether the PCI bus shows an NVIDIA
+    GPU."""
     if nvidia_present:
         return Card(None, "an NVIDIA card is present but nvidia-smi was not found (is the "
                           f"NVIDIA driver installed?), so {NOT_READ}")
@@ -65,30 +68,19 @@ def card_without_smi(nvidia_present: bool) -> Card:
                       "vendor's GPU)")
 
 
-def _read_text(path: str) -> str:
-    """A small sysfs file's stripped text, "" when it cannot be read."""
-    try:
-        with open(path, encoding="ascii", errors="replace") as f:
-            return f.read(64).strip().lower()
-    except OSError:
-        return ""
+def nvidia_on_pci(root: str | None = None) -> bool:
+    """Whether a PCI display controller of this machine is NVIDIA's (hostos.devices: the bus
+    itself, so true without a driver). `root` names a tree in sysfs's /sys/bus/pci/devices
+    layout to read instead of this machine. Read-only; an unreadable bus is False."""
+    vendors = (hostdevices.display_vendors() if root is None
+               else hostdevices.sysfs_display_vendors(root))
+    return NVIDIA_PCI_VENDOR in (vendors or ())
 
 
-def nvidia_on_pci(root: str = PCI_DEVICES) -> bool:
-    """Whether any PCI device under `root` (sysfs's /sys/bus/pci/devices layout) is an NVIDIA
-    display controller. Read-only; an unreadable tree is False."""
-    try:
-        slots = os.listdir(root)
-    except OSError:
-        return False
-    return any(_read_text(os.path.join(root, s, "vendor")) == NVIDIA_PCI_VENDOR
-               and _read_text(os.path.join(root, s, "class")).startswith(DISPLAY_CLASS_PREFIX)
-               for s in slots)
-
-
-def read_card(env: Mapping[str, str] | None = None, pci_root: str = PCI_DEVICES) -> Card:
+def read_card(env: Mapping[str, str] | None = None, pci_root: str | None = None) -> Card:
     """This machine's card: H5's read-only nvidia-smi query (IGORLM_NVIDIA_SMI, else PATH,
-    bounded), and sysfs under `pci_root` only when no nvidia-smi is found."""
+    bounded), and the PCI bus (`pci_root`: a sysfs-layout tree instead of this machine's
+    bus) only when no nvidia-smi is found."""
     exe, rc, output = lmstudio_locate.nvidia_smi_query(os.environ if env is None else env)
     if exe is None:
         return card_without_smi(nvidia_on_pci(pci_root))

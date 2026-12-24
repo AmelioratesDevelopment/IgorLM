@@ -12,6 +12,10 @@ beside it, so the real ~/.claude/CLAUDE.md is never read or written. IGORLM_SKIP
 keeps systemctl/installer side effects out of the test (the installer is stubbed so we can
 still assert it was invoked).
 
+The command is igorlm/ctl.py, one body of code for Linux and Windows; every case runs it
+through this system's launcher in the throwaway checkout (tests/ctl_fixture.py: deploy(),
+argv(), env()), so the same assertions hold on both systems.
+
 The doubles here are the checkout fixture's stub install.sh and stub run-tests.sh (see
 make_checkout), which predate feature_dashboard and stand in for no removed code. The two
 stand-ins that bug_update_tray_doctrine and bug_tray_gtk_wayland had approved (TM-1, a stand-in
@@ -23,8 +27,9 @@ outside skip mode under TM-5 (APPROVED by the user 2026-11-18), a recording `sys
 PATH, so the restart it runs never reaches a real unit.
 
 feature_subagent_briefing's cases (IT-2, IT-3, EC-7) use no double at all: uninstall runs
-under IGORLM_SKIP_SERVICES=1 with a PATH of real tools that holds no systemctl and no
-claude, so even a broken skip could not reach the real units or the real registration.
+under IGORLM_SKIP_SERVICES=1 with a sealed PATH (ctl_fixture.sealed_path) that holds no
+systemctl, no schtasks and no claude, so even a broken skip could not reach the real units or
+the real registration.
 
 bug_update_fetch_failure (RT-1..RT-6, no double): a fetch that fails stops update, update
 --dry-run and version --fetch with exit 1 and git's reason; nothing is pulled or installed from
@@ -43,23 +48,29 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CTL = os.path.join(ROOT, "bin", "igorlmctl")
-DOCTRINE_LIB = os.path.join(ROOT, "lib", "doctrine.sh")
-HOOKS_LIB = os.path.join(ROOT, "lib", "hooks.sh")
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import ctl_fixture  # noqa: E402
+from igorlm import claude_config  # noqa: E402
+from igorlm import service_control  # noqa: E402
+from igorlm.hostos import install as hostinstall  # noqa: E402
+from igorlm.gates import launch  # noqa: E402
+
 DOCTRINE_SRC = os.path.join(ROOT, "docs", "claude-instructions.md")
-GIT_ENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e",
-           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e",
-           "IGORLM_SKIP_SERVICES": "1"}
+GIT_IDENTITY = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e",
+                "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e"}
+GIT_ENV = {**os.environ, **GIT_IDENTITY, "IGORLM_SKIP_SERVICES": "1"}
+# Whether the units are systemd's here (unit files under the home, a `systemctl` to stand
+# in for) or another manager's (Windows: scheduled tasks, no unit file).
+SYSTEMD = service_control.manager() == "systemd"
 # Hard-coded on purpose (see tests/test_install_check.py): installed hosts carry this text.
 BEGIN = "<!-- IGORLM:BEGIN (managed by install.sh — do not hand-edit between these markers) -->"
 END = "<!-- IGORLM:END -->"
 UNMARKED = "# Mine\n\n## Prefer Igorlm for token-heavy work\n\nA hand-pasted doctrine body.\n"
-# igorlm/integration.py and what it imports: enough to read the wiring mode in a fake checkout.
-INTEGRATION_MODULES = ("__init__.py", "integration.py", "setting.py", "briefing_log.py",
-                       "statefile.py", "version.py",
-                       # integration.REPO is release.layout's stable root (feature_release_updates)
-                       "release/__init__.py", "release/layout.py", "release/state.py",
-                       "release/tree.py", "release/atomic.py")
+# igorlm/integration.py and what it imports besides the command's own modules
+# (ctl_fixture.MODULES): enough to read the wiring mode in a fake checkout.
+INTEGRATION_MODULES = ("igorlm/integration.py", "igorlm/setting.py", "igorlm/briefing_log.py",
+                       "igorlm/statefile.py")
 
 
 def git(cwd, *args, check=True):
@@ -73,18 +84,14 @@ def home_of(work):
 
 
 def ctl_run(work, *args, env=None):
-    """Run the deployed copy of igorlmctl inside `work`, with HOME = home_of(work), and
-    return the CompletedProcess (stdout and stderr apart).
+    """Run the deployed copy of igorlmctl inside `work` through this system's launcher, with
+    the home home_of(work) (ctl_fixture.env: services off, nothing opened), and return the
+    CompletedProcess (stdout and stderr apart).
     `env` overrides the environment; a None value unsets that variable."""
-    e = {**GIT_ENV, "HOME": home_of(work)}
-    for k, v in (env or {}).items():
-        if v is None:
-            e.pop(k, None)
-        else:
-            e[k] = v
-    os.makedirs(e["HOME"], exist_ok=True)
-    return subprocess.run([os.path.join(work, "bin", "igorlmctl"), *args], cwd=work,
-                          env=e, capture_output=True, text=True, timeout=120)
+    e = ctl_fixture.env(home_of(work), **{**GIT_IDENTITY, **(env or {})})
+    return subprocess.run(ctl_fixture.argv(work, *args), cwd=work, env=e,
+                          capture_output=True, text=True, encoding="utf-8", timeout=120,
+                          stdin=subprocess.DEVNULL)
 
 
 def ctl(work, *args, env=None):
@@ -94,32 +101,28 @@ def ctl(work, *args, env=None):
 
 
 def make_checkout(tmp, tests_exit=0, name="work", installer_says="", integration=False):
-    """A fake deployment: bin/igorlmctl, lib/doctrine.sh + docs/claude-instructions.md (what
-    update's doctrine check reads), a stub installer that records its invocation, a stub
-    run-tests.sh with a chosen exit code, and a bare origin it tracks. `installer_says` is extra text the stub
-    installer prints (what a real one would show). `integration` also deploys the real
-    igorlm/integration.py and the modules it imports, so the Claude Code wiring mode
-    (feature_claude_code_plugin FR-5) can be read; without them igorlmctl reads `settings`."""
+    """A fake deployment: the command (its launchers and the modules it imports,
+    ctl_fixture.deploy: igorlm/claude_config.py, the one implementation of the doctrine's
+    classification and of the settings.json hook edits, is among them) +
+    docs/claude-instructions.md (what update's doctrine check reads), a stub installer that
+    records its invocation, a stub run-tests.sh with a chosen exit code, and a bare origin it
+    tracks. Both stubs are bash scripts under the names the real ones have: where a script is
+    not started by its `#!` line, the command starts them in the bash IgorLM's scripts run in
+    (igorlm/hostos/launchers.py script_argv), as it starts the real install.sh there.
+    `installer_says` is extra text the stub installer prints (what a real one would show).
+    `integration` also deploys the real igorlm/integration.py and the modules it imports, so
+    the Claude Code wiring mode (feature_claude_code_plugin FR-5) can be read; without them
+    igorlmctl reads `settings`."""
     work, origin = os.path.join(tmp, name), os.path.join(tmp, "origin.git")
-    os.makedirs(os.path.join(work, "bin"))
-    shutil.copy2(CTL, os.path.join(work, "bin", "igorlmctl"))
-    os.makedirs(os.path.join(work, "lib"))
-    for lib in (DOCTRINE_LIB, HOOKS_LIB):     # absent before their fix: igorlmctl must cope
-        if os.path.exists(lib):
-            shutil.copy2(lib, os.path.join(work, "lib", os.path.basename(lib)))
+    ctl_fixture.deploy(work, *(INTEGRATION_MODULES if integration else ()))
     os.makedirs(os.path.join(work, "docs"))
     shutil.copy2(DOCTRINE_SRC, os.path.join(work, "docs", "claude-instructions.md"))
-    os.makedirs(os.path.join(work, "igorlm"))
-    if integration:
-        for mod in INTEGRATION_MODULES:
-            os.makedirs(os.path.dirname(os.path.join(work, "igorlm", mod)), exist_ok=True)
-            shutil.copy2(os.path.join(ROOT, "igorlm", mod), os.path.join(work, "igorlm", mod))
-        with open(os.path.join(work, ".gitignore"), "w") as f:
-            f.write("__pycache__/\n")       # as the real checkout's: reading the mode compiles
-    with open(os.path.join(work, "install.sh"), "w") as f:
+    with open(os.path.join(work, ".gitignore"), "w") as f:
+        f.write("__pycache__/\n")       # as the real checkout's: the command's modules compile
+    with open(os.path.join(work, "install.sh"), "w", newline="\n") as f:
         f.write('#!/usr/bin/env bash\necho "stub-installer ran $*" >> "$(dirname "$0")/installer.log"\n'
                 + (f"cat <<'SAYS'\n{installer_says}SAYS\n" if installer_says else ""))
-    with open(os.path.join(work, "run-tests.sh"), "w") as f:
+    with open(os.path.join(work, "run-tests.sh"), "w", newline="\n") as f:
         f.write(f'#!/usr/bin/env bash\necho "stub tests"\nexit {tests_exit}\n')
     for n in ("install.sh", "run-tests.sh"):
         os.chmod(os.path.join(work, n), 0o755)
@@ -177,17 +180,10 @@ def version_reports_dirty_and_behind():
         assert "dirty=yes" in out and "behind=1" in out, out
 
 
-def deploy_version_module(work):
-    """Give a fake deployment the real igorlm/version.py (feature_release_updates FR-1)."""
-    shutil.copy2(os.path.join(ROOT, "igorlm", "version.py"),
-                 os.path.join(work, "igorlm", "version.py"))
-
-
 def version_prints_the_version_facts_first_then_the_git_line():
     """FR-1 / Task 1.1: `version` leads with version.py's facts, then today's git line."""
     with tempfile.TemporaryDirectory() as tmp:
         work, _ = make_checkout(tmp)
-        deploy_version_module(work)
         with open(os.path.join(work, "igorlm", "VERSION"), "w") as f:
             f.write("0.9.3\n")
         git(work, "add", "-A")
@@ -204,10 +200,7 @@ def version_on_a_release_tree_prints_its_facts_and_exits_0():
     """A release tree has no .git: `version` says what it is instead of "not a git checkout"."""
     with tempfile.TemporaryDirectory() as tmp:
         work = os.path.join(tmp, "rel")
-        os.makedirs(os.path.join(work, "bin"))
-        os.makedirs(os.path.join(work, "igorlm"))
-        shutil.copy2(CTL, os.path.join(work, "bin", "igorlmctl"))
-        deploy_version_module(work)
+        ctl_fixture.deploy(work)
         sha = "0123456789abcdef0123456789abcdef01234567"
         with open(os.path.join(work, "RELEASE.json"), "w") as f:
             json.dump({"version": "0.9.4", "commit": sha, "channel": "pilot"}, f)
@@ -445,23 +438,20 @@ def contribute_with_nothing_to_send_says_so():
 # ---- update and the units (the update half of bug_update_tray_doctrine) -----------
 
 def ctl_body(name):
-    """bin/igorlmctl's `name() ...` source, closing brace included: its one line when it
-    closes there, else up to the first `}` at column 0."""
-    with open(CTL) as f:
-        text = f.read()
-    start = text.index(f"\n{name}()") + 1
-    first = text[start:text.index("\n", start)]
-    return first if first.rstrip().endswith("}") else text[start:text.index("\n}", start) + 2]
+    """The source of igorlm/ctl.py's function `name`."""
+    return ctl_fixture.function_source(name)
 
 
 def update_restarts_only_the_units_statically():
     """T-4 (FR-1), static, after feature_dashboard FR-17: do_update's non-skip branch restarts
-    the units and nothing else; a legacy tray is the installer's to stop (lib/legacy_tray.sh)."""
-    text = open(CTL).read()
-    body = text[text.index("do_update() {"):text.index("\ndo_contribute()")]
-    branch = body[body.index('IGORLM_SKIP_SERVICES:-0}" = 1'):]
-    non_skip = branch[branch.index("\n    else\n"):branch.index("\n    fi\n")]
-    assert "systemctl --user restart" in non_skip, non_skip
+    the units and nothing else; a legacy tray is the installer's to stop."""
+    body = ctl_body("do_update")
+    branch = body[body.index("if skip_services():"):]
+    non_skip = branch[branch.index("\n    else:\n"):branch.index("\n    if stashed:")]
+    assert "restart_units()" in non_skip, non_skip
+    restart = ctl_body("restart_units")
+    assert 'service_control.control(\n        "restart", [service_control.balancer_unit(), ' \
+        'service_control.daemon_unit()]' in restart, restart
     calls = re.findall(r"\b(?:tray_\w+|do_tray)\b", body)
     assert not calls, f"do_update still calls the tray code: {calls}"
 
@@ -482,10 +472,27 @@ def t67_update_restarts_the_units_outside_skip_mode():
     replaces the end-to-end coverage FR-17 removed. TM-5, APPROVED 2026-11-18: the
     `systemctl` PATH resolves is a recording fake; the test checks so before update runs. The
     fake checkout has no .venv, so the doctor step after the restart finds no interpreter and
-    runs nothing."""
+    runs nothing.
+
+    Where the units are not systemd's (Windows: scheduled tasks) there is no systemctl to
+    stand in for, and no double: the restart goes to the real manager for the two unit names
+    ctl_fixture.env() gives, which no machine has, so the manager's refusal of each, the
+    balancer first, is what shows the call was made (and nothing can be restarted)."""
     with tempfile.TemporaryDirectory() as tmp:
         work, origin = make_checkout(tmp)
         advance_origin(tmp, origin)
+        if not SYSTEMD:
+            rc, out = ctl(work, "update", env={"IGORLM_SKIP_SERVICES": None})
+            assert rc == 0, out
+            assert "restarting units" in out and "not restarting units" not in out, out
+            said = [ln.strip() for ln in out.splitlines() if ln.startswith("    igorlm-test-")]
+            units = [ctl_fixture.TEST_UNITS[k] for k in ("IGORLM_BALANCER_UNIT",
+                                                         "IGORLM_DAEMON_UNIT")]
+            assert [ln.split(":", 1)[0] for ln in said] == units, out
+            with open(os.path.join(work, "installer.log")) as f:
+                assert "stub-installer ran" in f.read(), "the restart follows the installer"
+            assert git(work, "rev-parse", "HEAD") == git(work, "rev-parse", "origin/main"), out
+            return
         fake_bin, log = os.path.join(tmp, "fake-bin"), os.path.join(tmp, "systemctl.log")
         os.makedirs(fake_bin)
         fake = os.path.join(fake_bin, "systemctl")
@@ -495,8 +502,9 @@ def t67_update_restarts_the_units_outside_skip_mode():
         path = fake_bin + os.pathsep + os.environ.get("PATH", "")
         assert shutil.which("systemctl", path=path) == fake, shutil.which("systemctl", path=path)
         assert not os.path.exists(os.path.join(work, ".venv")), "no doctor can run here"
-        rc, out = ctl(work, "update", env={"IGORLM_SKIP_SERVICES": None, "PATH": path,
-                                           "FAKE_SYSTEMCTL_LOG": log})
+        rc, out = ctl(work, "update", env={
+            "IGORLM_SKIP_SERVICES": None, "PATH": path, "FAKE_SYSTEMCTL_LOG": log,
+            "IGORLM_DAEMON_UNIT": None, "IGORLM_BALANCER_UNIT": None})
         assert rc == 0, out
         assert "restarting units" in out and "not restarting units" not in out, out
         with open(log) as f:
@@ -621,39 +629,32 @@ def update_passes_only_no_doctrine_so_the_briefing_hook_deploys():
             assert f.read() == "stub-installer ran --no-doctrine\n"
 
 
-# Real tools only, by symlink: everything `igorlmctl uninstall` runs under
-# IGORLM_SKIP_SERVICES=1, and deliberately no systemctl and no claude.
-SAFE_TOOLS = ("dirname", "readlink", "mktemp", "rm", "mkdir", "cp", "mv", "date", "basename",
-              "cat")
-
-
-def safe_path(tmp, jq=True):
-    """A PATH directory holding SAFE_TOOLS (and jq, when asked) and nothing else."""
-    d = os.path.join(tmp, "safe-bin-jq" if jq else "safe-bin")
-    os.makedirs(d)
-    for tool in SAFE_TOOLS + (("jq",) if jq else ()):
-        found = shutil.which(tool)
-        assert found, f"{tool} is not installed"
-        os.symlink(found, os.path.join(d, tool))
-    return d
+def safe_path(tmp, python3=True):
+    """A sealed PATH (ctl_fixture.sealed_path): the system Python, which the command runs on,
+    and the launcher's own needs; no systemctl, no schtasks, no claude and no jq (nothing in
+    uninstall needs jq any more). `python3=False` leaves the Python out: the launcher then
+    has nothing to start the command with."""
+    return ctl_fixture.sealed_path(tmp, python=python3)
 
 
 def briefed_settings(work):
-    """A settings.json holding this checkout's four hooks (three gates and the briefing) for
-    `work`, plus someone else's PreToolUse and SubagentStart hooks."""
-    gates = os.path.join(os.path.realpath(work), "igorlm", "gates")
-    def group(cmd, matcher=None, timeout=10):
+    """A settings.json holding this checkout's five hooks (four gates and the briefing) for
+    `work`, as the installer registers them on this system (igorlm/gates/launch.py: the
+    script's path on Linux, `python` and the script on Windows), plus someone else's
+    PreToolUse and SubagentStart hooks."""
+    def group(fields, matcher=None, timeout=10):
         g = {"matcher": matcher} if matcher else {}
-        g["hooks"] = [{"type": "command", "command": cmd, "timeout": timeout}]
+        g["hooks"] = [{"type": "command", **fields, "timeout": timeout}]
         return g
+    ours = {"PreToolUse": [], "SubagentStart": []}
+    for hook in claude_config.hook_table(os.path.realpath(work)):
+        ours[hook.event].append(group(launch.fields(list(hook.argv)), hook.matcher,
+                                      hook.timeout))
+    assert [len(ours[event]) for event in ours] == [4, 1], ours
     return {"model": "opus", "hooks": {
-        "PreToolUse": [group("/x/lint.sh", "Edit"),
-                       group(os.path.join(gates, "read_gate.sh"), "Read"),
-                       group(os.path.join(gates, "bash_gate.py"), "Bash"),
-                       group(os.path.join(gates, "clew_gate.py"),
-                             "mcp__(plugin_clew_)?clew__dossier")],
-        "SubagentStart": [group("/x/other.sh", "Explore"),
-                          group(os.path.join(gates, "subagent_brief.py"), timeout=5)]}}
+        "PreToolUse": [group({"command": "/x/lint.sh"}, "Edit"), *ours["PreToolUse"]],
+        "SubagentStart": [group({"command": "/x/other.sh"}, "Explore"),
+                          *ours["SubagentStart"]]}}
 
 
 def foreign_only(settings):
@@ -671,12 +672,12 @@ def write_json(path, obj):
         f.write("\n")
 
 
-def uninstall_removes_all_four_hooks_and_the_pointer():
+def uninstall_removes_all_five_hooks_and_the_pointer():
     """RT-3 (feature_claude_code_plugin, was IT-3 of feature_subagent_briefing): uninstall
-    backs settings.json up once and removes this checkout's four hooks (the Read, Bash and
+    backs settings.json up once and removes this checkout's five hooks (the Read, Bash, PowerShell and
     clew gates and the SubagentStart briefing) and the install pointer. Someone else's hooks
-    are untouched, and with IGORLM_SKIP_SERVICES=1 no systemctl, claude or python command
-    is even attempted."""
+    are untouched, and with IGORLM_SKIP_SERVICES=1 no systemctl or claude command is even
+    attempted (the sealed PATH holds neither)."""
     with tempfile.TemporaryDirectory() as tmp:
         work, _ = make_checkout(tmp)
         settings = os.path.join(home_of(work), ".claude", "settings.json")
@@ -692,40 +693,45 @@ def uninstall_removes_all_four_hooks_and_the_pointer():
         assert "command not found" not in out, f"a skipped command still ran:\n{out}"
         with open(settings) as f:
             after = json.load(f)
-        assert after == foreign_only(start), f"only our four entries may go:\n{after}"
+        assert after == foreign_only(start), f"only our five entries may go:\n{after}"
         backups = os.listdir(os.path.join(state, "backups"))
         assert len(backups) == 1 and backups[0].startswith("settings.json."), backups
-        for name in ("Read gate", "Bash gate", "Clew gate", "SubagentStart briefing"):
+        for name in ("Read gate", "Bash gate", "PowerShell gate", "Clew gate",
+                     "SubagentStart briefing"):
             assert f"removed the {name} hook" in out, out
         assert not os.path.exists(pointer), "the install pointer survived uninstall"
         assert "removed the install pointer" in out, out
 
 
-def uninstall_without_the_hook_or_jq_changes_nothing():
-    """EC-7 (FR-7): with our hooks absent, without jq, or when the backup cannot be taken
-    (quality gate M3), uninstall leaves settings.json byte-identical and says why; the
-    last two name the manual removal."""
+def uninstall_without_the_hook_or_python3_changes_nothing():
+    """EC-7 (FR-7): with our hooks absent, without a Python on PATH (the command runs on it,
+    so the launcher stops there: exit 127 and its one line, nothing attempted), or when the
+    backup cannot be taken (quality gate M3), uninstall leaves settings.json byte-identical
+    and says why; the last names the manual removal. None of it needs jq: no PATH here holds
+    it."""
     with tempfile.TemporaryDirectory() as tmp:
         work, _ = make_checkout(tmp)
         settings = os.path.join(home_of(work), ".claude", "settings.json")
         write_json(settings, foreign_only(briefed_settings(work)))
         before = open(settings, "rb").read()
-        with_jq = safe_path(tmp)
-        rc, out = ctl(work, "uninstall", env={"PATH": with_jq})
+        with_python3 = safe_path(tmp)
+        assert not shutil.which("jq", path=with_python3), "the sealed PATH holds jq"
+        rc, out = ctl(work, "uninstall", env={"PATH": with_python3})
         assert rc == 0 and "not registered" in out, out
         assert open(settings, "rb").read() == before
         write_json(settings, briefed_settings(work))
         before = open(settings, "rb").read()
-        rc, out = ctl(work, "uninstall", env={"PATH": safe_path(tmp, jq=False)})
-        assert rc == 0, out
-        assert "by hand" in out and "subagent_brief.py" in out, out
+        rc, out = ctl(work, "uninstall", env={"PATH": safe_path(tmp, python3=False)})
+        assert rc == 127 and "Python 3.11 or newer is needed" in out, (rc, out)
+        assert "removed" not in out and "uninstalled" not in out, f"something still ran:\n{out}"
         assert open(settings, "rb").read() == before
         backups = os.path.join(home_of(work), ".local", "state", "igorlm", "backups")
         os.makedirs(os.path.dirname(backups), exist_ok=True)
         with open(backups, "w") as f:                 # M3: the backup cannot be taken
             f.write("not a directory\n")
-        rc, out = ctl(work, "uninstall", env={"PATH": with_jq})
+        rc, out = ctl(work, "uninstall", env={"PATH": with_python3})
         assert rc == 0 and "could not back up" in out and "by hand" in out, out
+        assert "subagent_brief.py" in out, out
         assert open(settings, "rb").read() == before, "no backup, no edit"
 
 
@@ -784,25 +790,38 @@ def write_units(work, names, text="[Unit]\nDescription=x\n"):
 def uninstall_removes_the_report_timer_units_and_only_those():
     """T-19 (FR-9): `igorlmctl uninstall` (IGORLM_SKIP_SERVICES=1, no systemctl on the
     PATH at all) removes both report units, leaves the main units in place (as the skip mode
-    always has), says so, and leaves a timer the user MASKED (a symlink to /dev/null) alone."""
+    always has), says so, and leaves a timer the user MASKED (a symlink to /dev/null) alone.
+
+    Unit FILES are systemd's. Where a unit is no file (Windows: a scheduled task, which the
+    skip mode must not touch) the same run removes no file of that name and claims no
+    removal. The run uses the report units' real names (ctl_fixture.env() otherwise gives a
+    test's own): in the skip mode they are only files under the scratch home."""
+    def real_names(tmp):
+        return {"PATH": safe_path(tmp), "IGORLM_REPORT_UNIT": None}
     with tempfile.TemporaryDirectory() as tmp:
         work, _ = make_checkout(tmp)
         write_units(work, REPORT_UNITS + MAIN_UNITS)
-        rc, out = ctl(work, "uninstall", env={"PATH": safe_path(tmp)})
+        rc, out = ctl(work, "uninstall", env=real_names(tmp))
         assert rc == 0 and "command not found" not in out, out
+        if not SYSTEMD:
+            assert service_control.unit_path(REPORT_UNITS[0], home_of(work)) is None
+            for n in REPORT_UNITS + MAIN_UNITS:
+                assert os.path.exists(os.path.join(unit_dir(work), n)), f"{n} is no unit here"
+            assert "igorlm-report" not in out, f"nothing was removed, and nothing says so:\n{out}"
+            return
         for n in REPORT_UNITS:
             assert not os.path.lexists(os.path.join(unit_dir(work), n)), n
         for n in MAIN_UNITS:
             assert os.path.exists(os.path.join(unit_dir(work), n)), f"{n} must stay"
         assert "igorlm-report" in out, out
-        rc, out = ctl(work, "uninstall", env={"PATH": safe_path(tmp, jq=False)})
+        rc, out = ctl(work, "uninstall", env=real_names(tmp))
         assert rc == 0, out                                   # nothing left: still fine
     with tempfile.TemporaryDirectory() as tmp:
         work, _ = make_checkout(tmp)
         write_units(work, ("igorlm-report.service",))
         mask = os.path.join(unit_dir(work), "igorlm-report.timer")
         os.symlink("/dev/null", mask)
-        rc, out = ctl(work, "uninstall", env={"PATH": safe_path(tmp)})
+        rc, out = ctl(work, "uninstall", env=real_names(tmp))
         assert rc == 0 and os.readlink(mask) == "/dev/null", out
         assert not os.path.exists(os.path.join(unit_dir(work), "igorlm-report.service"))
         assert "masked" in out, out
@@ -810,18 +829,30 @@ def uninstall_removes_the_report_timer_units_and_only_those():
 
 def uninstall_removes_the_report_units_in_the_non_skip_branch_too():
     """FR-9 (static): the real branch stops the timer before the files go, the helper runs in
-    BOTH branches of do_uninstall, and the skip mode does not call systemctl for it."""
+    BOTH branches of do_uninstall, and the skip mode does not call the service manager for
+    it."""
     body = ctl_body("do_uninstall")
-    assert body.count("uninstall_report_timer") == 2, body
+    assert body.count("uninstall_report_timer(tree)") == 2, body
     helper = ctl_body("uninstall_report_timer")
-    assert helper.index("IGORLM_SKIP_SERVICES") < helper.index("systemctl"), helper
-    assert "disable --now" in helper and "igorlm-report.timer" in helper, helper
+    code = helper[helper.index('"""', 10) + 3:]             # past the docstring
+    assert code.index("if not skip:") < code.index("service_control.retire(timer)") \
+        < code.index("remove_file(path)"), code
+    assert code.count("service_control.retire(") == 1 and \
+        code.count("service_control.control(") == 1, "both manager calls sit under `if not skip`"
+    guarded = code[code.index("if not skip:"):code.index("paths = ")]
+    assert "service_control.retire(timer)" in guarded and \
+        'service_control.control("stop", [service]' in guarded, guarded
+    assert service_control.retire_argv("igorlm-report.timer") == [
+        "systemctl", "--user", "disable", "--now", "igorlm-report.timer"]
+    from igorlm import ctl
+    assert ctl.report_units() == ("igorlm-report.service", "igorlm-report.timer") or \
+        os.environ.get(ctl.REPORT_UNIT_ENV), ctl.report_units()
 
 
 def update_relays_the_installers_report_timer_lines():
     """FR-9: update hides the installer's output unless it fails, so the step 8b lines it
     printed (and only those) are shown, which is how the operator hears the timer landed."""
-    says = ("[8/11] app-grid launcher\n  ok launcher thing\n[8b/11] report refresh timer\n"
+    says = (f"[8/11] {hostinstall.ENTRY_NAME}\n  ok launcher thing\n[8b/11] report refresh timer\n"
             "  ok report timer units written\n  -> timer enabled\n[9/11] registration\n"
             "  ok registered\n")
     with tempfile.TemporaryDirectory() as tmp:
@@ -929,7 +960,10 @@ def rt5_a_partial_fetch_is_a_failure_with_gits_first_error():
         rc, out = ctl(work, "update")
         assert rc == 1, out
         line = fetch_failed_line(out)
-        assert line.startswith(FETCH_FAILED + "error: cannot lock ref"), line
+        # Older gits name the ref first; git 2.5x prints only its summary (then the hint).
+        assert line.startswith((FETCH_FAILED + "error: cannot lock ref",
+                                FETCH_FAILED + "error: some local refs could not be updated — ")), line
+        assert "try running —" not in line, line        # never cut in mid-sentence
         assert "git remote prune origin" in out, "git's own hint stays among its lines"
         assert git(work, "rev-parse", "origin/main") != head, "the fetch did move origin/main"
         assert_nothing_changed(work, head, out)
@@ -972,9 +1006,9 @@ TESTS = [version_reports_commit_branch_and_clean_tree, version_reports_dirty_and
          update_refreshes_only_a_stale_managed_doctrine,
          update_is_silent_about_a_current_or_missing_doctrine,
          update_passes_only_no_doctrine_so_the_briefing_hook_deploys,
-         uninstall_removes_all_four_hooks_and_the_pointer,
+         uninstall_removes_all_five_hooks_and_the_pointer,
          t19_update_in_plugin_mode_leaves_the_claude_md_doctrine_alone,
-         uninstall_without_the_hook_or_jq_changes_nothing,
+         uninstall_without_the_hook_or_python3_changes_nothing,
          uninstall_removes_the_report_timer_units_and_only_those,
          uninstall_removes_the_report_units_in_the_non_skip_branch_too,
          update_relays_the_installers_report_timer_lines,

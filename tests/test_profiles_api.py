@@ -45,6 +45,7 @@ for _knob in ("IGORLM_VISION_PLACEMENT", "IGORLM_VISION_CTX", "IGORLM_CATALOG_FI
     os.environ.pop(_knob, None)
 from igorlm import model_profiles as mp  # noqa: E402
 from igorlm import vision_placement as vp  # noqa: E402
+import file_trouble  # noqa: E402
 from profile_fixtures import LAPTOP, UNKNOWN  # noqa: E402
 from profile_fixtures import approved_vision as _approved_vision, chat as _chat  # noqa: E402
 try:
@@ -247,15 +248,15 @@ def tm4_a_stored_change_kicks_the_change_port_once():
 
 
 def ec15_an_unwritable_state_dir_is_503_and_nothing_changes():
-    if os.geteuid() == 0:
-        return
+    """The state directory refuses new files for real on either system
+    (tests/file_trouble.py: mode 0500 on Linux, a deny entry in its access list on Windows)."""
     state, vision, rec = _state(), _approved_vision(), Recorder()
-    os.chmod(state, 0o500)
-    try:
+    with file_trouble.refusing(state) as refused:
+        if not refused:                 # root writes anyway: the case cannot be made
+            print("  ec15: this user cannot be refused a write (root); not tested here")
+            return
         status, body = pa.set_value(_ports(state, changed=rec), {
             "entry": vision["id"], "setting": "vision_placement", "value": "gpu"})
-    finally:
-        os.chmod(state, 0o700)
     assert status == 503 and body["error"].startswith("the model overrides could not be "
                                                       "written"), (status, body)
     assert rec.calls == []

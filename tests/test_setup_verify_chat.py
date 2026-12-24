@@ -51,7 +51,9 @@ download request, had one been made, would end the job `interrupted`.
 PORTS, not stand-ins (as tests/test_catalog_jobs.py): the Runner is given its state directory,
 models folder, catalog loader, base URL and the FR-10 gate as
 catalog.catalog_actions_allowed() over fixed facts (applies=True, api_up=True). The hasher is
-the real catalog_jobs.sha256_file. setup_actions.Ports carries the real Runner's start (in its
+the real catalog_jobs.sha256_file (in the one case that changes a file while it is hashed,
+behind `Hashing`, which only adds a flag raised when the first piece has been read).
+setup_actions.Ports carries the real Runner's start (in its
 verify-only mode, as the daemon wires it) as its install port and `lambda: True` as the live
 applies gate, as test_setup_actions does.
 
@@ -66,12 +68,14 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
+import sparse_file  # noqa: E402
 
 FILES = st.stage("igorlm-setup-verify-chat-")
 _TMP = tempfile.mkdtemp(prefix="igorlm-setup-verify-chat-trees-")
@@ -145,11 +149,11 @@ class Stage:
         with open(part, "wb") as f:
             f.write(b"x" * n)
 
-    def runner(self, enabled=True):
-        """A Runner over this stage."""
+    def runner(self, enabled=True, hasher=cj.sha256_file):
+        """A Runner over this stage (`hasher`: the hasher port, the real sha256_file)."""
         return cj.Runner(statedir=lambda: self.state, models_dir=lambda: self.models,
                          entries=lambda: catalog.load(self.catalog), base_url=lambda: CLOSED,
-                         gate=OPEN_GATE, poll_s=0.005, enabled=enabled)
+                         gate=OPEN_GATE, hasher=hasher, poll_s=0.005, enabled=enabled)
 
     def ports(self, runner):
         """The daemon's ports' shape (server._setup_ports): the install port is the Runner's
@@ -523,19 +527,22 @@ def vo_a_wrong_size_file_with_a_part_fails_and_never_downloads():
     _assert_verify_only_failure(_ended(s, True), s.path, "Install")
 
 
-def _until_open(path, timeout=20.0):
-    """Wait until this process holds `path` open (the job's worker hashing it, which it opens
-    only after verify_file() took its "before" stat); Linux /proc/self/fd."""
-    end = time.monotonic() + timeout
-    while time.monotonic() < end:
-        for fd in os.listdir("/proc/self/fd"):
-            try:
-                if os.readlink(f"/proc/self/fd/{fd}") == os.path.realpath(path):
-                    return True
-            except OSError:
-                continue
-        time.sleep(0.001)
-    return False
+class Hashing:
+    """The hasher port for one case: the real catalog_jobs.sha256_file, which also says when
+    it has read its first piece. The job's worker opens the file only after verify_file()
+    took its "before" stat, so from that moment a change to the file is a change WHILE it is
+    hashed. (This process's open files could be listed instead on Linux, /proc/self/fd;
+    Windows has no such list to read, and the port says it on both.)"""
+
+    def __init__(self):
+        self.reading = threading.Event()
+
+    def __call__(self, path, on_chunk=None):
+        def piece(n):
+            self.reading.set()
+            if on_chunk:
+                on_chunk(n)
+        return cj.sha256_file(path, piece)
 
 
 def vo_a_file_that_changes_while_hashed_fails_instead_of_downloading():
@@ -547,11 +554,11 @@ def vo_a_file_that_changes_while_hashed_fails_instead_of_downloading():
         digest.update(zeros)
     s = Stage(pin=(size, digest.hexdigest()))
     os.makedirs(os.path.dirname(s.path), exist_ok=True)
-    with open(s.path, "wb") as f:
-        f.truncate(size)
-    r = s.runner()
+    sparse_file.make(s.path, size)       # no disk on either system (tests/sparse_file.py)
+    hashing = Hashing()
+    r = s.runner(hasher=hashing)
     r.start(CHAT_ID, verify_only=True)
-    assert _until_open(s.path), "the job never opened the file to hash it"
+    assert hashing.reading.wait(20.0), "the job never opened the file to hash it"
     assert (r.job() or {}).get("state") == cj.VERIFYING, r.job()
     st_now = os.stat(s.path)
     os.utime(s.path, ns=(st_now.st_atime_ns, st_now.st_mtime_ns + 10 ** 9))

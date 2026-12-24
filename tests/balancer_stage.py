@@ -21,6 +21,7 @@ import json
 import os
 import shutil
 import socket
+import sys
 import tempfile
 import threading
 import time
@@ -39,7 +40,10 @@ _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 def stage(prefix):
     """A throwaway directory with HOME, IGORLM_BACKENDS and IGORLM_MODELS_FILE pointed
-    into it (the models file absent: the migrated view). Call before importing the balancer."""
+    into it (the models file absent: the migrated view). Call before importing the balancer.
+    Where the system names the home in USERPROFILE (Windows, where that is what `~` reads and
+    HOME is not), that variable names the throwaway home too: otherwise everything the code
+    under test keeps under `~` would be the real user's."""
     root = tempfile.mkdtemp(prefix=prefix)
     atexit.register(shutil.rmtree, root, True)
     home = os.path.join(root, "home")
@@ -48,6 +52,8 @@ def stage(prefix):
     os.environ.update({"HOME": home, "IGORLM_BACKENDS": files.toml,
                        "IGORLM_MODELS_FILE": files.models,
                        "IGORLM_MODE_FILE": os.path.join(root, "mode")})
+    if "USERPROFILE" in os.environ:
+        os.environ["USERPROFILE"] = home
     os.environ.pop("IGORLM_MODE", None)
     # T-39: nothing here saves through the writer, but should anything reach for the
     # balancer by address it finds a closed port, never the live one on :1235.
@@ -65,19 +71,46 @@ class Files:
     def write_toml(self, text):
         with open(self.toml + ".tmp", "w") as f:
             f.write(text)
-        os.replace(self.toml + ".tmp", self.toml)
+        _replace(self.toml + ".tmp", self.toml)
 
     def write_models(self, doc):
         """Atomic, as statefile's write is: a reader sees the old file or the new one."""
         with open(self.models + ".tmp", "w") as f:
             json.dump(doc, f)
-        os.replace(self.models + ".tmp", self.models)
+        _replace(self.models + ".tmp", self.models)
 
     def remove_models(self):
+        remove(self.models)
+
+
+def _replace(src, dst):
+    """os.replace as IgorLM's own writers do it (igorlm.hostos.files.replace): the balancer
+    under test reads these files in its own threads, and Windows refuses to replace a file
+    for the instant in which it is open. Imported here, at the first write: a suite stages
+    its environment (stage()) before it imports anything of igorlm's, and a suite that only
+    starts the balancer as a program never puts the repo root on its path at all."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from igorlm.hostos import files as hostfiles
+    hostfiles.replace(src, dst)
+
+
+def remove(path, wait_s=5.0):
+    """Unlink `path` if it is there. A reader that has it open for an instant (the balancer
+    under test, finishing a reload in its own thread) is waited out: Windows does not remove
+    a file that is open."""
+    deadline = time.monotonic() + wait_s
+    while True:
         try:
-            os.unlink(self.models)
+            os.unlink(path)
+            return
         except FileNotFoundError:
-            pass
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
 
 
 def toml_engine(name, url, model=None, budget=32768, parallel=1, extra=EFFORT):

@@ -1,0 +1,76 @@
+# Every suite, on Linux and on Windows, for every push and pull request.
+#
+# IgorLM is one code base for both systems, and this is where that is enforced: the same
+# runner (tests/run_all.py, what ./run-tests.sh and run-tests.cmd start) must pass on both.
+# Every suite runs on both, with no list of exceptions: a new feature's suite fails the job
+# of a system the feature does not work on yet.
+#
+# What this cannot check: the hosted machines have no GPU and no LM Studio, so nothing here
+# talks to a model. `igorlmctl bench` and the live_*.py checks stay with a real machine.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+# Python's UTF-8 mode, as every IgorLM launcher on Windows runs Python (its default there is a
+# legacy code page); a no-op on Linux.
+env:
+  PYTHONUTF8: "1"
+  # A hosted machine's cores are about half as fast as a workstation's: the one suite with a
+  # CPU-time budget (tests/test_bench_compare.py) reads this factor.
+  IGORLM_TEST_CPU_SCALE: "2"
+  # Nothing a suite does may open a browser or a file on the machine's desktop.
+  IGORLM_NO_OPEN: "1"
+
+jobs:
+  suite:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    # Every suite on a hosted Windows machine takes a little over 30 minutes; the limit only stops a
+    # run that hangs.
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+        # 3.11 is the oldest Python IgorLM supports (stdlib tomllib); 3.13 is a current one.
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+
+      # The daemon's venv, built the way install.sh builds it; tests/run_all.py finds .venv.
+      - name: Build the venv (Linux)
+        if: runner.os == 'Linux'
+        run: python3 -m venv .venv && .venv/bin/pip install --disable-pip-version-check -r requirements.txt
+
+      - name: Build the venv (Windows)
+        if: runner.os == 'Windows'
+        run: python -m venv .venv; .venv\Scripts\python.exe -m pip install --disable-pip-version-check -r requirements.txt
+
+      - name: Identifier scan (no home paths, private addresses or secrets)
+        if: runner.os == 'Linux'
+        run: python3 tools/release/scrub.py
+
+      - name: Run every suite
+        run: python tests/run_all.py
+
+      # The dashboard's Update and Roll back on a release install, run for real as detached
+      # jobs on a scratch home, offline (tests/it_release_windows.py; about four minutes: it
+      # builds four venvs). Opt-in by its variable; it needs the venv built above.
+      - name: Release update and rollback (offline)
+        if: runner.os == 'Windows'
+        env:
+          IGORLM_IT_RELEASE: "1"
+        run: .venv\Scripts\python.exe tests/it_release_windows.py

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """feature_claude_code_plugin Phase 3: the plugin package, its launcher and the marketplace.
 
-claude-plugin/ is a Claude Code plugin that carries no gate code: hooks/hooks.json runs
-`python3 ${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py <hook>`, and that stdlib launcher finds
+claude-plugin/ is a Claude Code plugin that carries no gate code: hooks/hooks.json runs the
+system's Python on `${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py <hook>` (python3 on Linux,
+python on Windows: one shell-form command that picks it, igorlm/gates/launch.py states it and
+why exec form cannot serve both systems), and that stdlib launcher finds
 the installed checkout through ~/.local/state/igorlm/install.json and hands the hook to its
 igorlm/gates/plugin_entry.py in-process. .claude-plugin/marketplace.json at the repo root
 makes a clone of the repo a marketplace. The properties pinned here:
@@ -13,20 +15,25 @@ makes a clone of the repo a marketplace. The properties pinned here:
   * T-14  exit 0 whatever the entry does (raises, sys.exit(1), sys.exit(2)),
   * T-15  hooks.json matches lib/hooks.sh's hooks_table (event, matcher, gate, timeout,
           statusMessage), plus the plugin-only SessionStart hook,
-  * T-16  static package checks: manifest and marketplace fields, exec-form hooks with
-          ${CLAUDE_PLUGIN_ROOT}, no bin/, no MCP server, a stdlib launcher that parses as
+  * T-16  static package checks: manifest and marketplace fields, every hook the one
+          shell-form command of igorlm/gates/launch.py with ${CLAUDE_PLUGIN_ROOT} in double
+          quotes and `"onFailure": "continue"` (no exec form: no one name is Python on Linux
+          and on Windows), no bin/, no MCP server, a stdlib launcher that parses as
           Python 3.8, no write to Claude Code's own files from the plugin side,
   * T-17  the launcher's pointer path is integration's (the launcher half of row 1.1),
   * T-23  timing: launcher -> entry -> read gate adds at most 50 ms at p50 and 120 ms at p95
-          over the read gate run directly (50 runs each, daemon port closed),
+          over the read gate run directly (50 runs each, daemon port closed, both on this
+          interpreter); it also prints, without judging it, what the two registered commands
+          cost as Claude Code starts them (the plugin's goes through a shell),
   * T-24  attribution: the credit (igorlm/credit.py) opens plugin.json's description and
           the marketplace's own description (`claude plugin validate --strict` wants
           one), author is Blake Azuela, claude-plugin/LICENSE is the root
           LICENSE byte for byte, and claude-plugin/README.md carries the credit,
-  * IT-1  the launcher invoked exactly as hooks.json says (argv parsed from it, with
-          ${CLAUDE_PLUGIN_ROOT} substituted), in plugin mode, for all five hooks: the gates
-          deny or brief exactly as they do when run directly, session-start injects the
-          doctrine; also run in-process the way Claude Code's python3 runs it.
+  * IT-1  the launcher invoked exactly as hooks.json says (its command run by the shell
+          Claude Code gives a hook on this system, with ${CLAUDE_PLUGIN_ROOT} substituted), in
+          plugin mode, for all five hooks: the gates deny or brief exactly as they do when
+          run as settings.json runs them, session-start injects the doctrine; also run
+          in-process the way the launcher runs the entry.
 
 (T-18 and T-25 extend tests/test_repo_layout.py.)
 
@@ -59,6 +66,8 @@ sys.path.insert(1, os.path.join(ROOT, "tests"))
 import gate_stubs                     # noqa: E402  TM-1 (approved) for IT-1, and free_port
 import test_plugin_entry as tpe       # noqa: E402  TM-1's fixtures and payloads
 from igorlm.credit import CREDIT      # noqa: E402  the credit's one definition
+from igorlm.gates import launch as hook_launch    # noqa: E402  the hooks' commands, stated once
+from igorlm.hostos import tools as hosttools      # noqa: E402  bash(), slashed()
 
 PY = sys.executable or "python3"
 PLUGIN = os.path.join(ROOT, "claude-plugin")
@@ -72,8 +81,8 @@ DEAD = gate_stubs.free_port()
 SCRATCH = tempfile.mkdtemp(prefix="plugin-package-")   # every temp dir below; removed at exit
 atexit.register(shutil.rmtree, SCRATCH, True)
 atexit.register(shutil.rmtree, tpe.SCRATCH, True)
-HOOK_OF_GATE = {"read_gate": "read", "bash_gate": "bash", "clew_gate": "clew",
-                "subagent_brief": "subagent"}
+HOOK_OF_GATE = {"read_gate": "read", "bash_gate": "bash", "powershell_gate": "powershell",
+                "clew_gate": "clew", "subagent_brief": "subagent"}
 
 
 def load(path):
@@ -220,8 +229,12 @@ def t14_the_launcher_always_exits_zero():
 
 # ---- T-15 / T-16: the package, statically ----------------------------------------------------
 def hooks_table():
-    r = subprocess.run(["bash", "-c", '. "$0" && hooks_table "$1"', HOOKS_LIB, ROOT],
-                       capture_output=True, text=True, timeout=30)
+    """lib/hooks.sh's hooks_table for this checkout, read in the bash IgorLM's scripts run in
+    on this system (Git Bash on Windows, which takes its paths with forward slashes)."""
+    bash = hosttools.bash()
+    assert bash, hosttools.BASH_FIX
+    r = subprocess.run([bash, "-c", '. "$0" && hooks_table "$1"', hosttools.slashed(HOOKS_LIB),
+                        hosttools.slashed(ROOT)], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     return [line.split("|") for line in r.stdout.splitlines()]
 
@@ -232,8 +245,8 @@ def plugin_hooks():
     for event, groups in load(HOOKS_JSON)["hooks"].items():
         for group in groups:
             for h in group["hooks"]:
-                rows.append((event, group.get("matcher", ""), h["args"][-1], h["timeout"],
-                             h["statusMessage"], h))
+                rows.append((event, group.get("matcher", ""), h["command"].split()[-1],
+                             h["timeout"], h["statusMessage"], h))
     return rows
 
 
@@ -248,7 +261,9 @@ def t15_hooks_json_matches_the_settings_hook_table():
     assert session == {("SessionStart", "startup|clear|compact", "session-start", 5,
                         "igorlm doctrine")}, session
     assert got - session == want, f"hooks.json {sorted(got - session)}\ntable {sorted(want)}"
-    assert len(plugin_hooks()) == len(got) == 5, "a hook is listed twice"
+    assert len(plugin_hooks()) == len(got) == 6, "a hook is listed twice"
+    shells = sorted(row[1] for row in got if row[2] in ("bash", "powershell"))
+    assert shells == ["Bash", "PowerShell"], f"the shell gate covers both shell tools: {shells}"
 
 
 def _string_values(obj):
@@ -277,10 +292,19 @@ def t16_static_package_checks():
     hooks = load(HOOKS_JSON)
     assert list(hooks) == ["hooks"], "hooks.json needs the top-level hooks wrapper (F-23)"
     for event, matcher, name, timeout, label, h in plugin_hooks():
-        assert h["type"] == "command" and h["command"] == "python3", h
-        assert h["args"] == ["${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py", name], h
-        assert set(h) == {"type", "command", "args", "timeout", "statusMessage"}, \
-            f"no onFailure, async or shell (F-6): {h}"
+        # Shell form, the one command of launch.py: python3, or python on Windows, runs the
+        # launcher. Not exec form (F-9 as it was): its `command` must be one real executable
+        # on PATH, and no name is Python on both systems.
+        assert h["type"] == "command" and h["command"] == hook_launch.plugin_command(name), h
+        assert '"${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py" ' + name in h["command"], \
+            f"the placeholder in double quotes, as Claude Code's plugin reference asks: {h}"
+        assert "python3" in h["command"] and "py=python;" in h["command"], h
+        # onFailure "continue": where Claude Code finds no Git Bash on Windows it runs shell
+        # form in PowerShell, which cannot read this command, and a failed PreToolUse hook
+        # there blocks the tool unless the hook says to continue. No args, async or shell.
+        assert h["onFailure"] == hook_launch.PLUGIN_ON_FAILURE == "continue", h
+        assert set(h) == {"type", "command", "onFailure", "timeout", "statusMessage"}, \
+            f"no args, async or shell (F-6): {h}"
     for absent in ("bin", ".mcp.json", "skills", "agents", "commands", "CLAUDE.md",
                    "settings.json"):
         assert not os.path.exists(os.path.join(PLUGIN, absent)), f"claude-plugin/{absent}"
@@ -307,18 +331,20 @@ def t17_launcher_and_integration_agree_on_the_pointer():
     from its file) is igorlm.integration's, under briefing_log.state_dir()."""
     from igorlm import briefing_log, integration
     launcher = load_launcher()
-    saved = os.environ.get("HOME")
-    os.environ["HOME"] = home = tempfile.mkdtemp(dir=SCRATCH)
+    saved = {name: os.environ.get(name) for name in ("HOME", "USERPROFILE")}
+    home = tempfile.mkdtemp(dir=SCRATCH)
+    os.environ.update(HOME=home, USERPROFILE=home)        # the home, on either system
     try:
         assert launcher.pointer_path() == integration.pointer_path() == \
             os.path.join(briefing_log.state_dir(), "install.json")
         assert integration.pointer_path().startswith(home + os.sep)
         assert launcher.CONTRACT == integration.CONTRACT
     finally:
-        if saved is None:
-            os.environ.pop("HOME", None)
-        else:
-            os.environ["HOME"] = saved
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
 # ---- T-24: attribution -----------------------------------------------------------------------
@@ -364,15 +390,32 @@ def t23_the_launcher_adds_little_latency():
     p95 = q(times["via"], n=20)[-1] - q(times["direct"], n=20)[-1]
     print(f"  T-23: p50 delta {p50:.1f} ms, p95 delta {p95:.1f} ms "
           f"(direct p50 {statistics.median(times['direct']):.1f} ms)")
-    assert p50 <= 50 and p95 <= 120, (p50, p95)
+    # Not judged, printed: the two commands as Claude Code starts them on this system. The
+    # plugin's is shell form, so it also pays for the shell (`sh` on Linux; Git Bash on
+    # Windows, about 50 ms there), which the settings.json command does not.
+    registered = {"settings": gate_stubs.hook_argv("read"), "plugin": argv_from_hooks_json("read")}
+    env["CLAUDE_PLUGIN_ROOT"] = PLUGIN
+    as_started = {key: [] for key in registered}
+    for _ in range(15):
+        for key, argv in registered.items():
+            start = time.perf_counter()
+            r = subprocess.run(argv, input=stdin, capture_output=True, text=True, env=env,
+                               timeout=30)
+            as_started[key].append((time.perf_counter() - start) * 1000)
+            assert (r.returncode, r.stdout) == (0, ""), (key, r.stdout, r.stderr)
+    print("  T-23: as registered, p50 " + ", ".join(
+        f"{key} {statistics.median(as_started[key]):.1f} ms" for key in registered))
+    assert p50 <= gate_stubs.budget_ms(50) and p95 <= gate_stubs.budget_ms(120), (p50, p95)
 
 
 # ---- IT-1: as Claude Code runs it ------------------------------------------------------------
-def argv_from_hooks_json(name):
-    """The argv Claude Code builds for hook `name` from hooks.json (exec form, F-9)."""
+def argv_from_hooks_json(name, slashed=False):
+    """The argv Claude Code runs hook `name` of hooks.json with on this system: shell form,
+    so its command in `sh -c` (Linux) or Git Bash (Windows), ${CLAUDE_PLUGIN_ROOT} put in
+    (`slashed`: with forward slashes, the other way Claude Code may spell it on Windows)."""
     for _event, _matcher, hook, _t, _l, h in plugin_hooks():
         if hook == name:
-            return [h["command"]] + [a.replace("${CLAUDE_PLUGIN_ROOT}", PLUGIN) for a in h["args"]]
+            return gate_stubs.shell_form_argv(h["command"], PLUGIN, slashed)
     raise AssertionError(f"no {name} hook in hooks.json")
 
 
@@ -388,13 +431,14 @@ def it1_the_launcher_as_hooks_json_runs_it():
             r = subprocess.run(direct, input=stdin, capture_output=True, text=True,
                                timeout=60, cwd=cwd, env=tpe.env_for(home_with(None), **ports))
             want = r.stdout
-            argv = argv_from_hooks_json(hook)
-            env = tpe.env_for(home_with(pointer_to(ROOT)), **ports)
-            env["CLAUDE_PLUGIN_ROOT"] = PLUGIN
-            r = subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=60,
-                               cwd=cwd, env=env)
-            assert r.returncode == 0 and want.strip() and r.stdout == want, \
-                f"{hook}:\nplugin {r.stdout!r}\ndirect {want!r}\n{r.stderr}"
+            for slashed in (False, True):         # either spelling of the plugin's directory
+                argv = argv_from_hooks_json(hook, slashed)
+                env = tpe.env_for(home_with(pointer_to(ROOT)), **ports)
+                env["CLAUDE_PLUGIN_ROOT"] = PLUGIN
+                r = subprocess.run(argv, input=stdin, capture_output=True, text=True,
+                                   timeout=60, cwd=cwd, env=env)
+                assert r.returncode == 0 and want.strip() and r.stdout == want, \
+                    f"{hook}:\nplugin {r.stdout!r}\ndirect {want!r}\n{r.stderr}"
         env = tpe.env_for(home_with(pointer_to(ROOT)), **ports)
         env["CLAUDE_PLUGIN_ROOT"] = PLUGIN
         r = subprocess.run(argv_from_hooks_json("session-start"), input="{}", text=True,

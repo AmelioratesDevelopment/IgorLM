@@ -8,7 +8,7 @@ loaded from another origin, text-only rendering, the About and LM Studio content
 assembler: the order comes from settings_page.PANELS, and a missing or malformed fragment fails
 with a named error), and `igorlmctl settings [panel]` (FR-13: `/settings#<panel>`, an unknown
 panel refused). feature_dashboard Task 2.1: T-28 (the page's tabs are model_select.SETTINGS_PANELS,
-Home first in U-2's order, the TUI's are TUI_PANELS, a subset) and T-34's settings_url half.
+Home first in U-2's order) and T-34's settings_url half.
 
 The page is the module's own assembled document (settings_page.page_html), and the assembler is
 run on real fragment files: the shipped ones, and copies in a temp folder for the failure cases.
@@ -46,6 +46,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
+import ctl_fixture  # noqa: E402
 
 # Nothing here saves a selection, but the model_select CLI runs as a child: it and this process
 # see a closed port as the balancer, never the live :1235 (multi_engine T-39).
@@ -412,11 +413,10 @@ def t21_panels_and_order_come_from_settings_page_panels():
     assert shown == ["panel-about"], shown
 
 
-# ---- T-28 (feature_dashboard Task 2.1): the page's tabs and the TUI's are two lists -------
+# ---- T-28 (feature_dashboard Task 2.1): the page's tabs are model_select's list ------------
 def t28_the_page_tabs_are_model_select_settings_panels_home_first():
     assert ms.SETTINGS_PANELS == tuple(i for i, _l in PAGE_LABELS), ms.SETTINGS_PANELS
-    assert ms.TUI_PANELS == SETTINGS_TABS, ms.TUI_PANELS
-    assert set(ms.TUI_PANELS) <= set(ms.SETTINGS_PANELS), "every TUI tab is a page tab"
+    assert set(SETTINGS_TABS) <= set(ms.SETTINGS_PANELS), "every Settings tab is a page tab"
     assert [i for i, _l in sp.PANELS] == [i for i in ms.SETTINGS_PANELS
                                           if i in dict(WANT_PANELS)], "page order is U-2's"
     assert {i: sp.PANEL_LABELS[i] for i in ms.SETTINGS_PANELS} == dict(PAGE_LABELS)
@@ -487,7 +487,7 @@ def t13_the_url_command_deep_links_a_panel():
 
 
 def t13_igorlmctl_settings_passes_the_panel():
-    r = subprocess.run([os.path.join(ROOT, "bin", "igorlmctl"), "settings", "lmstudio"],
+    r = subprocess.run(ctl_fixture.argv(ROOT, "settings", "lmstudio"),
                        cwd=ROOT, env=_quiet_env(), capture_output=True, text=True, timeout=60)
     out = r.stdout + r.stderr
     assert r.returncode == 0 and "http://127.0.0.1:45999/settings#lmstudio" in out, (r, out)

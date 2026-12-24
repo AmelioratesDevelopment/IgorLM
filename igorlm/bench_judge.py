@@ -55,6 +55,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from igorlm import briefing_log  # noqa: E402
 from igorlm import cost  # noqa: E402
 from igorlm import statefile  # noqa: E402
+from igorlm.hostos import files as hostfiles  # noqa: E402
 
 # ---- the judge's identity (D-B4) -------------------------------------------------------
 DEFAULT_MODEL = "claude-opus-5-5"
@@ -411,8 +412,14 @@ def _files_under(root: str, rel: str) -> list[str]:
     found = []
     for base, dirs, files in os.walk(os.path.join(root, rel)):
         dirs.sort()
-        found += [os.path.relpath(os.path.join(base, f), root) for f in sorted(files)]
+        found += [_corpus_rel(os.path.join(base, f), root) for f in sorted(files)]
     return found
+
+
+def _corpus_rel(path: str, root: str) -> str:
+    """`path` relative to the corpus root, as the corpus names its files: with forward
+    slashes on every system (the judge reads the same prompt wherever it was built)."""
+    return os.path.relpath(path, root).replace(os.sep, "/")
 
 
 def _expand(root: str, paths: Sequence[str]) -> list[str]:
@@ -423,7 +430,7 @@ def _expand(root: str, paths: Sequence[str]) -> list[str]:
         if _GLOB_CHARS.search(rel):
             _inside(root, rel.split("*")[0].split("?")[0].split("[")[0] or ".")
             matches = glob.glob(os.path.join(root, rel), recursive=True)
-            out += sorted(os.path.relpath(m, root) for m in matches)
+            out += sorted(_corpus_rel(m, root) for m in matches)
         elif os.path.isdir(_inside(root, rel)):
             out += _files_under(root, rel)
         else:
@@ -600,17 +607,24 @@ class VerdictCache:
         """Append a verdict durably and remember it."""
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         line = (json.dumps(verdict_doc, ensure_ascii=False, separators=(",", ":")) + "\n")
-        fd = os.open(self.path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o644)
+        fd = hostfiles.open_append(self.path, 0o644)      # every write lands whole at the end
         try:
             data = line.encode("utf-8")
-            size = os.fstat(fd).st_size
-            if size and os.pread(fd, 1, size - 1) != b"\n":
+            if self._last_byte() not in (b"", b"\n"):
                 data = b"\n" + data          # end a torn line so it cannot swallow this one
             os.write(fd, data)
             os.fsync(fd)
         finally:
             os.close(fd)
         self._rows[verdict_doc["key"]] = verdict_doc
+
+    def _last_byte(self) -> bytes:
+        """The file's last byte, b"" when it is empty."""
+        with open(self.path, "rb") as f:
+            if not f.seek(0, os.SEEK_END):
+                return b""
+            f.seek(-1, os.SEEK_END)
+            return f.read(1)
 
 
 def verdict(task: JudgeTask, answer: str, judge_cfg: JudgeConfig, transport: Transport | None,
@@ -764,8 +778,7 @@ def _collect_batch(session: JudgeSession, transport: Transport) -> Outcome:
     result (also those outside the current --tools / --limit selection: they are paid),
     then remove the pending file. Results for an older judge version are cached under
     that version and kept out of this run, so one run never mixes judge versions."""
-    with open(session.pending_path, encoding="utf-8") as f:
-        pending = json.load(f)
+    pending = json.loads(hostfiles.read_replaced(session.pending_path).decode("utf-8"))
     cfg = _batch_config(pending, session)
     session.say(f"Waiting for batch {pending['batch_id']} (most finish within an hour) ...")
     meta, out = pending.get("items") or {}, Outcome(batch=True)
@@ -1054,8 +1067,7 @@ def _read_registry(path: str | None = None) -> dict[str, Any]:
     if not os.path.exists(path):
         return {"schema": 1, "judges": []}
     try:
-        with open(path, encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(path).decode("utf-8"))
     except (OSError, ValueError) as e:
         raise JudgeError(f"{path} is not a readable judge registry: {e}") from None
     if not isinstance(doc, dict) or not isinstance(doc.get("judges"), list):
@@ -1279,8 +1291,7 @@ def run_path(run_id: str) -> str:
 def _load_run(path: str) -> dict:
     if not os.path.exists(path):
         raise JudgeError(f"no run file at {path}")
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+    return json.loads(hostfiles.read_replaced(path).decode("utf-8"))
 
 
 def _load_corpus(run_doc: Mapping) -> Any:

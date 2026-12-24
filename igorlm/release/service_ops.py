@@ -5,31 +5,35 @@
     refresh(root)       run the TARGET tree's installer through the stable root, so
                         registrations are refreshed by the version about to run
     run_detached(argv, name)  start the updater outside the services' process tree (a handle
-                        back); the interface feature_cross_platform Tasks 4.1/4.2 own for
-                        ServiceBackend, which Phase 4 adapts here (TM-3)
+                        back): service_control.run_transient(), on Linux and on Windows
     job_status(handle)  how that detached job is doing
 
-SystemdOps (Linux) wraps igorlm.service_control: the same argvs it runs today (stop queued
-with --no-block, then waited for; start; a transient unit for the detached job). ManualOps is
-for hosts with no service manager this code drives (IGORLM_SKIP_SERVICES=1, as do_uninstall
-honours; and, until Phase 4, Windows and macOS): it only refreshes, and the user restarts.
-Phase 4 adds the ServiceBackend adapter for Windows and macOS (TM-3).
+UnitOps wraps igorlm.service_control, which is one interface over the host's service manager:
+systemd user units on Linux (the same argvs it runs today: stop queued with --no-block, then
+waited for; start; a transient unit for the detached job) and per-user Task Scheduler tasks
+on Windows (igorlm/hostos/services.py: the same stop, wait, start and detached run). ManualOps
+is for hosts with no service manager this code drives (IGORLM_SKIP_SERVICES=1, as
+do_uninstall honours; and macOS): it only refreshes, and the user restarts.
 
-`refresh` runs `<root>/install.sh --refresh` (Task 3.1): units rewritten and daemon-reloaded,
-the igorlmctl link, desktop entry, report timer, install pointer and hooks, all naming the
-stable root; nothing is started (start_all does that). A migration's rehome adds --force.
+`refresh` runs the installer of the tree at `root` with --refresh (Task 3.1): units rewritten
+and daemon-reloaded, the igorlmctl link, desktop entry, report timer, install pointer and hooks,
+all naming the stable root; nothing is started (start_all does that). A migration's rehome adds
+--force. The installer is ONE program for Linux and Windows (igorlm/installer.py); what is run
+is the tree's own launcher of it (install.sh; on Windows install.cmd beside it,
+igorlm.hostos.launchers), so an older tree whose install.sh is still the whole installer is
+refreshed the same way.
 """
 from __future__ import annotations
 
 import os
 import re
 import subprocess
-import sys
 import time
 from collections.abc import Mapping, Sequence
 from typing import Protocol
 
 from igorlm import service_control as sc
+from igorlm.hostos import launchers
 from igorlm.release.channel import without_secrets
 
 SKIP_ENV = "IGORLM_SKIP_SERVICES"
@@ -66,17 +70,26 @@ class ServiceOps(Protocol):
     def job_status(self, handle: str) -> sc.TransientStatus: ...
 
 
+def installer_path(root: str) -> str:
+    """The file that starts the installer of the tree at `root` on this system: install.sh,
+    or the install.cmd beside it where a script starts by its extension. It is also the name
+    every message about a tree's installer shows, so the command a person is told to run is
+    one that exists where they read it."""
+    return launchers.script(os.path.join(root, INSTALLER))
+
+
 def refresh_argv(root: str, force: bool = False) -> list[str]:
-    """The installer call that refreshes registrations from the tree at `root` (POSIX);
-    `force` takes over registrations another root owns (a migration's rehome)."""
-    return [os.path.join(root, INSTALLER), REFRESH_FLAG, *([FORCE_FLAG] if force else [])]
+    """The installer call that refreshes registrations from the tree at `root`; `force`
+    takes over registrations another root owns (a migration's rehome)."""
+    return [installer_path(root), REFRESH_FLAG, *([FORCE_FLAG] if force else [])]
 
 
 def _installer_argv(root: str, force: bool, platform: str | None) -> list[str]:
-    """refresh_argv() once the installer can run here; OpsError when it cannot."""
-    if (platform or sys.platform).startswith("win"):
-        raise OpsError("refreshing registrations on Windows needs the cross-platform installer "
-                       "(feature_release_updates Phase 4)")
+    """refresh_argv() once the installer can run here; OpsError when it cannot: the tree has
+    none, or `platform` names a system that is not this host's (its installer is started
+    there, not from here)."""
+    if platform is not None and sc.manager(platform) != sc.manager():
+        raise OpsError(f"the installer of a {platform} install cannot be run from this host")
     argv = refresh_argv(root, force)
     if not os.path.isfile(argv[0]):
         raise OpsError(f"{argv[0]} does not exist; cannot refresh the registrations")
@@ -91,10 +104,11 @@ def refresh_tree(root: str, *, force: bool = False, env: Mapping[str, str] | Non
     argv = _installer_argv(root, force, platform)
     clean = without_secrets(os.environ if env is None else env)
     try:
-        p = subprocess.run(argv, capture_output=True, text=True, timeout=REFRESH_TIMEOUT_S,
+        p = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=REFRESH_TIMEOUT_S,
                            stdin=subprocess.DEVNULL, check=False, env=clean)
     except subprocess.TimeoutExpired as e:
-        raise OpsError(f"{INSTALLER} {REFRESH_FLAG} took longer than "
+        raise OpsError(f"{os.path.basename(argv[0])} {REFRESH_FLAG} took longer than "
                        f"{REFRESH_TIMEOUT_S:g} s") from e
     except OSError as e:
         raise OpsError(f"cannot run {argv[0]}: {e.strerror or e}") from e
@@ -138,7 +152,7 @@ class ManualOps:
         """Nothing to start."""
 
     def refresh(self, root: str) -> None:
-        """Run `<root>/install.sh --refresh`."""
+        """Run the installer of the tree at `root` with --refresh."""
         _refresh(root, env=self._env)
 
     def run_detached(self, argv: Sequence[str], name: str) -> str:
@@ -151,16 +165,18 @@ class ManualOps:
         return sc.TransientStatus(unit=handle, error="no service manager")
 
 
-class SystemdOps:
-    """Linux: systemd user units through igorlm.service_control."""
+class UnitOps:
+    """IgorLM's units through igorlm.service_control, under whichever service manager this
+    host has: systemd (Linux) or Task Scheduler (Windows)."""
 
-    name = "systemd"
     manages_services = True
     note = ""
 
-    def __init__(self, log_path: str | None = None) -> None:
+    def __init__(self, log_path: str | None = None, platform: str | None = None) -> None:
         """`log_path`: where a detached job's output is appended (default: the state dir's
-        update.log, as update_job uses)."""
+        update.log, as update_job uses). `platform`: a sys.platform value (default: this
+        interpreter's); `name` is its service manager ("systemd", "task-scheduler")."""
+        self.name = sc.manager(platform) or "systemd"
         self.log_path = log_path or os.path.join(os.path.expanduser("~"), ".local", "state",
                                                  "igorlm", "update.log")
 
@@ -170,16 +186,16 @@ class SystemdOps:
         return sc.stop_self_units()
 
     def stop_argvs(self) -> list[list[str]]:
-        """The argvs stop_all runs (queued stops, the daemon's last)."""
+        """The argvs stop_all runs under systemd (queued stops, the daemon's last)."""
         return sc.stop_units_argvs(self.units())
 
     def start_argvs(self) -> list[list[str]]:
-        """The argvs start_all runs, balancer first."""
+        """The argvs start_all runs under systemd, balancer first."""
         return [sc.start_argv(u) for u in self.units()]
 
     @staticmethod
     def detached_argv(unit: str, argv: Sequence[str], log_path: str) -> list[str]:
-        """The argv run_detached runs: `argv` in the transient unit `unit`."""
+        """The argv run_detached runs under systemd: `argv` in the transient unit `unit`."""
         return sc.transient_argv(unit, list(argv), log_path=log_path,
                                  description=JOB_DESCRIPTION,
                                  properties=(f"RuntimeMaxSec={JOB_LIMIT_S}",))
@@ -206,12 +222,13 @@ class SystemdOps:
                 raise OpsError(f"starting {unit} failed: {out.message}")
 
     def refresh(self, root: str) -> None:
-        """Run `<root>/install.sh --refresh`."""
+        """Run the installer of the tree at `root` with --refresh."""
         _refresh(root)
 
     def run_detached(self, argv: Sequence[str], name: str) -> str:
-        """Start `argv` in the transient unit `name`, outside the services' cgroups, its output
-        appended to `log_path`; the unit name is the handle."""
+        """Start `argv` in the transient unit `name`, outside the services' cgroups (their
+        Job Objects on Windows), its output appended to `log_path`; the unit name is the
+        handle."""
         out = sc.run_transient(name, list(argv), log_path=self.log_path,
                                description=JOB_DESCRIPTION,
                                properties=(f"RuntimeMaxSec={JOB_LIMIT_S}",))
@@ -225,10 +242,14 @@ class SystemdOps:
         return sc.transient_status(handle)
 
 
+SystemdOps = UnitOps             # the name the Linux-only code gave it
+
+
 def select(env: Mapping[str, str] | None = None, platform: str | None = None) -> ServiceOps:
-    """SystemdOps on Linux, ManualOps when IGORLM_SKIP_SERVICES=1 or on any other OS (until
-    Phase 4's ServiceBackend adapter)."""
+    """UnitOps where service_control has a service manager to drive (systemd on Linux, Task
+    Scheduler on a Windows host); ManualOps when IGORLM_SKIP_SERVICES=1 or where it has none
+    (service_control.manager(): macOS, or a platform that is not this host's)."""
     env = os.environ if env is None else env
-    if env.get(SKIP_ENV) == "1" or not (platform or sys.platform).startswith("linux"):
+    if env.get(SKIP_ENV) == "1" or sc.manager(platform) is None:
         return ManualOps()
-    return SystemdOps()
+    return UnitOps(platform=platform)

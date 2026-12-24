@@ -56,6 +56,7 @@ import base64
 import concurrent.futures
 import contextlib
 import contextvars
+import errno
 import functools
 import glob as globmod
 import hashlib
@@ -66,7 +67,6 @@ import math
 import os
 import re
 import shutil
-import signal
 import socket
 import subprocess
 import sys
@@ -132,6 +132,12 @@ from igorlm import vision_placement as _placement   # the one vision placement r
 from igorlm import vision_ram          # may the own CPU vision engine start: host RAM (stdlib)
 from igorlm import profiles_api        # the model profiles' dashboard block (stdlib)
 from igorlm.credit import CREDIT       # the author credit, doctor's last line (D-8)
+from igorlm.hostos import files as hostfiles    # replacing a file a reader may hold open
+from igorlm.hostos import paths as hostpaths    # a path as text: absolute, compared, printed
+from igorlm.hostos import net as hostnet        # the bounded loopback probe (loopback_down)
+from igorlm.hostos import procs as hostprocs    # process facts and stops (Linux | Windows)
+from igorlm.hostos import session as hostsession    # is there a desktop to show a window in
+from igorlm.hostos import tools as hosttools    # external programs: names, bash, libraries
 
 BALANCER = os.environ.get("IGORLM_BALANCER", "http://127.0.0.1:1235/v1")
 LMSTUDIO = os.environ.get("IGORLM_LMSTUDIO", "http://127.0.0.1:1234/v1")
@@ -328,9 +334,14 @@ class _DeadlineConnection(http.client.HTTPConnection):
 
 class _DeadlineHTTPHandler(urllib.request.HTTPHandler):
     """urllib's HTTP handler, unchanged for every request except one carrying a `deadline`
-    attribute (a _SocketDeadline), whose socket is handed to it. Same bytes on the wire."""
+    attribute (a _SocketDeadline), whose socket is handed to it, and one marked `local_probe`
+    (_open_local: an "is it up" read of a local service), which is refused at once when its
+    loopback port accepts no connection (_loopback_closed). Same bytes on the wire."""
 
     def http_open(self, req):
+        if getattr(req, "local_probe", False) and _loopback_closed(req.full_url):
+            raise urllib.error.URLError(ConnectionRefusedError(
+                errno.ECONNREFUSED, "Connection refused (nothing listens on this local port)"))
         deadline = getattr(req, "deadline", None)
         if deadline is None:
             return super().http_open(req)
@@ -1364,9 +1375,9 @@ def _grant_targets(params):
     A relative path names nothing this daemon can resolve, so it grants nothing."""
     paths = params.get("paths") if isinstance(params.get("paths"), list) else []
     out = [gate_journal.grant_root(p) for p in paths
-           if isinstance(p, str) and os.path.isabs(os.path.expanduser(p))]
+           if isinstance(p, str) and hostpaths.absolute(os.path.expanduser(p))]
     target = params.get("target")
-    if isinstance(target, str) and os.path.isabs(os.path.expanduser(target)):
+    if isinstance(target, str) and hostpaths.absolute(os.path.expanduser(target)):
         out.append(_repo_root(target))
     return out
 
@@ -1816,10 +1827,12 @@ _BIND_HOST = None                   # ... and, under http, the --host it binds (
 def _relative_paths_refusal(paths):
     """FR-7: an IGORLM ERROR naming the relative paths and the daemon's cwd when this process
     serves --transport http and any of `paths` is relative after expanduser (`~/x` is
-    absolute; a relative glob is relative), else None."""
+    absolute; a relative glob is relative), else None. Absolute is hostpaths.absolute: on
+    Windows `C:\\x` and `C:/x`, while `\\x`, `/x` and `C:x` are relative to the drive or
+    directory the daemon stands in, and are refused like any relative path."""
     if _TRANSPORT != "http":
         return None
-    rel = [p for p in paths if not os.path.isabs(os.path.expanduser(p))]
+    rel = [p for p in paths if not hostpaths.absolute(os.path.expanduser(p))]
     if not rel:
         return None
     try:
@@ -1882,7 +1895,8 @@ def _not_searched_line(missing):
 # frees up, vision moves back to the LM Studio GPU path by itself. While a
 # multi-minute download runs, describe_image answers via any already-loaded
 # vision-capable model, when one is loaded, so the call can still succeed.
-LMS_BIN = os.environ.get("IGORLM_LMS", os.path.expanduser("~/.lmstudio/bin/lms"))
+LMS_BIN = os.environ.get("IGORLM_LMS", os.path.join(
+    os.path.expanduser(os.path.join("~", ".lmstudio", "bin")), hosttools.exe_name("lms")))
 VISION_CTX = int(os.environ.get("IGORLM_VISION_CTX", "8192"))
 VISION_TTL = int(os.environ.get("IGORLM_VISION_TTL", "7200"))
 # lms --estimate-only says 3.10 GiB for the weights; KV(8K) + compute buffers + mmproj
@@ -1957,7 +1971,9 @@ def _run_capped(argv, timeout):
     if timeout <= 0:
         return 124, f"{name} {' '.join(argv[1:])} not run: the call's time budget is spent"
     try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        # UTF-8 with replacement (lmstudio.run_cmd says why): never this process's own.
+        r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=timeout)
         return r.returncode, (r.stdout or "") + (r.stderr or "")
     except FileNotFoundError:
         return 127, f"{name} not found at {argv[0]}"
@@ -2258,8 +2274,13 @@ def _models_list_has_vision(payload):
 
 def _own_healthy(timeout=2):
     """True iff OUR vision engine serves on VISION_OWN_PORT: /health answers and /v1/models
-    names VISION_MODEL, so a foreign service on the port never counts (FR-3)."""
+    names VISION_MODEL, so a foreign service on the port never counts (FR-3). A port nothing
+    listens on is settled by one bare connect first (loopback.port_answers, 0.25 s at most):
+    Linux refuses such a connection at once, Windows only after about 2 s, and this probe
+    runs before every start and in doctor."""
     root = f"http://127.0.0.1:{VISION_OWN_PORT}"
+    if not loopback.port_answers("127.0.0.1", VISION_OWN_PORT):
+        return False
     try:
         with _OPENER.open(urllib.request.Request(root + "/health"), timeout=timeout):
             pass
@@ -2272,15 +2293,18 @@ def _own_healthy(timeout=2):
 class _Backend(NamedTuple):
     """One installed LM Studio llama.cpp runtime that ships a llama-server."""
     name: str                          # its directory, e.g. llama.cpp-linux-x86_64-avx2-2.73.0
-    binp: str                          # its llama-server
+    binp: str                          # its llama-server (llama-server.exe on Windows)
     version: tuple[int, ...]
     kinds: frozenset[str]              # the GPU backends it can load (_backend_gpu_kinds)
     flags: frozenset[str] = frozenset()   # what its --help lists, once probed (_probe_help)
 
 
 _GPU_KIND_PREFIXES = (("cuda", "cuda"), ("vulkan", "vulkan"), ("rocm", "rocm"), ("hip", "rocm"))
-_CPU_LIB_PARTS = ("base", "cpu", "blas")          # libggml-<part>*.so that are no GPU
-_GGML_LIB = re.compile(r"libggml-([a-z0-9]+)[\w.-]*\.so(?:\.[\d.]+)?")
+_CPU_LIB_PARTS = ("base", "cpu", "blas")          # the ggml-<part> libraries that are no GPU
+# A ggml backend library by its name without what the system adds (hosttools.library_stem):
+# libggml-<part>*.so on Linux, ggml-<part>*.dll on Windows.
+_GGML_LIB = re.compile(r"ggml-([a-z0-9]+)[\w.-]*")
+ENGINE_PROGRAM = "llama-server"                    # the program a runtime directory ships
 _FLAG_TOKEN = re.compile(r"(?<![\w-])--?[A-Za-z][\w-]*")
 # Flash attention's value form (`--flash-attn [on|off|auto]`, current llama.cpp, whose default
 # is auto) is told from the older on-only switch (default disabled) by a marker _help_flags
@@ -2299,11 +2323,12 @@ def _gpu_kind(word):
 
 def _backend_gpu_kinds(dirname, filenames):
     """FR-4: the GPU backend kinds ("cuda", "vulkan", "rocm", "other-gpu") a runtime
-    directory can load, from the words of its name and its libggml-<kind>*.so files. The
-    base, CPU and BLAS libraries are no GPU. Pure."""
+    directory can load, from the words of its name and its ggml-<kind> libraries
+    (libggml-<kind>*.so on Linux, ggml-<kind>*.dll on Windows; a listing is read the same
+    way on both). The base, CPU and BLAS libraries are no GPU. Pure."""
     kinds = {k for k in map(_gpu_kind, re.split(r"[-_.]", dirname.lower())) if k}
     for f in filenames:
-        m = _GGML_LIB.fullmatch(f.lower())
+        m = _GGML_LIB.fullmatch(hosttools.library_stem(f) or "")
         if m and not m.group(1).startswith(_CPU_LIB_PARTS):
             kinds.add(_gpu_kind(m.group(1)) or "other-gpu")
     return frozenset(kinds)
@@ -2355,19 +2380,22 @@ def _pick_backend(cands, has_mmproj, flags_of=None):
 
 
 def _backend_candidates(root=None):
-    """Every installed llama.cpp-linux runtime with an executable llama-server and a numeric
-    version, with its GPU kinds (flags not probed yet). [] when nothing is readable."""
-    root = root or os.path.expanduser("~/.lmstudio/extensions/backends")
+    """Every installed llama.cpp runtime (llama.cpp-linux-*, llama.cpp-win-*) that ships a
+    llama-server this system can start (hosttools.program: the execute bit on Linux,
+    llama-server.exe on Windows) and has a numeric version, with its GPU kinds (flags not
+    probed yet). [] when nothing is readable."""
+    root = root or lmstudio_power.backends_dir(_vision_lmstudio_home())
     try:
         names = os.listdir(root)
     except OSError:
         return []
     cands = []
     for d in names:
-        binp = os.path.join(root, d, "llama-server")
         tail = d.rsplit("-", 1)[-1].split(".")
-        if not (d.startswith("llama.cpp-linux") and all(p.isdigit() for p in tail)
-                and os.access(binp, os.X_OK)):
+        if not (d.startswith("llama.cpp-") and all(p.isdigit() for p in tail)):
+            continue
+        binp = hosttools.program(os.path.join(root, d), ENGINE_PROGRAM)
+        if binp is None:
             continue
         try:
             files = os.listdir(os.path.join(root, d))
@@ -2439,9 +2467,28 @@ def _backend_llama_server(has_mmproj=True):
     return pick.binp if pick else None
 
 
+def _vision_lmstudio_home():
+    """LM Studio's home as lmstudio_locate finds it (IGORLM_LMSTUDIO_HOME, else two levels
+    above its CLI, else ~/.lmstudio): where the own engine's runtimes and weights are. Both
+    were read from a literal "~/.lmstudio" here, so an LM Studio home that is not under this
+    user's home read as "no llama-server backend installed" and "no local model weights on
+    disk" with both on disk (measured 2026-12-20, Windows 11, LM Studio 0.4.32). That literal
+    remains only where LM Studio cannot be located."""
+    try:
+        return lmstudio_locate.locate_lmstudio()["home"]
+    except NotImplementedError:
+        return os.path.expanduser(os.path.join("~", ".lmstudio"))
+
+
+def _vision_models_dir():
+    """LM Studio's models folder as LM Studio itself has it (its home, then the
+    downloadsFolder of its settings), which is where its catalog downloads go."""
+    return lmstudio_locate.models_dir(_vision_lmstudio_home())
+
+
 def _vision_model_files():
     """(weights_path, mmproj_path|None) of the LOCAL copy, from lms's own index."""
-    return _vision_model_files_from(_lms_rows("ls"), os.path.expanduser("~/.lmstudio/models"))
+    return _vision_model_files_from(_lms_rows("ls"), _vision_models_dir())
 
 
 def _vision_model_files_from(ls_rows, models_dir):
@@ -2512,11 +2559,11 @@ _GPU_HIDE_ENV = (("CUDA_VISIBLE_DEVICES", ""), ("GGML_VK_VISIBLE_DEVICES", ""))
 
 def _own_engine_env(base, binp):
     """FR-2: the own engine's env, the one builder for the spawn and the --help probe:
-    `base` plus LD_LIBRARY_PATH = the binary's directory (its llama-server is a launcher
-    that loads the ggml libraries beside it) and the GPU-hide vars. Pure: `base` is not
-    mutated."""
-    env = dict(base)
-    env["LD_LIBRARY_PATH"] = os.path.dirname(binp)
+    `base` with the binary's directory where the loader looks for its libraries
+    (hosttools.library_env: LD_LIBRARY_PATH on Linux, the front of PATH on Windows; its
+    llama-server is a launcher that loads the ggml libraries beside it) and the GPU-hide
+    vars. Pure: `base` is not mutated."""
+    env = hosttools.library_env(base, os.path.dirname(binp))
     env.update(_GPU_HIDE_ENV)
     return env
 
@@ -2572,8 +2619,7 @@ def _own_summary(rec):
 
 def _read_pidfile():
     try:
-        with open(_OWN_PIDFILE) as f:
-            return int(f.read().strip())
+        return int(hostfiles.read_replaced(_OWN_PIDFILE).decode("utf-8").strip())
     except (OSError, ValueError):
         return None
 
@@ -2582,8 +2628,7 @@ def _read_own_record():
     """The spawn record the engine's spawner wrote (_write_own_files), {} when there is
     none. A pre-fix record held only the argv digest; it reads as {"digest": it}."""
     try:
-        with open(_OWN_ARGSFILE) as f:
-            text = f.read().strip()
+        text = hostfiles.read_replaced(_OWN_ARGSFILE).decode("utf-8").strip()
     except OSError:
         return {}
     try:
@@ -2597,9 +2642,9 @@ def _write_own_files(pid, record):
     """Record a ready engine: its pid, and its spawn record for doctor and the next daemon."""
     for path, text in ((_OWN_PIDFILE, str(pid)), (_OWN_ARGSFILE, json.dumps(record))):
         try:
-            with open(path + ".tmp", "w") as f:
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
                 f.write(text)
-            os.replace(path + ".tmp", path)   # a reader in another process never sees half
+            hostfiles.replace(path + ".tmp", path)   # a reader in another process never sees half
         except OSError:
             pass
 
@@ -2647,11 +2692,33 @@ def _own_reap_due(idle, stale=False, busy=False):
     return idle > VISION_TTL or (stale and idle > VISION_STALE_IDLE_S)
 
 
+def _own_engine_runs(pid):
+    """Whether `pid` is still OUR engine and not another process that was given its number
+    after the engine exited (a pid from a pidfile can be that). Its start time is the one
+    recorded when it became ready (_own_ready). A record that holds none was written by older
+    code: then its command line must name our port. False when the process is gone."""
+    born = hostprocs.running_since(pid)
+    if born is None:
+        return False
+    recorded = _read_own_record().get("started")
+    if recorded is not None:
+        return born == recorded
+    argv = hostprocs.cmdline(pid) or []
+    return any(arg == "--port" and argv[i + 1:i + 2] == [str(VISION_OWN_PORT)]
+               for i, arg in enumerate(argv))
+
+
 def _stop_own(pid):
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except OSError:
-        pass
+    """Stop our engine and forget it. Only a process that is verifiably the engine is
+    signalled (_own_engine_runs); its pid and record files are removed either way."""
+    if _own_engine_runs(pid):
+        try:
+            hostprocs.terminate(pid)
+        except OSError:
+            pass
+    elif hostprocs.alive(pid):
+        print(f"igorlm: pid {pid} is not the vision engine the pidfile recorded (the number "
+              "was reused): left alone", file=sys.stderr)
     _own.update(pid=None, stale=False)
     _unlink_quiet(_OWN_PIDFILE)
     _unlink_quiet(_OWN_ARGSFILE)
@@ -2761,13 +2828,10 @@ def _log_diagnosis(text):
 
 
 def _signal_name(rc):
-    """"SIGABRT" for rc -6 (Popen's form of a signal death); "" for a normal exit."""
-    if rc is None or rc >= 0:
-        return ""
-    try:
-        return signal.Signals(-rc).name
-    except ValueError:
-        return ""
+    """What ended a process abnormally, by name (hostprocs.died_of): "SIGABRT" for rc -6
+    (Popen's form of a signal death) on Linux, the system status of a crash on Windows
+    ("STATUS_DLL_NOT_FOUND"); "" for a normal exit."""
+    return "" if rc is None else hostprocs.died_of(rc)
 
 
 def _own_exit_detail(rc, segment, log_path=None):
@@ -2875,9 +2939,10 @@ def _spawn_own(binp, args):
         start = 0
     try:
         with open(logpath, "ab") as logf:
-            # New session: survives a --doctor CLI exit; the daemon adopts it later.
+            # Detached (a new session; on Windows its own group and no console): it
+            # survives a --doctor CLI exit, and the daemon adopts it later.
             proc = subprocess.Popen(args, stdout=logf, stderr=subprocess.STDOUT,
-                                    env=env, start_new_session=True)
+                                    env=env, **hostprocs.detached_kwargs())
         return _OwnSpawn(proc, env, logpath, start), None
     except OSError as e:
         return None, f"spawn failed: {e}"
@@ -2920,7 +2985,9 @@ def _own_ready(spawn, launch):
                                      "so it was stopped"] + _log_diagnosis(segment)
                                     + [f"see {spawn.log_path}"])
         return False, "image check: " + _spawn_exit_detail(spawn)
-    record = _own_record(launch, spawn.env, secs)
+    # Its start time goes into the record: with the pid it names this engine for good
+    # (_own_engine_runs), whoever stops it later.
+    record = dict(_own_record(launch, spawn.env, secs), started=hostprocs.started(proc.pid))
     _own.update(pid=proc.pid, last=time.time(), stale=False)
     _write_own_files(proc.pid, record)
     _start_reaper()
@@ -2935,7 +3002,6 @@ def _spawn_exit_detail(spawn):
 
 
 # ---- the own engine's host-RAM gate (bug_vision_cpu_host_ram) ----------------------------
-_MEMINFO = "/proc/meminfo"
 # vision_ram.record() of the last start attempt: its refusal, or None (FR-8). Written only under
 # _own_lock, by _ensure_own_vision (the gate sets or clears it; a healthy engine clears it);
 # read without that lock (the one key is replaced whole) by describe_image's text and the
@@ -2945,17 +3011,15 @@ _own_ram = {"rec": None}
 
 
 def _read_meminfo():
-    """The /proc/meminfo text, or None when it cannot be read (FR-6: the check fails open)."""
-    try:
-        with open(_MEMINFO, encoding="ascii", errors="replace") as f:
-            return f.read()
-    except OSError:
-        return None
+    """This host's memory as a /proc/meminfo text (hostprocs.meminfo: that file on Linux, the
+    same keys from the system's memory status on Windows), or None when it cannot be read
+    (FR-6: the check fails open)."""
+    return hostprocs.meminfo()
 
 
 def _vision_ram_now():
     """(vision_ram.verdict on this host now, the need setting in force). The override
-    IGORLM_VISION_RAM_MB is read per call (FR-5); one /proc/meminfo read (NFR-1)."""
+    IGORLM_VISION_RAM_MB is read per call (FR-5); one read of the host's memory (NFR-1)."""
     setting = vision_ram.need_setting(os.environ.get(vision_ram.ENV))
     return vision_ram.verdict(_read_meminfo(), setting.need), setting
 
@@ -2981,7 +3045,7 @@ def _ensure_own_vision():
     Adopts a live instance from a previous daemon/CLI run via the pidfile, without any
     memory check. Every start is first checked against host RAM (_own_start_gate), before
     the weights lookup and any --help probe, so a refusal spawns nothing and costs one
-    /proc/meminfo read. Returns (ok, detail)."""
+    read of the host's memory. Returns (ok, detail)."""
     with _own_lock:
         if _own_healthy():
             _own_ram["rec"] = None             # an engine runs: no refusal stands (FR-8)
@@ -3970,9 +4034,30 @@ def _autoload_load_keys(model):
     return engine["model_key"], engine.get("gpu")
 
 
+def _loopback_closed(url):
+    """Whether `url` names a port of THIS machine that accepts no connection now
+    (hostnet.loopback_down, the host layer's one answer: a tenth of a millisecond on Linux,
+    about one on Windows, where the refused loopback connect itself costs 2 s and the healer
+    asks "is it up" at every step; never more than hostnet.port_open's quarter second). False
+    for every other host and for a URL with no readable port: those are asked the usual way,
+    with the caller's own timeout."""
+    return hostnet.loopback_down(url)
+
+
+def _open_local(url, timeout):
+    """_OPENER.open(url) for an "is it up" read of a local service (LM Studio's API, the
+    balancer's /status). The request is marked `local_probe`, so the opener's handler
+    (_DeadlineHTTPHandler) raises URLError at once for a closed loopback port, as the refused
+    connect itself would after 2 s on Windows; an open one, and any other host, is read
+    exactly as before, so a healthy answer needs what it always needed."""
+    req = urllib.request.Request(url)
+    req.local_probe = True
+    return _OPENER.open(req, timeout=timeout)
+
+
 def _url_ok(url, timeout=3):
     try:
-        with _OPENER.open(urllib.request.Request(url), timeout=timeout):
+        with _open_local(url, timeout):
             return True
     except Exception:
         return False
@@ -4009,10 +4094,31 @@ def _unpublished():
         _stack_quiet.note = None
 
 
+_ENGINE_DIR_MARK = ".lmstudio/extensions/backends/"     # where LM Studio keeps its engines
+
+
+def _is_lmstudio_engine(argv):
+    """Whether a command line is an LM Studio llama-server engine: it names a llama-server
+    under LM Studio's backends directory (either path separator: one spelling is compared on
+    both systems). Pure."""
+    cmd = " ".join(argv or ()).replace("\\", "/")
+    return _ENGINE_DIR_MARK in cmd and ENGINE_PROGRAM in cmd
+
+
+def _is_orphan_engine(pid):
+    """THE orphan rule, one definition for both systems: `pid` is an LM Studio llama-server
+    engine (_is_lmstudio_engine), it runs as this user, and the process that started it has
+    exited (hostprocs.orphaned: on Linux it was handed to init or to systemd --user; on
+    Windows its recorded parent is gone or that number now names a younger process). A
+    process that is gone, unreadable or another user's is never one."""
+    return (_is_lmstudio_engine(hostprocs.cmdline(pid))
+            and hostprocs.owner(pid) == hostprocs.me() and hostprocs.orphaned(pid))
+
+
 def _orphan_engines():
-    """PIDs of GPU compute processes that are LM Studio llama-server engines whose
-    parent is systemd — i.e. reparented, LM Studio no longer tracks them, and they
-    hold VRAM no load can use. A legitimate engine's parent is the LM Studio app;
+    """PIDs of GPU compute processes that are orphaned LM Studio llama-server engines
+    (_is_orphan_engine): the app that started them is gone, LM Studio no longer tracks them,
+    and they hold VRAM no load can use. A legitimate engine's parent is the LM Studio app;
     our owned vision server is CPU-only and never appears in compute-apps."""
     orphans = []
     try:
@@ -4020,14 +4126,7 @@ def _orphan_engines():
                             "--format=csv,noheader,nounits"],
                            capture_output=True, text=True, timeout=10)
         for pid in (int(x) for x in r.stdout.split()):
-            try:
-                cmd = open(f"/proc/{pid}/cmdline").read()
-                ppid = int(open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[1])
-                pcomm = open(f"/proc/{ppid}/comm").read().strip()
-            except (OSError, ValueError, IndexError):
-                continue
-            if (".lmstudio/extensions/backends/" in cmd and "llama-server" in cmd
-                    and (ppid == 1 or pcomm == "systemd")):
+            if _is_orphan_engine(pid):
                 orphans.append(pid)
     except Exception:
         pass
@@ -4058,7 +4157,7 @@ def _chat_load_settings(engine=_UNSET):
         engine = _autoload_engine()
     engine = engine or {"name": "local", "ctx": 0, "parallel": 1}
     try:
-        with _OPENER.open(urllib.request.Request(_balancer_status_url()), timeout=3) as r:
+        with _open_local(_balancer_status_url(), 3) as r:
             for b in json.load(r).get("backends", []):
                 if b.get("name") == engine["name"]:
                     ctx = b.get("configured_context_budget") or b.get("context_budget")
@@ -4070,7 +4169,9 @@ def _chat_load_settings(engine=_UNSET):
 
 
 def _reap_orphans():
-    """Step 1: SIGTERM orphaned GPU engines, giving the driver time to release their VRAM.
+    """Step 1: stop orphaned GPU engines (SIGTERM; Windows ends them at once), giving the
+    driver time to release their VRAM. Each is checked against the orphan rule again right
+    before it is stopped, so a number reused since the listing is never signalled.
     FR-K4: where another system owns LM Studio they are only reported, never signalled."""
     orphans = _orphan_engines()
     refused = _lifecycle_refusal("signalling orphaned engines") if orphans else None
@@ -4079,8 +4180,10 @@ def _reap_orphans():
               f"alone: {refused}", file=sys.stderr)
         return
     for pid in orphans:
+        if not _is_orphan_engine(pid):
+            continue
         try:
-            os.kill(pid, signal.SIGTERM)
+            hostprocs.terminate(pid)
             _set_stack_state("reaping", f"killed orphaned GPU engine pid {pid}")
         except OSError:
             pass
@@ -4452,9 +4555,11 @@ def _ensure_balancer():
     """Step 4: start the balancer's unit if :1235 is down. True iff it answers."""
     if _url_ok(_balancer_status_url()):
         return True
-    _set_stack_state("starting-balancer", f"systemctl --user start {BALANCER_UNIT}")
+    _set_stack_state("starting-balancer", service_control.start_text(BALANCER_UNIT))
     try:
-        subprocess.run(["systemctl", "--user", "start", BALANCER_UNIT], timeout=30)
+        started = service_control.start(BALANCER_UNIT)      # systemd | Task Scheduler
+        if not started.ok:                  # for the journal; the answer on :1235 decides
+            print(f"igorlm: balancer start: {started.message}", file=sys.stderr)
     except Exception:
         pass
     time.sleep(2)
@@ -4475,7 +4580,7 @@ def _await_balancer_healthy():
 def _balancer_has_healthy():
     """True iff the balancer's /status lists at least one healthy backend."""
     try:
-        with _OPENER.open(urllib.request.Request(_balancer_status_url()), timeout=3) as r:
+        with _open_local(_balancer_status_url(), 3) as r:
             return any(b.get("healthy") for b in json.load(r).get("backends", []))
     except Exception:
         return False
@@ -4696,7 +4801,9 @@ def _clear_stale_lock_enabled():
 
 def _launcher_cmd(argv, timeout):
     """The launcher's runner for systemd-run and systemctl (bounded; (rc, output), never
-    raises). One seam, so the healer's wiring is testable without starting anything."""
+    raises). One seam, so the healer's wiring is testable without starting anything. It is
+    also the runner service_control's launch calls go through (show_environment,
+    run_transient, kept_properties); on Windows those run no command, so it is not called."""
     return _run_capped(list(argv), timeout)
 
 
@@ -4838,8 +4945,9 @@ def _ensure_lmstudio_locked(force):
     if plan in _lmstudio.OWNER_PLANS:
         why = _owner_plan_text(facts, plan)
     if plan == "launch-app":
-        rc, text = _launcher_cmd(["systemctl", "--user", "show-environment"], 5)
-        session_ok, why, method = _lmstudio.choose_method(rc, text, os.environ)
+        rc, text = service_control.show_environment(run=_launcher_cmd)
+        session_ok, why, method = _lmstudio.choose_method(rc, text, os.environ,
+                                                          session=hostsession.desktop)
         if not session_ok:
             plan = "refuse:no graphical session"
     if plan == "none":
@@ -4863,9 +4971,9 @@ def _launch_label(plan, method):
         return "lms daemon up"
     if plan == "owner-start":
         return " ".join(_owner.owner_start_argv(_lmstudio_role().owner) or ["owner start"])
-    if method == "direct":
+    if method == _lmstudio.DIRECT:
         return "direct start (no systemd user manager)"
-    return f"systemd-run --user --unit={_lmstudio.UNIT}"
+    return service_control.transient_text(_lmstudio.UNIT)
 
 
 def _maybe_clear_stale_lock(home, state, stale):
@@ -4989,7 +5097,8 @@ def _launch_daemon_up():
 
 
 def _unit_probe(unit, elapsed):
-    """The launched unit's state now (unit_outcome); "unknown" when systemctl fails."""
+    """The launched unit's state now (unit_outcome); "unknown" when its manager (systemctl
+    on Linux) does not answer."""
     return _lmstudio.unit_outcome(_lmstudio.unit_show(unit, run=_launcher_cmd), elapsed)
 
 
@@ -5002,26 +5111,30 @@ def _spawn_lmstudio_direct(inst):
         with open(logpath, "ab") as logf:
             return subprocess.Popen(_lmstudio.direct_argv(inst), cwd=inst["cwd"],
                                     stdin=subprocess.DEVNULL, stdout=logf,
-                                    stderr=subprocess.STDOUT, start_new_session=True), None
+                                    stderr=subprocess.STDOUT,
+                                    **hostprocs.detached_kwargs()), None
     except OSError as e:
         return None, f"direct start failed: {e}"
 
 
 def _launch_app(inst, method):
-    """FR-A4: the desktop app as the transient unit (reset-failed first, so the previous
-    attempt's failed unit does not block the name), or EC-20's direct start."""
+    """FR-A4: the desktop app as the transient unit, kept after it ends so an early death
+    stays readable (service_control.run_transient(collect=False): on Linux reset-failed
+    first, so the previous attempt's failed unit does not block the name, then
+    _lmstudio.launch_argv(); on Windows a supervisor of its own outside the daemon's Job
+    Object), or EC-20's direct start."""
     t0 = time.monotonic()
-    if method == "direct":
+    if method == _lmstudio.DIRECT:
         proc, why = _spawn_lmstudio_direct(inst)
         if proc is None:
             return False, why
         return _await_lmstudio(t0, lambda el: _lmstudio.popen_outcome(proc.poll(), el))
-    unit = f"{_lmstudio.UNIT}.service"
-    _launcher_cmd(["systemctl", "--user", "reset-failed", unit], 5)       # rc ignored
-    rc, out = _launcher_cmd(_lmstudio.launch_argv(inst), 15)
-    if rc != 0:
-        return False, f"systemd-run failed (rc={rc}): {out.strip()[-200:]}"
-    return _await_lmstudio(t0, lambda el: _unit_probe(unit, el))
+    started = service_control.run_transient(
+        _lmstudio.UNIT, _lmstudio.direct_argv(inst), log_path=None,
+        description=_lmstudio.DESCRIPTION, cwd=inst["cwd"], collect=False, run=_launcher_cmd)
+    if not started.ok:
+        return False, started.message
+    return _await_lmstudio(t0, lambda el: _unit_probe(_lmstudio.UNIT, el))
 
 
 def _lmstudio_doctor_line(api_up, n_ids, error):
@@ -5037,7 +5150,9 @@ def _lmstudio_doctor_line(api_up, n_ids, error):
                                   "error": error, "plan": plan,
                                   "kind": facts.kind, "pid": pid, "state": state, "now": now,
                                   "home": home, "lms": LMS_BIN, "held": facts.held,
-                                  "owner": facts.owner or "", "owner_text": owner_text})
+                                  "owner": facts.owner or "", "owner_text": owner_text,
+                                  "launch_how": service_control.transient_text(_lmstudio.UNIT),
+                                  "launch_log": service_control.log_text(_lmstudio.UNIT)})
 
 
 def _read_capped(rawfile, budget=None, *, model_key):
@@ -5135,7 +5250,14 @@ EVIDENCE_PROMPT = (" The server appends the lines you cite, verbatim, after your
                    "write every citation as the file's path, a colon and its exact line range "
                    "(start-end), and do not paste code.")
 _HIT_PATH_RE = re.compile(r"^(.+?):\d+:", re.M)     # a ripgrep match line: path:N:text
-_CLEW_FILE_RE = re.compile(r'"(?:file|path)":\s*"([^"\\]+)"')   # a path clew's JSON names
+# A path clew's JSON names. The one escape read is `\\` (JSON for one backslash): the separator
+# in a path a clew on Windows may write (`"file": "src\\a.py"`, unverified: no clew there yet).
+_CLEW_FILE_RE = re.compile(r'"(?:file|path)":\s*"((?:[^"\\]|\\\\)+)"')
+
+
+def _clew_files(text):
+    """The files a clew result names in a "file" or "path" field, in order."""
+    return [name.replace("\\\\", "\\") for name in _CLEW_FILE_RE.findall(text)]
 
 
 def _cut_off(text, finish):
@@ -5186,7 +5308,7 @@ class _Evidence:
         """The clew tools: the repo root; quotable are only the files the clew results fed
         name in a "file"/"path" field. A path mentioned inside a JSON string (a dossier
         body) names a file the model never saw."""
-        self.from_disk([root], _CLEW_FILE_RE.findall(fed), root, fresh)
+        self.from_disk([root], _clew_files(fed), root, fresh)
 
     def block(self, text, finish, only=None):
         """The block for the model's `text`, its stats noted for the ledger row; "" when
@@ -5580,18 +5702,44 @@ def _passed_through(code, rawfile, size, limit, script):
     return out
 
 
+class _NoBash(OSError):
+    """There is no bash to run a script with on this machine."""
+
+
+def _bash():
+    """The bash run_and_digest's scripts run in (hosttools.bash: `bash` on PATH on Linux, Git
+    for Windows' bash on Windows, never the WSL launcher; $IGORLM_BASH overrides), so "a bash
+    script" means the same on both systems. Raises _NoBash naming the fix when there is
+    none."""
+    path = hosttools.bash()
+    if path is None:
+        raise _NoBash(f"run_and_digest needs bash and found none: {hosttools.BASH_FIX}")
+    return path
+
+
 def _run_to_file(script, timeout_s, fd):
-    """Run `script` in bash with its combined output streamed straight to the open file
-    descriptor `fd`, never buffered in RAM. Returns the exit code; a script still running at
-    `timeout_s` is killed and recorded as a Timeout failure, and gives None."""
+    """Run `script` in bash (_bash) with its combined output streamed straight to the open
+    file descriptor `fd`, never buffered in RAM. Returns the exit code; a script still running
+    at `timeout_s` is killed with everything it started (hostprocs.stop_tree: its background
+    jobs and pipelines too, so nothing keeps running or holds the raw file open) and recorded
+    as a Timeout failure, and gives None."""
     with os.fdopen(fd, "w", errors="replace") as sink:
+        # hosttools.command: the script reaches bash as written (Git for Windows' bash
+        # would otherwise read every `\\` in it as one backslash).
+        proc = hostprocs.start_tree(hosttools.command([_bash(), "-c", script]), stdout=sink,
+                                    stderr=subprocess.STDOUT)
         try:
-            return subprocess.run(["bash", "-c", script], stdout=sink, stderr=subprocess.STDOUT,
-                                  text=True, errors="replace", timeout=timeout_s).returncode
+            return proc.wait(timeout_s)
         except subprocess.TimeoutExpired:
+            hostprocs.stop_tree(proc)
+            proc.wait()
             _ledger_fail("run_and_digest", "Timeout", f"script exceeded {timeout_s}s timeout",
                          0, script[:60])
             return None
+        except BaseException:               # an interrupt: never leave the script running
+            hostprocs.stop_tree(proc)
+            proc.wait()
+            raise
 
 
 @_tool()
@@ -6030,12 +6178,19 @@ def search(pattern: str, paths: list[str], question: str, regex: bool = True,
     targets, missing = _search_targets(paths)
     if not targets:
         return "IGORLM ERROR: no such paths: " + ", ".join(repr(p) for p in paths)
-    rg = shutil.which("rg")
+    rg, grep = _search_engines()
+    if not rg and not grep:
+        return f"IGORLM ERROR: {NO_SEARCH_ENGINE}"
+    # The engine is given each path as a Unix tool takes it (hosttools.slashed: forward
+    # slashes on Windows, where the engines join what they walk with `/`), so every path in
+    # the raw output has one separator. Everything said to the caller names `targets`.
+    engine_targets = [hosttools.slashed(t) for t in targets]
     if rg:
         # -H forces the filename on EVERY line. Without it a single explicit file target
         # yields bare "12:code" lines, the distiller cannot cite file:line, and it answers
         # "no relevant hits found" over a rawfile that plainly has matches (2026-09-08).
-        cmd = [rg, "-n", "-H", "--no-heading", "--color", "never", f"-C{max(0, context)}"]
+        cmd = [rg, "-n", "-H", "--no-heading", "--color", "never", f"-C{max(0, context)}",
+               *hosttools.RIPGREP_ARGS]     # Windows: one separator in every printed path
         # ripgrep's DEFAULTS skip .gitignore'd files, hidden files and binaries, but this
         # tool sells itself as a replacement for `grep -rn`, which skips none of them. The
         # defaults silently turn a real hit into "no matches" — a false negative the caller
@@ -6045,13 +6200,13 @@ def search(pattern: str, paths: list[str], question: str, regex: bool = True,
             cmd += ["--no-ignore", "--hidden", "--glob", "!.git/"]
         if ignore_case:
             cmd.append("-i")
-        cmd += ["-e", pattern] + ([] if regex else ["-F"]) + ["--"] + targets
+        cmd += ["-e", pattern] + ([] if regex else ["-F"]) + ["--"] + engine_targets
     else:
         # The walk skips compiled Python, unless a target is itself named *.pyc (that call
         # runs as before): see _GREP_WALK_SKIPS.
-        cmd = ["grep", "-rnH", f"-C{max(0, context)}"] + _grep_walk_skips(targets) \
+        cmd = [grep, "-rnH", f"-C{max(0, context)}"] + _grep_walk_skips(targets) \
               + (["-E"] if regex else ["-F"]) + (["-i"] if ignore_case else []) \
-              + ["-e", pattern, "--"] + targets
+              + ["-e", pattern, "--"] + engine_targets
     mode = _search_hits.describe_mode(regex, ignore_case, bool(rg) and not all_files)
     fd, rawfile = _new_raw_file("search-", ".out")
     os.close(fd)
@@ -6063,15 +6218,18 @@ def search(pattern: str, paths: list[str], question: str, regex: bool = True,
         # false negative. Engine complaints must surface as errors, never as results.
         # The raw file is capped at RAW_MAX_BYTES (FR-9): _run_engine stops the engine there.
         def _run(c):
-            return _run_engine(c, rawfile, cap)
+            run = _run_engine(c, rawfile, cap)
+            return run if rg else _grep_notices_apart(run, rawfile)
         r = _run(cmd)
         stderr = (r.stderr or "").strip()
         # An ERE engine that meets PCRE syntax only WARNS, matches nothing and exits 1 —
         # indistinguishable from "no matches". Measured 2026-09-08:
         #   /usr/bin/grep -rnE -e '(?i)foo'  ->  "warning: ? at start of expression", rc=1
         # ripgrep's default engine likewise rejects look-around (rc=2). The PCRE engine
-        # handles both, so retry there once before believing an empty result.
-        if regex and stderr and os.path.getsize(rawfile) == 0:
+        # handles both, so retry there once before believing an empty result. An older grep
+        # (3.0, the one Git for Windows ships) does not even warn: it matches nothing and
+        # exits 1 in silence, so a pattern holding `(?` is retried there too.
+        if regex and (stderr or "(?" in pattern) and os.path.getsize(rawfile) == 0:
             alt = list(cmd)
             if rg and "--pcre2" not in alt:
                 alt.insert(1, "--pcre2")
@@ -6118,6 +6276,20 @@ def search(pattern: str, paths: list[str], question: str, regex: bool = True,
                      mode, tuple(_HIT_PATH_RE.findall(fed)), extra=extra, missing=tuple(missing),
                      capped=r.capped)
     return _search_answer(run, question, model, max_answer_tokens, evidence)
+
+
+NO_SEARCH_ENGINE = ("search needs ripgrep (rg) or grep and found neither: install ripgrep "
+                    "and put rg on PATH (on Windows, installing Git for Windows is enough: "
+                    "its grep is used)")
+
+
+def _search_engines():
+    """(rg, grep): the path of each search engine this machine has, None for one it lacks.
+    ripgrep on PATH is preferred, as always; grep is the fallback (hosttools.find: on PATH,
+    and on Windows the grep Git for Windows installs, which it leaves off PATH). grep is
+    only looked for when there is no rg."""
+    rg = hosttools.on_path("rg")        # PATH only, and a program the system can start
+    return rg, (None if rg else hosttools.find("grep"))
 
 
 class _EngineRun(NamedTuple):
@@ -6172,17 +6344,68 @@ def _grep_walk_skips(targets):
     return [] if any(t.endswith(".pyc") for t in targets) else list(_GREP_WALK_SKIPS)
 
 
+# An older grep's notice of a binary file that matched, which it writes among its results.
+_OLD_BINARY_NOTICE = re.compile(rb"^Binary file (.+) matches\r?\n", re.M)
+
+
+def _grep_notices_apart(run, rawfile):
+    """`run` with an older grep's binary-file notices taken out of `rawfile` and put where a
+    newer grep writes them: on stderr, in its words (`grep: <file>: binary file matches`).
+
+    grep 3.5 and later reports a binary file that matched on stderr, and search then flags
+    the result PARTIAL. Before 3.5 the line `Binary file <file> matches` goes to stdout,
+    among the hits: it reached the model as a search result and nothing was flagged. Git for
+    Windows ships grep 3.0, so that is every grep-fallback search on Windows (and on a Linux
+    whose grep is that old). Only a line that is exactly that notice and names an existing
+    file is moved (a hit line starts `<file>:<line>:`); a grep that words it in another
+    language is left as it was. Raises OSError when the raw file cannot be rewritten."""
+    with open(rawfile, "rb") as f:
+        data = f.read()
+    if b"Binary file " not in data:
+        return run
+    notices = []
+
+    def _take(m):
+        name = m.group(1).decode(errors="replace")
+        if not os.path.isfile(name):
+            return m.group(0)
+        notices.append(f"grep: {name}: binary file matches\n")
+        return b""
+
+    kept = _OLD_BINARY_NOTICE.sub(_take, data)
+    if not notices:
+        return run
+    with open(rawfile, "wb") as f:
+        f.write(kept)
+    return run._replace(stderr=run.stderr + "".join(notices))
+
+
+def _kill_engine(proc):
+    """Kill a search engine this call started and still holds (the timeout, or a failed
+    copy), through the host layer so its return code reads as a kill on both systems
+    (hostprocs.killed); nothing when it has already exited."""
+    if proc.poll() is None:
+        try:
+            hostprocs.kill(proc.pid)
+        except OSError:
+            pass                            # it exited between the check and the kill
+
+
 def _run_engine(cmd, rawfile, cap, timeout=120):
     """Run a search engine with stdout into `rawfile`, at most `cap` bytes of it (FR-9), and
     stderr kept apart. At the cap the engine is terminated: the hits parse reads no further,
     and one search on 2026-10-14 wrote 617 MB in 4 s. Past `timeout` seconds the engine is
     killed and subprocess.TimeoutExpired raised, as subprocess.run(timeout=) did."""
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    # hosttools.command: Git for Windows' grep splits its command line by its own rules, and
+    # would otherwise expand the pattern as a file pattern and drop its backslashes.
+    proc = subprocess.Popen(hosttools.command(cmd), stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE,
+                            env=hosttools.unix_env())     # a UTF-8 locale where it has none
     err, expired = [], threading.Event()
 
     def _expire():
         expired.set()
-        proc.kill()                     # its pipes close, so the copy below sees EOF
+        _kill_engine(proc)              # its pipes close, so the copy below sees EOF
 
     drain = threading.Thread(target=lambda: err.append(proc.stderr.read()), daemon=True)
     drain.start()
@@ -6198,14 +6421,15 @@ def _run_engine(cmd, rawfile, cap, timeout=120):
         if capped:
             proc.terminate()            # the cap: nothing downstream reads further
         elif not copied:
-            proc.kill()                 # the copy failed: never leave the engine running
+            _kill_engine(proc)          # the copy failed: never leave the engine running
         proc.wait()                     # still under the timer
         timer.cancel()
         drain.join()
         proc.stderr.close()
     # A timer that fired just after the engine exited on its own killed nothing: only a run the
-    # kill ended (SIGKILL) is a timeout.
-    if expired.is_set() and not capped and proc.returncode == -signal.SIGKILL:
+    # kill ended (hostprocs.killed: SIGKILL, or the host layer's kill code on Windows) is a
+    # timeout.
+    if expired.is_set() and not capped and hostprocs.killed(proc.returncode):
         raise subprocess.TimeoutExpired(cmd, timeout)
     stderr = b"".join(err).decode(errors="replace")
     return _EngineRun(0 if capped else proc.returncode, stderr, capped)
@@ -6303,7 +6527,7 @@ def _with_clew(run, clew, fresh, budget=None, *, model_key):
     fed = (f"{run.fed}\n\n=== clew dossier for {run.pattern} (code index: definition, "
            f"callers, callees) ===\n{clew}")
     return run._replace(fed=fed, note=run.note + "clew dossier attached. " + fresh,
-                        clew_files=tuple(_CLEW_FILE_RE.findall(clew)))
+                        clew_files=tuple(_clew_files(clew)))
 
 
 def _refit_run(run, budget):
@@ -6404,7 +6628,7 @@ DOXYGEN = "doxygen"
 def _clew_available() -> bool:
     """Is clew detected? The ONE check: clew_digest, clew_explore, search's enrichment
     and doctor all ask here."""
-    return bool(CLEW_MCP) and os.access(CLEW_MCP, os.X_OK)
+    return bool(CLEW_MCP) and hosttools.is_program(CLEW_MCP)
 
 
 def _clew_missing_reason() -> str:
@@ -6716,7 +6940,9 @@ class ClewSessionDead(Exception):
 # away (the next query starts it again) — the old _clew_call never did, because its
 # executor exit waited for the child. Every clew build path (query-time refresh,
 # background loop, explicit refresh) holds an flock on `<db>.buildlock` (clew
-# buildlock.py), so "is MY child building" is read passively from /proc/locks. buildlock.py
+# buildlock.py), so "is MY child building" is read passively from /proc/locks
+# (hostprocs.lock_holders; Windows has no such table, so there the answer is always "not
+# known" and a child that outlives its caller's wait is killed, never left detached). buildlock.py
 # is clew's ONLY flock user, so the child holding ANY flock means it is building — whichever
 # target (a sub-index too), and independent of how the filesystem reports device ids.
 # VERIFIED AGAINST clew-trace 1.0.39. Re-checked on 1.3.0 (2026-11-16, the clew_build
@@ -6727,19 +6953,10 @@ CLEW_CHILD_MAX_LIFETIME = CLEW_REFRESH_TIMEOUT     # cap on a child's life, coun
 
 
 def _flock_holders(path=None):
-    """PIDs holding an flock — on `path`, or on anything when path is None — from
-    /proc/locks (read-only; never raises)."""
-    try:
-        lid = None
-        if path is not None:
-            st = os.stat(path)
-            lid = f"{os.major(st.st_dev):02x}:{os.minor(st.st_dev):02x}:{st.st_ino}"
-        with open("/proc/locks") as f:
-            rows = [line.split() for line in f]
-        return {int(r[4]) for r in rows if len(r) >= 6 and "->" not in r
-                and r[1] == "FLOCK" and (lid is None or r[5] == lid)}
-    except (OSError, ValueError):
-        return set()
+    """PIDs holding an flock — on `path`, or on anything when path is None
+    (hostprocs.lock_holders: /proc/locks on Linux, read-only; never raises). The empty set
+    where the system has no such table (Windows): no holder is known."""
+    return hostprocs.lock_holders(path)
 
 
 def _timeout_action(child_pid, holders, life_left=None):
@@ -6756,22 +6973,15 @@ def _timeout_action(child_pid, holders, life_left=None):
     return "detach"
 
 
+CLEW_SESSION_ENV = "IGORLM_CLEW_SESSION"      # the token a session's own child carries
+
+
 def _child_with_token(token):
-    """PID of this process's child whose environment carries `token`, else None."""
-    marker = f"IGORLM_CLEW_SESSION={token}".encode()
-    for listing in globmod.glob(f"/proc/{os.getpid()}/task/*/children"):
-        try:
-            with open(listing) as f:
-                pids = f.read().split()
-        except OSError:
-            continue
-        for pid in pids:
-            try:
-                with open(f"/proc/{pid}/environ", "rb") as f:
-                    if marker in f.read().split(b"\0"):
-                        return int(pid)
-            except OSError:
-                continue
+    """PID of this process's child whose environment carries `token`, else None
+    (hostprocs.children and hostprocs.environ: the same question on Linux and Windows)."""
+    for pid in hostprocs.children(os.getpid()):
+        if (hostprocs.environ(pid) or {}).get(CLEW_SESSION_ENV) == token:
+            return pid
     return None
 
 
@@ -6790,7 +7000,7 @@ def _clew_child_params(root: str, token: str) -> tuple[list[str], dict[str, str]
     from mcp.client.stdio import get_default_environment
 
     env = dict(get_default_environment(), CLEW_STATE_HOME=clew_state.state_home(),
-               CLEW_REFRESH_INTERVAL="0", IGORLM_CLEW_SESSION=token)
+               CLEW_REFRESH_INTERVAL="0", **{CLEW_SESSION_ENV: token})
     env.pop("CLAUDE_PROJECT_DIR", None)
     return ["--repo", root], env
 
@@ -6800,8 +7010,10 @@ def _clew_child_params(root: str, token: str) -> tuple[list[str], dict[str, str]
 # parse workers outlive it: orphaned, they HOLD the flock on clew.db.buildlock, and the next
 # build of the repo waits clew's 180 s lock timeout (measured on clew-trace 1.3.0,
 # 2026-11-16). So a build session lists its child's descendants BEFORE the kill, while the
-# parent links still exist, and stops exactly those afterwards. Linux only: the listing
-# reads /proc. Elsewhere `_descendants` says "cannot list" (None) and nothing is signalled.
+# parent links still exist, and stops exactly those afterwards. The listing and the stops go
+# through the host layer (hostprocs: /proc and signals on Linux, the process snapshot and
+# TerminateProcess on Windows). Where no process table can be read at all, `_descendants`
+# says "cannot list" (None) and nothing is signalled.
 STOP_TERM_GRACE = 10                  # s a SIGTERMed process gets before SIGKILL
 STOP_KILL_WAIT = 2                    # s to wait after SIGKILL before naming a survivor
 CLEW_LOCK_WAIT = 180                  # s clew waits for its build lock (clew buildlock.py)
@@ -6812,43 +7024,47 @@ def _is_pid(pid) -> bool:
 
 
 def _proc_start(pid) -> int | None:
-    """The start time of a RUNNING process (field 22 of /proc/<pid>/stat, in clock ticks
-    since boot), which with the pid identifies one process for good. None when it is
-    gone, a zombie, or unreadable."""
+    """The start time of a RUNNING process (hostprocs.running_since: field 22 of
+    /proc/<pid>/stat on Linux, the process's creation time on Windows), which with the pid
+    identifies one process for good. None when it is gone, a zombie, or unreadable."""
     try:
-        with open(f"/proc/{int(pid)}/stat") as f:
-            fields = f.read().rsplit(")", 1)[1].split()     # the name may hold spaces
-        return None if fields[0] in ("Z", "X") else int(fields[19])
-    except (OSError, ValueError, IndexError, TypeError):
+        return hostprocs.running_since(int(pid))
+    except (ValueError, TypeError):
         return None
+
+
+def _process_children() -> dict[int, list[int]] | None:
+    """{pid: its children} of every process, from one read of the process table
+    (hostprocs.parents), or None when the table cannot be read at all."""
+    table = hostprocs.parents()
+    if not table:
+        return None
+    kids: dict[int, list[int]] = {}
+    for child, parent in table.items():
+        kids.setdefault(parent, []).append(child)
+    return kids
 
 
 def _descendants(pid) -> list[tuple[int, int]] | None:
-    """Every descendant of `pid` as (pid, start time), read from /proc as
-    `_child_with_token` reads children. It must be called while `pid` is alive: once it
-    dies its children are re-parented and the link is gone.
+    """Every descendant of `pid` as (pid, start time), from one read of the process table
+    (_process_children). It must be called while `pid` is alive: once it dies its children
+    are re-parented (Linux) or keep a dead parent's number (Windows), and the link is gone.
 
     Returns:
         The listing ([] when there is none), or None when descendants cannot be listed
-        at all: no /proc with per-task `children` files (not Linux), or no usable pid.
+        at all: the process table cannot be read, or no usable pid.
     """
-    if not _is_pid(pid) or not globmod.glob("/proc/self/task/*/children"):
+    kids = _process_children() if _is_pid(pid) else None
+    if kids is None:
         return None
     found, queue, seen = [], [pid], {pid}
     while queue:
-        parent = queue.pop()
-        for listing in globmod.glob(f"/proc/{parent}/task/*/children"):
-            try:
-                with open(listing) as f:
-                    kids = [int(x) for x in f.read().split()]
-            except (OSError, ValueError):
-                continue
-            for kid in kids:
-                start = None if kid in seen else _proc_start(kid)
-                seen.add(kid)
-                if start is not None:
-                    found.append((kid, start))
-                    queue.append(kid)
+        for kid in sorted(kids.get(queue.pop(), ())):
+            start = None if kid in seen else _proc_start(kid)
+            seen.add(kid)
+            if start is not None:
+                found.append((kid, start))
+                queue.append(kid)
     return found
 
 
@@ -6859,14 +7075,12 @@ def _child_tree(pid, start) -> list[tuple[int, int]] | None:
 
     Returns:
         [] when no child was ever started (`pid` is None on a machine that can list);
-        the listing while the child is alive; None when the tree cannot be known: this
-        OS has no /proc to list from, or the child is already gone (crashed, OOM-killed),
+        the listing while the child is alive; None when the tree cannot be known: the
+        process table cannot be read, or the child is already gone (crashed, OOM-killed),
         in which case whatever it started may still be running.
     """
-    if not globmod.glob("/proc/self/task/*/children"):
-        return None
     if pid is None:
-        return []
+        return None if _process_children() is None else []
     if start is None or _proc_start(pid) != start:
         return None
     return _descendants(pid)
@@ -6888,17 +7102,13 @@ def _stoppable(listing) -> list[tuple[int, int]]:
     return keep
 
 
-def _signal_process(pid: int, sig: int) -> None:
-    """Signal one verified process: its process group when it leads one (doxygen does,
-    and the group takes helpers it started after the listing), else the process alone.
-    Never this process's own group."""
-    try:
-        if os.getpgid(pid) == pid and pid != os.getpgrp():
-            os.killpg(pid, sig)
-        else:
-            os.kill(pid, sig)
-    except OSError:
-        pass                                # gone between the check and the signal
+def _signal_process(pid: int, now: bool) -> None:
+    """Stop one verified process (hostprocs.end_group: SIGTERM, or SIGKILL with `now`; on
+    Windows always at once): its process group when it leads one (doxygen does, and the
+    group takes helpers it started after the listing), else the process alone. Never this
+    process's own group, and never an error for a process gone between the check and the
+    stop."""
+    hostprocs.end_group(pid, now)
 
 
 def _stop_processes(listing, grace: float | None = None) -> list[int]:
@@ -6910,13 +7120,12 @@ def _stop_processes(listing, grace: float | None = None) -> list[int]:
         The pids still running after the kill — the survivors ([] when none).
     """
     grace = STOP_TERM_GRACE if grace is None else grace
-    kill = getattr(signal, "SIGKILL", signal.SIGTERM)
-    for sig, wait in ((signal.SIGTERM, grace), (kill, STOP_KILL_WAIT)):
+    for now, wait in ((False, grace), (True, STOP_KILL_WAIT)):
         targets = _stoppable(listing)
         if not targets:
             return []
         for pid, _ in targets:
-            _signal_process(pid, sig)
+            _signal_process(pid, now)
         deadline = time.monotonic() + wait
         while _stoppable(listing) and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -7415,8 +7624,8 @@ def _build_stop_note(survivors: list[int] | None, leftovers: list[dict],
     lock = ("one that is may hold clew's build lock, so the next build of this repo can "
             f"wait up to {CLEW_LOCK_WAIT} s before it starts")
     if survivors is None:
-        why = ("this OS has no /proc, or clew-mcp was already gone when the build was "
-               "stopped" if stop_seen else
+        why = ("the process table could not be read, or clew-mcp was already gone when "
+               "the build was stopped" if stop_seen else
                "the stop had not finished when the job recorded its end")
         note = (f"the processes the build started could not be listed ({why}), so some "
                 "(doxygen, clew's parse workers) may still be running; " + lock)
@@ -7787,7 +7996,7 @@ def _build_target_root(target: object) -> str:
     """The canonical repository root a clew_build `target` names, judged by where a
     symlink points (as clew_state.build_eligible judges it); '' for a target that is not
     an absolute path, which names nothing this daemon can resolve."""
-    if not isinstance(target, str) or not os.path.isabs(os.path.expanduser(target)):
+    if not isinstance(target, str) or not hostpaths.absolute(os.path.expanduser(target)):
         return ""
     try:
         return os.path.realpath(_repo_root(os.path.realpath(os.path.expanduser(target))))
@@ -7916,7 +8125,7 @@ def _clew_grant_root(tool, params, result):
     which reads neither the evidence block nor the footer). The ONE decision; _finish_call
     writes the grant (_grant_roots), which lets the clew gate pass the fallback dossier."""
     target = params.get("target") if tool in CLEW_TOOLS else None
-    if not isinstance(target, str) or not os.path.isabs(os.path.expanduser(target)):
+    if not isinstance(target, str) or not hostpaths.absolute(os.path.expanduser(target)):
         return None                    # as _grant_targets: a relative path names nothing here
     flagged = {"ERROR", "NOT_FOUND"} & set(answer_signals.flags(result))
     return _repo_root(target) if flagged else None
@@ -9083,7 +9292,8 @@ def commit_message(repo_path: str = ".", staged: bool = True,
     repo = os.path.expanduser(repo_path)
     args = ["git", "-C", repo, "diff", "--cached"] if staged else ["git", "-C", repo, "diff"]
     try:
-        r = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=60)
+        r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:
         return f"IGORLM ERROR: git failed: {e}"
     if r.returncode != 0:
@@ -9273,8 +9483,7 @@ def _doctor_migrated_head():
     if unavailable:
         mline += f"  ⚠ unavailable without more config: {', '.join(unavailable)}"
     try:
-        req = urllib.request.Request(_balancer_status_url())
-        with _OPENER.open(req, timeout=4) as r:
+        with _open_local(_balancer_status_url(), 4) as r:
             d = json.load(r)
         bal_up = True
         lines.append(_doctor_balancer_up_line(d.get("backends", [])))
@@ -9318,7 +9527,7 @@ def _doctor_balancer_down_line(exc):
 def _doctor_balancer_status():
     """(the balancer's /status payload or None, doctor's balancer line)."""
     try:
-        with _OPENER.open(urllib.request.Request(_balancer_status_url()), timeout=4) as r:
+        with _open_local(_balancer_status_url(), 4) as r:
             status = json.load(r)
         return status, _doctor_balancer_up_line(status.get("backends", []))
     except Exception as e:
@@ -9479,7 +9688,7 @@ def _bind_doctor_line() -> str:
 def _doctor_lmstudio():
     """(LM Studio's API answers, doctor's `lm studio` line)."""
     try:
-        with _OPENER.open(urllib.request.Request(LMSTUDIO + "/models"), timeout=4) as r:
+        with _open_local(LMSTUDIO + "/models", 4) as r:
             ids = [m.get("id") for m in json.load(r).get("data", [])]
         return True, _lmstudio_doctor_line(True, len(ids), "")
     except Exception as e:
@@ -9824,8 +10033,8 @@ def _lease_handshake(lease, record=False, tick=None):
         return writer.handshake(now, record=record, tick=tick)
     if _keeper_unwired():
         return False, keeper_lease.UNWIRED
-    path = keeper_lease.lease_path(lease, os.environ, os.getuid())
-    return keeper_lease.file_handshake(lease, path, os.getuid(), now)
+    path = keeper_lease.lease_path(lease, os.environ, hostprocs.me())
+    return keeper_lease.file_handshake(lease, path, hostprocs.me(), now)
 
 
 def _keeper_unwired():
@@ -9960,9 +10169,10 @@ def _keeper_lease_writer():
     cfg = _owner.read_config().lease
     if cfg is None:
         return None
-    path = keeper_lease.lease_path(cfg, os.environ, os.getuid())
+    path = keeper_lease.lease_path(cfg, os.environ, hostprocs.me())
     return keeper_lease.Writer(cfg, path, _KEEPER.ports.log,
-                               window=lambda now: keeper_lease.window_until(LEDGER_DIR, now))
+                               window=lambda now: keeper_lease.window_until(LEDGER_DIR, now),
+                               uid=hostprocs.me())
 
 
 def _start_keeper():
@@ -9990,12 +10200,12 @@ def _keeper_lease_now(cfg, now):
     """(the keeper lease's view, its path) from the lease and ack files and, where this
     process runs the keeper, its Writer's last write error (keeper_lease.lease_view, FR-K33).
     Files only: no command, no HTTP."""
-    path = keeper_lease.lease_path(cfg, os.environ, os.getuid())
-    ack, _why = keeper_lease.read_ack(cfg.ack_file, os.getuid(), now)
+    path = keeper_lease.lease_path(cfg, os.environ, hostprocs.me())
     error = _KEEPER_LEASE.error if _KEEPER_LEASE is not None else ""
     if _keeper_unwired():
         error = keeper_lease.UNWIRED
-    return keeper_lease.lease_view(keeper_lease.read_lease(path, os.getuid()), ack, cfg, now,
+    ack, _why = keeper_lease.read_ack(cfg.ack_file, hostprocs.me(), now)
+    return keeper_lease.lease_view(keeper_lease.read_lease(path, hostprocs.me()), ack, cfg, now,
                                    error), path
 
 
@@ -10022,8 +10232,8 @@ def _keeper_lines(preview, always=False, running=None, window=True):
     off line there too, worded by keeper.eligible. `preview` computes the load text when no
     tick recorded it (doctor and the status route; Home reads files only: the state, lease,
     ack and window files). Whether a keeper runs is `running` (the daemon's own thread, for
-    its route) or else the state file's start record checked in /proc (keeper.keeper_alive:
-    doctor in its own process, Home), never inferred from eligibility."""
+    its route) or else the state file's start record checked against the process it names
+    (keeper.keeper_alive: doctor in its own process, Home), never inferred from eligibility."""
     now = time.time()
     windows = _keeper_window_lines(now) if window else []
     ok, why, role, owner = _keeper_eligibility()
@@ -10207,7 +10417,7 @@ def _lmstudio_inflight():
     try:
         engines = backends.effective(mode=backends.MIGRATION_DEFAULT_MODE).engines
         local = {e["name"] for e in engines if _lmstudio.is_loopback_url(e["url"])}
-        with _OPENER.open(urllib.request.Request(_balancer_status_url()), timeout=3) as r:
+        with _open_local(_balancer_status_url(), 3) as r:
             rows = json.load(r).get("backends") or []
         return sum(int(row.get("inflight") or 0) for row in rows if row.get("name") in local)
     except urllib.error.URLError as e:
@@ -10264,15 +10474,14 @@ def _bench_chat_load():
 
 def _engine_models(apps):
     """{pid: the --model path} of each LM Studio engine process in `apps` (compute-apps),
-    read from /proc/<pid>/cmdline; a process that is gone or unreadable is left out."""
+    read from its command line (hostprocs.cmdline); a process that is gone or unreadable is
+    left out."""
     models = {}
     for p in apps.processes if apps is not None else ():
         if bench_probe.process_role(p.name) != bench_probe.ENGINE:
             continue
-        try:
-            with open(f"/proc/{p.pid}/cmdline", "rb") as f:
-                argv = f.read().decode("utf-8", "replace").split("\0")
-        except OSError:
+        argv = hostprocs.cmdline(p.pid)
+        if argv is None:
             continue
         path = bench_session.model_arg(argv)
         if path:
@@ -10451,6 +10660,8 @@ def _bench_files(entry, identifier):
         files.update({
             "LM Studio backend preferences": os.path.join(home, ".internal",
                                                           _lmstudio.BACKEND_PREFS),
+            "LM Studio backend preferences (v2)": os.path.join(
+                home, ".internal", _lmstudio.BACKEND_PREFS_V2),
             "LM Studio server config": os.path.join(home, lmstudio_settings.SERVER_CONFIG),
             "LM Studio settings.json": os.path.join(home, lmstudio_settings.SETTINGS_FILE)})
     chat = _catalog_identity(_chat_model()) if _chat_model() else None
@@ -10633,10 +10844,11 @@ def _bench_session_ports():
 
 def _lmstudio_job_ports():
     """The LM Studio management job's ports (feature_lmstudio_management Phase 2), late-bound
-    like the setup ports (the launcher is chosen once, here). Long verbs run in a transient user
-    unit where systemd is (D-M9), in a process group elsewhere; the restart sequence quits
-    through the dashboard's Power, launches through the healer and kicks its stack
-    resolution."""
+    like the setup ports (the launcher is chosen once, here). Long verbs run in a transient
+    unit of the service manager where there is one (D-M9: a systemd user unit on Linux, a
+    supervised run on Windows), in a process tree of the daemon's elsewhere; the restart
+    sequence quits through the dashboard's Power, launches through the healer and kicks its
+    stack resolution."""
     launcher = (lmstudio_jobs.TransientLauncher() if service_control.unsupported_reason() is None
                 else lmstudio_jobs.LocalLauncher())
     return lmstudio_jobs.Ports(
@@ -10692,8 +10904,8 @@ def _stop_own_at_exit() -> None:
 def _shutdown_cleanup() -> shutdown.Cleanup:
     """The best-effort steps of an exit (FR-7): the history-scan child (Phase 6 L4), a running
     clew build (NFR-6 of the clew-build plan, which atexit never met on SIGTERM), and the own
-    vision engine. Under systemd the unit's cgroup kill reaches them too; a daemon run by hand
-    has only this."""
+    vision engine. Under its service manager the unit's stop reaches them too (systemd's
+    cgroup kill; the supervisor's Job Object on Windows); a daemon run by hand has only this."""
     # a short join, so both scan children (scheduled and on-demand) are killed within budget
     return shutdown.Cleanup((("history scan", functools.partial(history_scan.stop, timeout=0.1)),
                              ("clew build", _build_stop_at_exit),
@@ -10704,7 +10916,8 @@ def _shutdown_cleanup() -> shutdown.Cleanup:
 def _serve_http(host: str, port: int) -> None:
     """Serve MCP over stateless streamable HTTP, as server.run("streamable-http", ...) does
     (the same app from mcp's public streamable_http_app, the same uvicorn settings), on a
-    uvicorn server whose exit after SIGTERM is bounded (shutdown.BoundedServer, NFR-1)."""
+    uvicorn server whose exit after a stop signal (SIGTERM; CTRL_BREAK on Windows:
+    shutdown.stop_signals()) is bounded (shutdown.BoundedServer, NFR-1)."""
     import anyio
     import uvicorn
     app = server.streamable_http_app(stateless_http=True, host=host)

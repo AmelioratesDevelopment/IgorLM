@@ -63,6 +63,7 @@ from igorlm import context_fit                 # the window rule (stdlib)
 from igorlm import lms_variants as _variants   # "is this lms row model X" (stdlib)
 from igorlm import setting
 from igorlm import vram_tiers                  # the tier budgets (stdlib; imports catalog lazily)
+from igorlm.hostos import files as hostfiles
 
 SCHEMA = 1
 CATALOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "approved_models.json")
@@ -585,8 +586,7 @@ def load(path: str | None = None) -> tuple[list[dict], list[str]]:
     nothing is ever offered from a catalog that is partly wrong. Every problem names the file."""
     path = catalog_path(path)
     try:
-        with open(path, encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(path).decode("utf-8"))
     except (OSError, ValueError) as e:
         return [], [f"{path}: cannot read the catalog: {e}"]
     problems = validate_doc(doc)
@@ -868,18 +868,39 @@ def fit(entry_doc: dict, machine: Mapping | None, screening: bool = False) -> tu
     return runtime_verdict(entry_doc, machine.get("runtime")) or vram_verdict(entry_doc, acc)
 
 
+def untested_here(entry_doc: Mapping, machine: Mapping | None) -> bool:
+    """True iff `machine`'s OS and accelerator kind are known and `entry_doc` has no passing
+    test record for them (fit()'s "untested here"): the one case in which an approved entry
+    cannot be installed the normal way."""
+    os_name = (machine or {}).get("os")
+    kind = ((machine or {}).get("accelerator") or {}).get("kind")
+    if not os_name or kind in (None, "unknown"):
+        return False
+    return not _passes_here(entry_doc, os_name, kind)
+
+
 def screening_refusal(entry_doc: Mapping, candidates_on: bool,
-                      entries: Iterable[Mapping] | None = None) -> str | None:
+                      entries: Iterable[Mapping] | None = None,
+                      machine: Mapping | None = None) -> str | None:
     """Why `entry_doc` may not be installed for screening (None: it may): only while the
-    catalog-candidates Setting is on (D-C7), only a candidate (an approved entry installs
-    normally) and never a measurement-only entry (OD-13 (a): never approvable, and its file
-    is another entry's, which a normal or screening install of that entry brings; the
-    refusal names those entries from `entries`, the loaded catalog when None)."""
+    catalog-candidates Setting is on (D-C7), and only an entry that cannot be installed the
+    normal way: a candidate, or an approved entry on a `machine` whose OS and accelerator it
+    has no passing test record for (the owner's decision, 2026-12-23: an approved entry is
+    installed only where it passed, and it can only pass where a tester may verify and
+    measure it, so without this a new system could never get its first record. Windows was
+    that system). An approved entry that passed on this machine's kind installs normally and
+    is refused here, as before, and so is one whose machine is not known. Never a
+    measurement-only entry (OD-13 (a): never approvable, and its file is another entry's,
+    which a normal or screening install of that entry brings; the refusal names those entries
+    from `entries`, the loaded catalog when None)."""
     if not candidates_on:
         return (f"a screening install needs the catalog-candidates Setting on "
                 f"({CANDIDATES_ENV}=on or <state>/{CANDIDATES_FILE} reading \"on\")")
-    if entry_doc.get("status") != "candidate":
-        return (f"{entry_doc['id']} is {entry_doc.get('status')}: only a candidate entry is "
+    status = entry_doc.get("status")
+    if status == "approved" and untested_here(entry_doc, machine):
+        return None
+    if status != "candidate":
+        return (f"{entry_doc['id']} is {status}: only a candidate entry is "
                 f"installed for screening (an approved entry installs normally where it has "
                 f"a passing test record)")
     if entry_doc.get("measurement_only"):
@@ -1479,8 +1500,7 @@ def merge_pin_fields(existing: Any, fields: list[dict]) -> tuple[dict, bool]:
 def _read_doc(path: str) -> Any:
     """The JSON at `path`, None when there is no file. Raises ValueError when unparsable."""
     try:
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
+        return json.loads(hostfiles.read_replaced(path).decode("utf-8"))
     except FileNotFoundError:
         return None
 
@@ -1494,7 +1514,7 @@ def _write_json_atomic(path: str, doc: Any) -> None:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(doc, f, indent=2)
             f.write("\n")
-        os.replace(tmp, path)
+        hostfiles.replace(tmp, path)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
@@ -1607,8 +1627,7 @@ def read_hash_cache(state: str) -> dict:
     """The hash cache's files map ({abs path: row}), or {} when it is absent, unreadable or not
     the current schema: a missing proof is "not verified", never an error."""
     try:
-        with open(os.path.join(state, HASH_CACHE_FILE), encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(os.path.join(state, HASH_CACHE_FILE)).decode("utf-8"))
     except (OSError, ValueError):
         return {}
     if not isinstance(doc, dict) or doc.get("schema") != HASH_CACHE_SCHEMA:
@@ -1623,8 +1642,7 @@ def read_screening(state: str) -> dict:
     """The screening marks ({entry id: row}), or {} when the file is absent, unreadable or not
     the current schema; a row that is not an object is skipped."""
     try:
-        with open(os.path.join(state, SCREENING_FILE), encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(os.path.join(state, SCREENING_FILE)).decode("utf-8"))
     except (OSError, ValueError):
         return {}
     if not isinstance(doc, dict) or doc.get("schema") != SCREENING_SCHEMA:
@@ -1878,25 +1896,41 @@ _DOWNLOAD_PAGE = "https://lmstudio.ai"
 # Re-checked 2026-11-14 against lmstudio.ai/docs/developer/core/headless_llmster (the install
 # line) and lmstudio.ai/docs/cli ("run LM Studio at least once"). The bootstrap line is the
 # plan's; the current docs page no longer shows it.
+_NOTE = "You need to run LM Studio at least once before you can use lms."
 _LINUX_GUIDANCE = {
     "download_page": _DOWNLOAD_PAGE,
     "headless": "curl -fsSL https://lmstudio.ai/install.sh | bash",
     "bootstrap": "~/.lmstudio/bin/lms bootstrap",
-    "note": "You need to run LM Studio at least once before you can use lms.",
+    "note": _NOTE,
 }
+# Checked 2026-12-19 from a Windows 11 machine: lmstudio.ai/install.ps1 serves LM Studio's
+# PowerShell installer of the headless daemon; %USERPROFILE%\.lmstudio\bin\lms.exe is where
+# LM Studio puts its CLI, the `cmd /c` line resolves and runs that program from cmd and from
+# PowerShell alike, and lms's own bootstrap code adds that bin folder to the user's PATH.
+# The line is LM Studio's own spelling of it. Nothing here was run to install anything.
+_WINDOWS_GUIDANCE = {
+    "download_page": _DOWNLOAD_PAGE,
+    "headless": "irm https://lmstudio.ai/install.ps1 | iex",
+    "bootstrap": "cmd /c %USERPROFILE%/.lmstudio/bin/lms.exe bootstrap",
+    "note": _NOTE,
+}
+# Per system: the lines above, and how the text introduces the headless install line.
+_GUIDANCE = {"Linux": (_LINUX_GUIDANCE, "with"),
+             "Windows": (_WINDOWS_GUIDANCE, "in PowerShell with")}
 
 
 def install_guidance(system: str | None) -> dict:
     """The official "LM Studio is missing" instructions for `system` (platform.system()
-    spelling), as text to display and copy; IgorLM never runs them (D-C14). Linux only for
-    now (D-C18); other systems get a plain "not available yet"."""
+    spelling), as text to display and copy; IgorLM never runs them (D-C14). Linux and
+    Windows; other systems get a plain "not available yet"."""
     system = system or platform.system()
-    if system != "Linux":
+    if system not in _GUIDANCE:
         return {"supported": False, "system": system,
                 "text": (f"Install guidance for {system} is not available yet: IgorLM "
-                         f"supports Linux only for now. See {_DOWNLOAD_PAGE}.")}
-    g = _LINUX_GUIDANCE
-    text = (f"Download LM Studio from {g['download_page']}, or install it headless with:\n"
+                         f"supports {' and '.join(_GUIDANCE)} only for now. See "
+                         f"{_DOWNLOAD_PAGE}.")}
+    g, how = _GUIDANCE[system]
+    text = (f"Download LM Studio from {g['download_page']}, or install it headless {how}:\n"
             f"  {g['headless']}\nThen add lms to your PATH with:\n  {g['bootstrap']}\n"
             f"{g['note']}")
     return {"supported": True, "system": system, **g, "text": text}
@@ -1906,9 +1940,10 @@ def lmstudio_facts(hostos_fns: Any, runtime_reader: Callable[[str], tuple[str, s
                    env: Mapping[str, str] | None = None, system: str | None = None,
                    home: str | None = None) -> dict:
     """The LM Studio panel's and the catalog's facts, composed from the locator contract
-    (`hostos_fns` provides H1-H4: today igorlm.lmstudio_locate, later hostos) and
+    (`hostos_fns` provides H1-H4: igorlm.lmstudio_locate, on Linux and Windows) and
     `runtime_reader` (lmstudio.runtime_selected). Passed in, so tests give the real functions
-    temp trees. On an unsupported OS: {"supported": False, "reason", "guidance"}."""
+    temp trees. On an OS the locator does not cover (macOS):
+    {"supported": False, "reason", "guidance"}."""
     try:
         where = hostos_fns.locate_lmstudio(env=env, system=system, home=home)
         installs = hostos_fns.lmstudio_installs(where["home"], system=system)
@@ -2012,6 +2047,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    from igorlm.hostos import terminal as hostterminal
+    hostterminal.utf8_streams()
     # Run as igorlm.catalog, not __main__: install_card imports igorlm.catalog, and one
     # module object means one CatalogError class for _cmd_installer_pins to catch.
     from igorlm import catalog as _catalog

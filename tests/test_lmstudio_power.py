@@ -76,12 +76,17 @@ from igorlm import lmstudio_jobs as lj  # noqa: E402
 from igorlm import lmstudio_owner as lo  # noqa: E402
 from igorlm import lmstudio_power as lp  # noqa: E402
 from igorlm import service_control as sc  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
 
-APP = "/opt/LM-Studio/lm-studio"
+APP = "/opt/LM-Studio/lm-studio"            # the app's path, as LM Studio's own file names it
+# What the system says a process of the app runs: the resolved path, in this system's own
+# spelling (on Linux the same text; on Windows a drive and its separators).
+APP_RUNS = os.path.realpath(APP)
 ME, OTHER = 1000, 1001
 LMS_HOME = "/home/user/.lmstudio"
-BACKENDS = LMS_HOME + "/extensions/backends"
-ENGINE = BACKENDS + "/llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.73.0/llama-server"
+BACKENDS = os.path.join(LMS_HOME, "extensions", "backends")
+ENGINE = os.path.join(BACKENDS, "llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.73.0",
+                      "llama-server")
 
 
 def _rows(name):
@@ -124,7 +129,7 @@ def t73_parse_rows_reads_lms_json_and_refuses_anything_else():
 
 
 # ---- T-75: process selection -------------------------------------------------------------------
-def _p(pid, uid=ME, exe=APP, helper=False, ppid=1):
+def _p(pid, uid=ME, exe=APP_RUNS, helper=False, ppid=1):
     return lp.Proc(pid=pid, uid=uid, exe=exe, helper=helper, ppid=ppid)
 
 
@@ -296,18 +301,19 @@ def fr34_the_quit_answer_names_the_unload_first_and_the_vram_last():
 
 
 def ppid_is_read_after_the_command_name():
-    assert lp._ppid("4242 (lm-studio) S 4100 4242 4242 0 -1") == 4100
-    assert lp._ppid("77 (a) b) c) R 9 1 1") == 9                 # ")" inside the name
-    for bad in ("", "garbage", "1 (x)", "1 (x) S notanumber"):
-        assert lp._ppid(bad) == 0, bad
+    """The parser moved to igorlm/hostos/procs.py with the rest of the /proc reading."""
+    assert hostprocs.stat_parent("4242 (lm-studio) S 4100 4242 4242 0 -1") == 4100
+    assert hostprocs.stat_parent("77 (a) b) c) R 9 1 1") == 9      # ")" inside the name
+    for bad in ("", "garbage", "1 (x)", "1 (x) S notanumber", "1 (x) S 0", None):
+        assert hostprocs.stat_parent(bad) is None, bad
 
 
 def starttime_is_read_after_the_command_name():
     stat = "4242 (llama server) S 4100 4242 4242 0 -1 4194560 1 0 0 0 5 6 0 0 20 0 9 0 987654 1"
-    assert lp._starttime(stat) == 987654                         # field 22: the start tick
-    for bad in ("", "1 (x) S 2", "1 (x) S 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 x"):
-        assert lp._starttime(bad) is None, bad
-
+    assert hostprocs.stat_started(stat) == 987654                 # field 22: the start tick
+    for bad in ("", "1 (x) S 2", "1 (x) S 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 x",
+                None):
+        assert hostprocs.stat_started(bad) is None, bad
 
 def unload_text_names_only_what_was_cut_and_what_failed():
     t = lp.Targets(["a", "b"], ["a", "b"], 2)
@@ -394,9 +400,11 @@ def fr30_the_daemon_unit_keeps_the_control_group_kill_mode():
 # healer's _launcher_cmd): the owner unit's read-only `show -p ActiveState`, and a USER unit
 # owner's `systemctl --user start` (never stop, restart or kill; never a system unit). Its Phase 3
 # adds the keeper's read-only `is-active` of a conflicting unit (unit_active_argv).
-SYSTEMCTL_SITES = {("lmstudio.py", "unit_show"), ("server.py", "_ensure_balancer"),
-                   ("server.py", "_ensure_lmstudio_locked"), ("server.py", "_launch_app"),
-                   ("lmstudio_owner.py", "owner_start_argv"),
+# The Windows port moved the first four behind service_control (kept_properties,
+# show_environment, run_transient(collect=False) with its reset-failed, and start), where
+# Task Scheduler answers the same calls: lmstudio.py's unit_show and server.py's
+# _ensure_balancer, _ensure_lmstudio_locked and _launch_app name systemctl no more.
+SYSTEMCTL_SITES = {("lmstudio_owner.py", "owner_start_argv"),
                    ("lmstudio_owner.py", "owner_state_argv"),
                    ("lmstudio_owner.py", "unit_active_argv")}
 # os.kill / os.killpg: lmstudio_power.py signals LM Studio (Quit); the rest signal IgorLM's
@@ -408,18 +416,45 @@ SYSTEMCTL_SITES = {("lmstudio.py", "unit_show"), ("server.py", "_ensure_balancer
 # EC-6), the CPU vision engine a staged bench worker started, named by the STAGED pidfile
 # (_stop_own_vision), and at teardown any process still carrying that stage's
 # IGORLM_BENCH_STAGE mark (_stop_stage_processes; feature_igorlm_bench Tasks 2.1-2.4).
-KILL_SITES = {("lmstudio_power.py", "_signal"), ("server.py", "_stop_own"),
+# igorlm/hostos/procs.py is where a signal is actually sent on Linux (and a process ended on
+# Windows): its terminate, kill, kill_group, end_group and stop_tree are the only functions
+# other modules may call to end a process by pid, and a call of one of them is listed here
+# like os.kill itself. end_group is the clew stop's "the process, with the group it leads"
+# (_signal_process); stop_tree ends a start_tree() child with everything it started.
+# The Windows port added two server sites, both IgorLM's own children: run_and_digest's
+# timed-out script with its whole tree (_run_to_file; until then only its bash was killed)
+# and a search engine past its timeout (_kill_engine; a kill through the host layer so its
+# return code reads as a kill on both systems).
+# lmstudio_jobs.py's _kill_group (a long verb's own tree) now stops it through the host
+# layer's end_tree (SIGTERM to the group, then SIGKILL to whoever is left: what _kill_group
+# did itself with os.killpg; _group_left is its signal-0 "is any member left").
+# The bench's lost-lease stop (_interrupt_main) signals this process itself through
+# hostprocs.signal_self, which is where that os.kill now is (Windows raises the signal in the
+# process instead: os.kill there would end it on the spot).
+KILL_SITES = {("hostos/procs.py", "terminate"), ("hostos/procs.py", "kill"),
+              ("hostos/procs.py", "kill_group"), ("hostos/procs.py", "end_group"),
+              ("hostos/procs.py", "end_tree"), ("hostos/procs.py", "_group_left"),
+              ("hostos/procs.py", "signal_self"),
+              ("lmstudio_power.py", "_signal"), ("server.py", "_stop_own"),
               ("server.py", "_reap_orphans"), ("server.py", "_signal_process"),
+              ("server.py", "_run_to_file"), ("server.py", "_kill_engine"),
               ("clew_state.py", "_stop_probe"), ("dashboard_state.py", "_kill_group"),
               ("lmstudio_jobs.py", "_kill_group"),   # feature_lmstudio_management NFR-4
               ("bench_run.py", "kill"), ("bench_stage.py", "_stop_own_vision"),
               ("bench_stage.py", "_stop_stage_processes"),
               # feature_igorlm_bench EC-C13: a lost session lease stops the bench CLI's own
               # run (SIGTERM to its own pid, which bench_cli._interruptible() catches)
-              ("bench_session_client.py", "_interrupt_main")}
+              ("bench_session_client.py", "_interrupt_main"),
+              # the history scan's own child, at its time limit and at stop(): through the host
+              # layer so that its return code says "killed" on Windows too (hostprocs.killed)
+              ("history_scan.py", "_kill")}
 
 
 SIGNAL_CALLS = {"kill", "killpg", "send_signal", "pthread_kill"}
+# igorlm.hostos.procs, imported as hostprocs: every function of it that ends a process, and
+# the one that signals this process itself (signal_self)
+HOST_STOPS = {"terminate", "kill", "kill_group", "end_group", "stop_tree", "end_tree",
+              "signal_self"}
 
 
 def _is_systemctl(node):
@@ -436,6 +471,8 @@ def _is_signal_call(node):
     if not isinstance(node, ast.Call):
         return False
     f = node.func
+    if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name) and f.value.id == "hostprocs":
+        return f.attr in HOST_STOPS
     if isinstance(f, ast.Attribute):
         return f.attr in SIGNAL_CALLS and not (f.attr == "kill" and not (
             isinstance(f.value, ast.Name) and f.value.id == "os"))
@@ -450,8 +487,8 @@ def _sites():
     systemctl, kills, imports = set(), set(), set()
     pattern = os.path.join(ROOT, "igorlm", "**", "*.py")
     for path in sorted(glob.glob(pattern, recursive=True)):
-        name = os.path.relpath(path, os.path.join(ROOT, "igorlm"))
-        with open(path) as f:
+        name = os.path.relpath(path, os.path.join(ROOT, "igorlm")).replace(os.sep, "/")
+        with open(path, encoding="utf-8") as f:
             tree = ast.parse(f.read(), path)
 
         def visit(node, fn):
@@ -608,8 +645,8 @@ def rt04_every_lms_unload_runs_behind_the_unload_refusal():
     wires."""
     sites = set()
     for path in sorted(glob.glob(os.path.join(ROOT, "igorlm", "**", "*.py"), recursive=True)):
-        name = os.path.relpath(path, os.path.join(ROOT, "igorlm"))
-        with open(path) as f:
+        name = os.path.relpath(path, os.path.join(ROOT, "igorlm")).replace(os.sep, "/")
+        with open(path, encoding="utf-8") as f:
             tree = ast.parse(f.read(), path)
 
         def visit(node, fn, name=name):

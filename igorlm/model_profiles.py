@@ -67,6 +67,7 @@ from igorlm import catalog
 from igorlm import lms_variants as _variants
 from igorlm import setting
 from igorlm import statefile
+from igorlm.hostos import files as hostfiles
 
 SCHEMA = 1
 FILE = "model-overrides.json"
@@ -303,8 +304,7 @@ def overrides_path(state: str | None = None) -> str:
 def _read_doc(path: str) -> tuple[dict, str]:
     """(the file's {entry id: {"base", "settings"}} map, "") or ({}, why it was ignored)."""
     try:
-        with open(path, encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(path).decode("utf-8"))
     except FileNotFoundError:
         return {}, ""
     except (OSError, UnicodeDecodeError, ValueError) as e:
@@ -714,4 +714,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    from igorlm.hostos import terminal as hostterminal
+    hostterminal.utf8_streams()
     sys.exit(main())

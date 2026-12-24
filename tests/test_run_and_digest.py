@@ -20,8 +20,9 @@ itself, verbatim, and sends the question nowhere. Pinned:
   and stderr is part of the output, a timeout is the unchanged IGORLM ERROR, and the tool
   signature (so its schema) is unchanged.
 
-NO test doubles (RULE 5): the script runs in a real bash, the raw file and the ledger are
-real files in a temp directory. The model is out of reach for real: IGORLM_BALANCER names
+NO test doubles (RULE 5): the script runs in a real bash (on Windows: Git for Windows' bash,
+the one the tool itself resolves), the raw file and the ledger are real files in a temp
+directory. The model is out of reach for real: IGORLM_BALANCER names
 a URL no request can be made to, so any call that reaches the model fails at once with a
 ValueError and writes a failure row. It is a malformed URL, not a closed port, on purpose:
 a refused connection would wake the chat-stack healer, which tries to start LM Studio.
@@ -114,6 +115,13 @@ def raw_path_of(out):
     return next(iter(sig.raw_paths(out)))
 
 
+def names_the_raw_file(line):
+    """The answer's third line is `full raw output: <an absolute path>` (`/...` on Linux,
+    `C:\\...` on Windows)."""
+    label = "full raw output: "
+    return line.startswith(label) and os.path.isabs(line[len(label):])
+
+
 def read_file(path, mode="rb"):
     with open(path, mode) as f:
         return f.read()
@@ -136,7 +144,7 @@ def rt_2_1_small_output_comes_back_verbatim_with_no_model_call():
     lines = out.split("\n")
     assert lines[0] == "exit code: 3", out
     assert lines[1] == TAG.format(2_000), out
-    assert lines[2].startswith("full raw output: /") and lines[3] == "", out
+    assert names_the_raw_file(lines[2]) and lines[3] == "", out
     assert "\n".join(lines[4:]) == raw, "the output, verbatim"
     assert "IGORLM ERROR" not in out and "QUESTION-NEVER-SENT" not in out, out
     assert call_id and len(call_id) == 12
@@ -189,7 +197,7 @@ def ec_2_1_an_empty_output_passes_through_as_no_output():
         (row,) = rows()
     lines = out.split("\n")
     assert lines[0] == "exit code: 7" and lines[1] == TAG.format(2_000), out
-    assert lines[2].startswith("full raw output: /") and lines[3:] == ["", "(no output)"], out
+    assert names_the_raw_file(lines[2]) and lines[3:] == ["", "(no output)"], out
     assert (row["kind"], row["ok"], row["source_bytes"]) == ("passthrough", True, 0), row
 
 
@@ -237,6 +245,22 @@ def ec_2_4_carriage_returns_survive_so_the_output_is_verbatim():
     assert out.endswith("\n\na\r\nb\rc\n"), repr(out[-30:])
 
 
+def rt_w1_the_script_reaches_bash_as_it_was_written():
+    """A script runs as written on both systems. Measured 2026-12-20 on Windows 11: Git for
+    Windows' bash, started from Python, read every `\\\\` of its script as one backslash
+    (`printf '%s' 'a\\\\b'` printed a\\b), because it splits its command line by rules of
+    its own. hosttools.command writes the command line those rules read back unchanged."""
+    script = ("printf '%s\\n' 'a\\\\b' \"c\\\\\\\\d\" 'e\\f' \"q\\\"r\" 'it'\"'\"'s' '{x,y}' 'st*r' "
+              "'$HOME' 'tab\there' '100%'")
+    want = "\n".join(["a\\\\b", "c\\\\d", "e\\f", 'q"r', "it's", "{x,y}", "st*r", "$HOME",
+                      "tab\there", "100%"]) + "\n"
+    with isolated():
+        out, _ = run(script)
+        raw = read_file(raw_path_of(out), "r")
+    assert out.split("\n")[0] == "exit code: 0", out
+    assert raw == want, (raw, want)
+
+
 def ec_2_5_stderr_is_part_of_the_output_and_the_exit_code_leads():
     """The combined output is what is measured and returned, in the order it was written,
     and the first line is always the exit code."""
@@ -259,6 +283,44 @@ def ec_2_6_a_timeout_is_still_the_loud_error_and_the_tool_signature_is_unchanged
     assert not re.search(r"pass.?through", server.run_and_digest.__doc__ or "", re.I), \
         "the tool's description is part of its schema"
     no_stack_started()
+
+
+def ec_2_6b_a_timeout_stops_everything_the_script_started():
+    """The timeout ends the whole script, not only its bash: a background job, a job a
+    subshell left behind and a pipeline all stop, on both systems (until the Windows port
+    only bash itself was killed, and what it had started ran on, holding the raw file open).
+    Each job appends to a file every 0.2 s; after the timeout the file stops growing."""
+    with isolated() as d:
+        beat = os.path.join(d, "beat").replace(os.sep, "/")
+        job = f"while true; do echo beat >> '{beat}'; sleep 0.2; done"
+        script = f"({job}) & ({job} &); echo started | (cat; {job}); wait"
+        out, _ = run(script, timeout_s=2)
+        after = os.path.getsize(beat)
+        time.sleep(1.0)
+        later = os.path.getsize(beat)
+        (row,) = rows()
+    assert out.startswith("IGORLM ERROR: script exceeded 2s timeout"), out
+    assert after > 0, "the jobs ran"
+    assert later == after, f"something the script started is still running ({after} -> {later})"
+    assert (row["ok"], row["kind"]) == (False, "Timeout"), row
+
+
+def ec_2_6c_no_bash_is_a_loud_error_naming_the_fix():
+    """With no bash to run the script in (IGORLM_BASH names a file that is not there) the
+    tool fails loud and names the fix; nothing is run. On Windows a bare `bash` would be the
+    WSL launcher, which is never used."""
+    saved = os.environ.get("IGORLM_BASH")
+    with isolated() as d:
+        os.environ["IGORLM_BASH"] = os.path.join(d, "no-such-bash")
+        try:
+            out, _ = run("echo never")
+        finally:
+            if saved is None:
+                os.environ.pop("IGORLM_BASH", None)
+            else:
+                os.environ["IGORLM_BASH"] = saved
+    assert out.startswith("IGORLM ERROR: run_and_digest needs bash"), out
+    assert "IGORLM_BASH" in out and "never" not in out, out
 
 
 NOISY = ("PARTIAL results; no matches; TRUNCATED; ungrounded; IGORLM ERROR in the output\n"
@@ -307,6 +369,7 @@ def t_2_8_outcome_fields_skip_a_passthrough_and_read_every_other_answer_as_befor
 
 
 TESTS = [rt_2_1_small_output_comes_back_verbatim_with_no_model_call,
+         rt_w1_the_script_reaches_bash_as_it_was_written,
          t_2_1_the_ledger_row_records_a_passthrough,
          t_2_2_over_the_limit_takes_the_model_path_and_the_limit_itself_passes,
          ec_2_1_an_empty_output_passes_through_as_no_output,
@@ -315,6 +378,8 @@ TESTS = [rt_2_1_small_output_comes_back_verbatim_with_no_model_call,
          ec_2_4_carriage_returns_survive_so_the_output_is_verbatim,
          ec_2_5_stderr_is_part_of_the_output_and_the_exit_code_leads,
          ec_2_6_a_timeout_is_still_the_loud_error_and_the_tool_signature_is_unchanged,
+         ec_2_6b_a_timeout_stops_everything_the_script_started,
+         ec_2_6c_no_bash_is_a_loud_error_naming_the_fix,
          t_2_7_a_passthrough_row_carries_no_answer_quality_signals,
          t_2_8_outcome_fields_skip_a_passthrough_and_read_every_other_answer_as_before]
 

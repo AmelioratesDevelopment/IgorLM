@@ -44,7 +44,6 @@ from igorlm import bench_corpus  # noqa: E402
 from igorlm import bench_grade  # noqa: E402
 from igorlm import bench_run  # noqa: E402
 
-CTL = os.path.join(fx.ROOT, "bin", "igorlmctl")
 CORPUS = bench_corpus.load("0.1")
 TASKS = {t.id: t for t in CORPUS.tasks}
 WS = bench_run.Workspace("/tmp/igorlm-bench-ab12cd/corpus", "/tmp/igorlm-bench-ab12cd/work",
@@ -231,8 +230,8 @@ def store_free_copy(run, **changes):
 
 def _ctl(home, *args):
     env = {k: v for k, v in os.environ.items() if k not in ("XDG_STATE_HOME",)}
-    env["HOME"] = home
-    return subprocess.run([CTL, "bench", *args], env=env, capture_output=True, text=True,
+    env.update(fx.home_vars(home))
+    return subprocess.run(fx.ctl("bench", *args), env=env, capture_output=True, text=True,
                           timeout=120)
 
 

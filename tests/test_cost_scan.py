@@ -39,8 +39,13 @@ SETTINGS = os.path.join(tempfile.mkdtemp(prefix="igorlm-test-"), "settings.json"
 with open(SETTINGS, "w") as _f:
     json.dump({"cleanupPeriodDays": 30}, _f)
 os.environ["IGORLM_CLAUDE_SETTINGS"] = SETTINGS
+# Nothing this suite runs may open a real browser (the one opener obeys this).
+os.environ["IGORLM_NO_OPEN"] = "1"
 atexit.register(shutil.rmtree, os.path.dirname(SETTINGS), True)
 from igorlm import cost
+from igorlm.hostos import locks
+sys.path.insert(0, os.path.join(REPO, "tests"))
+import file_trouble
 
 # Dated relative to today: the scanner keeps a 30-day window, and a fixed date fell out of
 # it on 2026-11-06 (RT-19 broke on main with no code change).
@@ -725,21 +730,18 @@ def a_newer_schema_index_is_left_untouched():
 
 def a_read_only_state_dir_still_renders():
     """M4 / EC-16: no writable state dir -> the report renders from memory, with a warning."""
-    if os.geteuid() == 0:
-        print("  (skipped as root: permissions are not enforced)")
-        return
     with tempfile.TemporaryDirectory() as d:
         root, state = os.path.join(d, "projects"), os.path.join(d, "state")
         write(root, "p/s.jsonl", response("msg_a", [1, 10]))
         os.mkdir(state)
-        os.chmod(state, 0o555)
-        try:
+        with file_trouble.refusing(state) as refused:
+            if not refused:
+                print("  (skipped: this user is not refused by a directory's permissions)")
+                return
             k = dict(kw(d), index_path=os.path.join(state, "idx.json"))
             data = cost.report_data(days=None, **k)
             text = cost.report(days=None, color=False, **k)
             listed = os.listdir(state)
-        finally:
-            os.chmod(state, 0o755)
     assert not listed, listed
     assert "not saved" in (data["scan_stats"]["index_warning"] or ""), data["scan_stats"]
     assert data["usage"]["claude-opus-5-5"]["output"] == 10
@@ -765,7 +767,6 @@ def a_v1_index_that_cannot_be_backed_up_is_not_overwritten():
 
 def a_held_lock_times_out_into_an_unsaved_run():
     """L2: a stalled lock holder must not block the daemon's cost_report forever."""
-    import fcntl
     import time
     with tempfile.TemporaryDirectory() as d:
         root, idx = os.path.join(d, "projects"), os.path.join(d, "idx.json")
@@ -774,7 +775,7 @@ def a_held_lock_times_out_into_an_unsaved_run():
         write(root, "p/s.jsonl", response("msg_b", [1, 20]))
         before = read_bytes(idx)
         with open(idx + ".lock", "a") as held:
-            fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+            locks.acquire(held.fileno())
             t0 = time.monotonic()
             got = cost._scan_index([root], idx, lock_timeout=0.3)
             waited = time.monotonic() - t0
@@ -816,6 +817,17 @@ def a_half_written_line_mid_response_counts_once_at_final_size():
     assert (total(second, "msgs"), total(second, "output")) == (2, 307), second["models"]
 
 
+def _is_python_3_11(program):
+    """Whether `program` really starts a Python 3.11 (a launcher left behind by a removed
+    install is on PATH under that name and starts nothing)."""
+    try:
+        r = subprocess.run([program, "-c", "import sys; print(sys.version_info[:2])"],
+                           capture_output=True, text=True, timeout=60)
+    except OSError:
+        return False
+    return r.returncode == 0 and r.stdout.strip() == "(3, 11)"
+
+
 def cost_py_compiles_on_python_3_11():
     """L11 / NFR-1: install.sh and the README allow python 3.11, where an f-string that
     reuses its outer quote inside a nested f-string is a SyntaxError (3.12-only syntax)."""
@@ -823,13 +835,14 @@ def cost_py_compiles_on_python_3_11():
     import shutil
     found = [shutil.which("python3.11")] + sorted(glob.glob(os.path.expanduser(
         "~/.local/share/uv/python/cpython-3.11*/bin/python3.11")))
-    py = next((p for p in found if p), None)
+    py = next((p for p in found if p and _is_python_3_11(p)), None)
     if not py:
         print("  (skipped: no python3.11 interpreter on this host)")
         return
     for name in ("cost.py", "transcripts.py"):
         src = os.path.join(REPO, "igorlm", name)
-        r = subprocess.run([py, "-c", "import ast,sys; ast.parse(open(sys.argv[1]).read())", src],
+        r = subprocess.run([py, "-c", "import ast,sys; "
+                            "ast.parse(open(sys.argv[1], encoding='utf-8').read())", src],
                            capture_output=True, text=True, timeout=60)
         assert r.returncode == 0, f"{name} does not parse on {py}:\n{r.stderr[-600:]}"
 

@@ -323,19 +323,22 @@ def t36b_every_sizing_helper_takes_a_required_model_key():
         if not ok:
             bad.append((name, owner, call.lineno))
     assert not bad, bad
-    with tempfile.NamedTemporaryFile("w", suffix=".out") as f:
-        f.write("x\n")
-        f.flush()
+    # A closed file in a directory of its own: Windows does not let a second reader open a
+    # NamedTemporaryFile that is still open for writing.
+    with tempfile.TemporaryDirectory() as d:
+        name = os.path.join(d, "raw.out")
+        with open(name, "w", encoding="utf-8", newline="\n") as f:
+            f.write("x\n")
         for fn in (lambda: server._max_input_chars(None),
-                   lambda: server._gather([f.name], True, model_key=None),
-                   lambda: server._read_capped(f.name, model_key=None),
+                   lambda: server._gather([name], True, model_key=None),
+                   lambda: server._read_capped(name, model_key=None),
                    lambda: server._explore_budget("q", 8, model_key=None)):
             try:
                 fn()
             except TypeError:
                 continue
             raise AssertionError("a sizing helper given neither a key nor a budget must raise")
-        assert server._read_capped(f.name, 1000, model_key=None) == ("x\n", "")
+        assert server._read_capped(name, 1000, model_key=None) == ("x\n", "")
     for fn in ("_resolve_policy",):
         assert _mentions(_functions(ast.parse(_src(SERVER_PY)))[fn], "work_kind"), fn
     backends_py = _src(os.path.join(ROOT, "igorlm", "backends.py"))

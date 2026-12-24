@@ -12,10 +12,22 @@ lines, `no hits:` for searched paths that matched nothing. Pinned here, phase 1 
   * the renderer's order, caps, clipping and the one loud capped line (so_t04), log files
     (so_t05), citation marks and the `unverified` lines (so_t06), the raw-verbatim fallback
     (so_t07), unparsed lines and the parse cap (so_t08), the fence the answer signals strip
-    (so_t09), the edge cases EC-04, EC-11 and EC-15, and the env knobs.
+    (so_t09), the edge cases EC-04, EC-11 and EC-15, and the env knobs,
+  * paths as the system compares them (so_w01..so_w04): a citation names its file in every
+    spelling the file system itself takes for that file (asked of real files: another letter
+    case, the other separator) and in no other; a target given in two spellings counts each
+    hit once; the top of a tree is listed as the top, never as the working directory; files
+    that share no directory are listed whole.
 
 No doubles: ripgrep (when installed) and GNU grep run on real temp trees; the renderer's
 inputs are literal data. Stdlib only, so this runs on the system python3.
+
+The same assertions hold on Linux and on Windows. The engines are found and given their
+targets as search itself does it (hosttools.find and slashed: on Windows the grep Git for
+Windows installs, and `C:/dir`), a raw output written by hand names its paths as an engine
+prints them (`raw_name`), and a path the block prints is compared in the one spelling IgorLM
+prints (hostpaths.shown). The fixture's `we:ird.txt` exists only where a file name may hold
+a colon (COLON_NAMES: not on Windows), and the expected counts follow the fixture.
 
 Run: python3 tests/test_search_hits.py
 """
@@ -32,9 +44,29 @@ sys.path.insert(0, os.path.join(ROOT, "tests"))
 import bench_fixture as fx  # noqa: E402
 from igorlm import answer_signals as sig  # noqa: E402
 from igorlm import search_hits as sh  # noqa: E402
+from igorlm.hostos import paths as hostpaths  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
 
-GREP = shutil.which("grep") or "/usr/bin/grep"
+GREP = hosttools.find("grep") or "/usr/bin/grep"
 RG = shutil.which("rg")
+raw_name = hosttools.slashed        # a path as an engine prints it in its raw output
+shown = hostpaths.shown             # a path as the block prints it
+TOP = os.path.abspath(os.sep)       # the root an absolute path starts at: `/`, or `C:\`
+
+
+def _keeps_colon_names():
+    """Whether a file may be named `we:ird.txt` here (on Windows the colon would open a
+    stream of the file `we` instead)."""
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            with open(os.path.join(d, "we:ird.txt"), "w", encoding="utf-8"):
+                pass
+        except OSError:
+            return False
+        return os.listdir(d) == ["we:ird.txt"]
+
+
+COLON_NAMES = _keeps_colon_names()
 MODE = sh.describe_mode(regex=True, ignore_case=False, ignores_honoured=False)
 MODE_TEXT = "regex · case-sensitive · hidden and .gitignored files searched"
 CAPPED_TAIL = "; every hit is in the raw hits file"
@@ -42,7 +74,7 @@ CAPPED_TAIL = "; every hit is in the raw hits file"
 
 def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", newline="") as f:
+    with open(path, "w", newline="", encoding="utf-8") as f:
         f.write(text)
     return path
 
@@ -52,7 +84,8 @@ def fixture(d):
     a = os.path.join(d, "a")
     write(os.path.join(a, "x"), "needle\n")                    # a prefix of x-1-y.c
     write(os.path.join(a, "x-1-y.c"), "a\nneedle\nb\n")
-    write(os.path.join(a, "we:ird.txt"), "needle\n")
+    if COLON_NAMES:
+        write(os.path.join(a, "we:ird.txt"), "needle\n")
     write(os.path.join(a, "g.c"), "l1\nneedle a\nl3\nl4\nl5\nl6\nneedle b\nl8\n")
     write(os.path.join(a, "sub", "dup.c"), "needle\nneedle\n")
     write(os.path.join(a, "crlf.txt"), "needle\r\n")
@@ -63,12 +96,19 @@ def fixture(d):
 
 def expected_shape(a):
     j = lambda *p: os.path.normpath(os.path.join(a, *p))
-    return {j("x"): ({1: "needle"}, {}),
+    want = {j("x"): ({1: "needle"}, {}),
             j("x-1-y.c"): ({2: "needle"}, {1: "a", 3: "b"}),
             j("we:ird.txt"): ({1: "needle"}, {}),
             j("g.c"): ({2: "needle a", 7: "needle b"}, {1: "l1", 3: "l3", 6: "l6", 8: "l8"}),
             j("sub", "dup.c"): ({1: "needle", 2: "needle"}, {}),
             j("crlf.txt"): ({1: "needle"}, {})}
+    if not COLON_NAMES:
+        del want[j("we:ird.txt")]
+    return want
+
+
+# The fixture's hit files and hit lines: 6 and 8, one less of each without `we:ird.txt`.
+N_FILES, N_HITS = (6, 8) if COLON_NAMES else (5, 7)
 
 
 def shape(hits):
@@ -76,20 +116,28 @@ def shape(hits):
 
 
 def run_engine(cmd, raw):
-    with open(raw, "w") as sink:
-        r = subprocess.run(cmd, stdout=sink, stderr=subprocess.PIPE, text=True, timeout=60)
+    with open(raw, "wb") as sink:
+        r = subprocess.run(cmd, stdout=sink, stderr=subprocess.PIPE, timeout=60,
+                           env=hosttools.unix_env())
     assert r.returncode in (0, 1), (cmd, r.returncode, r.stderr)
     return raw
 
 
 def grep_raw(targets, raw, context=1, pattern="needle"):
-    return run_engine([GREP, "-rnH", f"-C{context}", "-E", "-e", pattern, "--", *targets], raw)
+    return run_engine([GREP, "-rnH", f"-C{context}", "-E", "-e", pattern, "--",
+                       *map(raw_name, targets)], raw)
 
 
 def rg_raw(targets, raw, context=1, pattern="needle"):
     return run_engine([RG, "-n", "-H", "--no-heading", "--color", "never", f"-C{context}",
+                       *hosttools.RIPGREP_ARGS,
                        "--no-ignore", "--hidden", "--glob", "!.git/", "-e", pattern, "--",
-                       *targets], raw)
+                       *map(raw_name, targets)], raw)
+
+
+def read_text(path):
+    with open(path, encoding="utf-8", newline="") as f:
+        return f.read()
 
 
 def hits_of(files, zero=(), n_targets=1, unparsed=0, raw_text=None):
@@ -123,7 +171,7 @@ def so_t01_ripgrep_output_parses_to_the_exact_structure():
         a = fixture(d)
         hits = sh.parse(rg_raw([a], os.path.join(d, "raw.out")), [a])
         assert shape(hits) == expected_shape(a), shape(hits)
-        assert hits.unparsed == 0 and hits.total == 8, (hits.unparsed, hits.total)
+        assert hits.unparsed == 0 and hits.total == N_HITS, (hits.unparsed, hits.total)
 
 
 def so_t02_grep_output_parses_to_the_same_structure():
@@ -132,11 +180,10 @@ def so_t02_grep_output_parses_to_the_same_structure():
     with tempfile.TemporaryDirectory() as d:
         a = fixture(d)
         raw = grep_raw([a], os.path.join(d, "raw.out"))
-        with open(raw) as f:
-            assert "\n--\n" in f.read(), "the fixture must exercise the -- separator"
+        assert "\n--\n" in read_text(raw), "the fixture must exercise the -- separator"
         hits = sh.parse(raw, [a])
         assert shape(hits) == expected_shape(a), shape(hits)
-        assert hits.unparsed == 0 and hits.total == 8 and len(hits.files) == 6, hits
+        assert hits.unparsed == 0 and hits.total == N_HITS and len(hits.files) == N_FILES, hits
         assert hits.raw_bytes == os.path.getsize(raw) == hits.parsed_bytes
 
 
@@ -151,16 +198,17 @@ def so_t03_zero_hit_targets_and_overlapping_targets():
         hits = sh.parse(grep_raw(targets, os.path.join(d, "raw.out")), targets)
         assert hits.zero_targets == [nohits, fc] and hits.n_targets == 3, hits.zero_targets
         text = sh.render(hits, mode=MODE).text
-        assert f"\nno hits: {nohits}; {fc}\n" in text, text
+        assert f"\nno hits: {shown(nohits)}; {shown(fc)}\n" in text, text
         many = [os.path.join(d, "nohits", f"z{i}") for i in range(10)]
         wide = hits_of({os.path.join(a, "x"): ({1: "needle"}, {})}, zero=many, n_targets=11)
         text = sh.render(wide, mode=MODE).text
-        assert "\nno hits: " + "; ".join(many[:8]) + "; +2 more paths\n" in text, text
+        assert "\nno hits: " + "; ".join(map(shown, many[:8])) + "; +2 more paths\n" in text, \
+            text
         one = sh.parse(grep_raw([a], os.path.join(d, "one.out")), [a])
         assert one.zero_targets == [] and "no hits:" not in sh.render(one, mode=MODE).text
         g = os.path.join(a, "g.c")
         both = sh.parse(grep_raw([a, g], os.path.join(d, "both.out")), [a, g])
-        assert shape(both) == expected_shape(a) and both.total == 8, shape(both)
+        assert shape(both) == expected_shape(a) and both.total == N_HITS, shape(both)
         assert both.zero_targets == []
 
 
@@ -269,9 +317,8 @@ def so_t07_a_raw_output_smaller_than_its_listing_is_shown_verbatim():
         src = write(os.path.join(tree, "src.py"), "needle_x = 1\n")
         raw = grep_raw([tree], os.path.join(d, "raw.out"), context=0, pattern="needle_x")
         hits = sh.parse(raw, [tree])
-        with open(raw) as f:
-            line = f.read().rstrip("\n")
-        assert line == f"{src}:1:needle_x = 1", line
+        line = read_text(raw).rstrip("\n")
+        assert line == f"{raw_name(src)}:1:needle_x = 1", line
         out = sh.render(hits, mode=MODE)
         assert out.text == block(f"── hits: 1 in 1 file · {MODE_TEXT} ──", line, sh.CLOSE)
         deep = write(os.path.join(d, "deep" * 50, "two.py"), "needle_y = 1\nneedle_y = 2\n")
@@ -287,10 +334,11 @@ def so_t08_unparsed_lines_and_the_parse_cap_never_raise():
     cover only the first part."""
     with tempfile.TemporaryDirectory() as d:
         a = write(os.path.join(d, "a.c"), "needle\n")
-        first = f"{a}:1:needle\n"
+        first = f"{raw_name(a)}:1:needle\n"
         raw = write(os.path.join(d, "raw.out"), first
-                    + f'{d}/bin.dat: binary file matches (found "\\0" byte around offset 3)\n'
-                    + f"{d}/gone.c:4:needle\n")
+                    + f'{raw_name(d)}/bin.dat: binary file matches (found "\\0" byte around '
+                    'offset 3)\n'
+                    + f"{raw_name(d)}/gone.c:4:needle\n")
         hits = sh.parse(raw, [d], keep_raw=0)
         assert (hits.total, hits.unparsed) == (1, 2), (hits.total, hits.unparsed)
         text = sh.render(hits, mode=MODE).text
@@ -351,11 +399,16 @@ def so_t18_mode_words_and_env_knobs():
 def so_t19_absolute_paths_are_shown_under_their_common_directory():
     """Absolute paths, the usual case, are listed relative to the directory they share,
     which the open line names once; the zero-hit list keeps paths outside it whole."""
-    h = hits_of({"/w/p/src/a.c": ({1: "x"}, {}), "/w/p/lib/b.c": ({2: "y"}, {})},
-                zero=["/w/q"], n_targets=2)
+    top = lambda *parts: os.path.join(TOP, *parts)      # /w/p/src/a.c, or C:\w\p\src\a.c
+    h = hits_of({top("w", "p", "src", "a.c"): ({1: "x"}, {}),
+                 top("w", "p", "lib", "b.c"): ({2: "y"}, {})},
+                zero=[top("w", "q")], n_targets=2)
     assert sh.render(h, mode=MODE).text == block(
-        f"── hits: 2 in 2 files under /w/p · {MODE_TEXT} ──",
-        "lib/b.c (1)", "  2: y", "src/a.c (1)", "  1: x", "no hits: /w/q", sh.CLOSE)
+        f"── hits: 2 in 2 files under {shown(top('w', 'p'))} · {MODE_TEXT} ──",
+        "lib/b.c (1)", "  2: y", "src/a.c (1)", "  1: x", f"no hits: {shown(top('w', 'q'))}",
+        sh.CLOSE)
+    if TOP == "/":
+        assert shown(top("w", "p")) == "/w/p" and shown(top("w", "q")) == "/w/q"
 
 
 def so_t20_cited_hits_survive_the_size_ladder():
@@ -412,8 +465,9 @@ def so_t23_a_file_named_like_a_sibling_directory_loses_no_hit():
         a = write(os.path.join(src, "a.c"), "needle zero\n")
         write(os.path.join(src, "x"), "a script\n")
         z = write(os.path.join(src, "x-1-y", "z.c"), "pad\nneedle one\nneedle two\n")
-        raw = write(os.path.join(d, "raw.out"), f"{a}:1:needle zero\n--\n{z}-1-pad\n"
-                    f"{z}:2:needle one\n{z}:3:needle two\n")
+        ra, rz = raw_name(a), raw_name(z)
+        raw = write(os.path.join(d, "raw.out"), f"{ra}:1:needle zero\n--\n{rz}-1-pad\n"
+                    f"{rz}:2:needle one\n{rz}:3:needle two\n")
         targets = [a, os.path.dirname(z)]
         hits = sh.parse(raw, targets, keep_raw=0)
         assert shape(hits) == {a: ({1: "needle zero"}, {}),
@@ -428,8 +482,8 @@ def so_t24_a_file_with_only_context_lines_is_not_listed():
     cap note covers it. Without a cap such lines are counted as unparsed."""
     with tempfile.TemporaryDirectory() as d:
         log = write(os.path.join(d, "run.log"), "before\nneedle\n")
-        first = f"{log}-1-before\n"
-        raw = write(os.path.join(d, "raw.out"), first + f"{log}:2:needle\n")
+        first = f"{raw_name(log)}-1-before\n"
+        raw = write(os.path.join(d, "raw.out"), first + f"{raw_name(log)}:2:needle\n")
         capped = sh.parse(raw, [d], cap=len(first) + 3, keep_raw=0)
         assert capped.files == {} and capped.unparsed == 0, shape(capped)
         text = sh.render(capped, mode=MODE).text
@@ -510,14 +564,82 @@ def so_t28_a_capped_parse_claims_no_absence():
         a = write(os.path.join(d, "a", "x.c"), "needle\n" * 50)
         b = write(os.path.join(d, "b", "y.c"), "needle\n")
         targets = [os.path.dirname(a), os.path.dirname(b)]
-        raw = write(os.path.join(d, "raw.out"), "".join(f"{a}:{n}:needle\n" for n in range(1, 51))
-                    + f"{b}:1:needle\n")
-        capped = sh.parse(raw, targets, cap=10 * len(f"{a}:10:needle\n"), keep_raw=0)
+        ra, rb = raw_name(a), raw_name(b)
+        raw = write(os.path.join(d, "raw.out"),
+                    "".join(f"{ra}:{n}:needle\n" for n in range(1, 51)) + f"{rb}:1:needle\n")
+        capped = sh.parse(raw, targets, cap=10 * len(f"{ra}:10:needle\n"), keep_raw=0)
         assert capped.parsed_bytes < capped.raw_bytes and capped.zero_targets, capped
         text = sh.render(capped, mode=MODE).text
         assert "hit counts cover only" in text and "no hits:" not in text, text
         whole = sh.render(sh.parse(raw, targets, keep_raw=0), mode=MODE).text
         assert "no hits:" not in whole and "\nb/y.c (1)\n" in whole, whole
+
+
+# ---- paths as the system compares them -----------------------------------------------------
+def so_w01_a_citation_names_its_file_in_every_spelling_the_system_takes():
+    """A cited path marks its hit when it is the file's path as the engine printed it, as
+    IgorLM prints it, or its tail; and in another letter case or with the other separator
+    exactly when the file system takes that spelling for the same file (it does on Windows,
+    not on Linux). Any other citation is `unverified`."""
+    with tempfile.TemporaryDirectory() as d:
+        a = fixture(os.path.realpath(d))
+        hits = sh.parse(grep_raw([a], os.path.join(d, "raw.out")), [a])
+        dup = os.path.join(a, "sub", "dup.c")
+
+        def cited(token):
+            out = sh.render(hits, spans(f"see {token}:1 for it"), mode=MODE)
+            marked = "\nsub/dup.c (2)\n* 1: needle\n" in out.text
+            assert marked == (out.stats["hits_cited"] == 1), (token, out.text)
+            assert out.stats["hits_cited"] + out.stats["hits_unverified"] == 1, (token, out.stats)
+            return marked
+
+        for token in (dup, raw_name(dup), shown(dup), "sub/dup.c", "dup.c", "a/sub/dup.c"):
+            assert cited(token), token
+        for token in (dup.swapcase(), dup.upper(), dup.replace(os.sep, "\\"),
+                      dup.replace(os.sep, "\\\\")):
+            assert cited(token) == os.path.exists(token), token
+        for token in ("SUB/DUP.C", "sub\\dup.c", "Sub\\\\Dup.C"):
+            assert cited(token) == os.path.exists(os.path.join(a, token)), token
+        assert cited("A\\sub/dup.c") == os.path.exists(os.path.join(os.path.dirname(a),
+                                                                    "A\\sub/dup.c"))
+        for token in ("xsub/dup.c", "ub/dup.c", os.path.join(d, "dup.c"), "/sub/dup.c"):
+            assert not cited(token), token
+
+
+def so_w02_a_target_given_in_two_spellings_counts_each_hit_once():
+    """FR-2 across spellings: the same directory given as two targets (and, on a file system
+    that ignores letter case, a third time in another case) lists each file once, under
+    the first spelling, and reports no target as having no hits."""
+    with tempfile.TemporaryDirectory() as d:
+        a = fixture(os.path.realpath(d))
+        twice = [a, a] + [v for v in (a.swapcase(),) if os.path.exists(v)]
+        hits = sh.parse(grep_raw(twice, os.path.join(d, "raw.out")), twice)
+        assert shape(hits) == expected_shape(a) and hits.total == N_HITS, shape(hits)
+        assert hits.zero_targets == [] and hits.unparsed == 0, hits.zero_targets
+        text = sh.render(hits, mode=MODE).text
+        assert f" in {N_FILES} files under {shown(a)} · " in text and "no hits:" not in text, text
+
+
+def so_w03_the_top_of_a_tree_is_listed_as_the_top():
+    """A raw line naming a file at the top of a tree (`/x`, `C:/x`) lists the top itself. On
+    Windows the text before that `/` is `C:`, which alone names the drive's current
+    directory: listing that would look for the file in the wrong place."""
+    head = sh._cut(raw_name(os.path.join(TOP, "igorlm-no-such-file")))[0]
+    with os.scandir(TOP) as it:
+        real = frozenset(e.name for e in it if sh._is_kind(e, "dir"))
+    listed = sh._listing(head)
+    assert listed is not None and listed[1] == real, (head, sorted(listed[1])[:5])
+
+
+def so_w04_files_that_share_no_directory_are_listed_whole():
+    """Two files on two drives (on Linux: two odd names) share no directory. The block
+    names no base, lists both whole, and never fails on them."""
+    one, two = "C:\\w\\a.c", "D:\\w\\b.c"
+    h = hits_of({one: ({1: "x"}, {}), two: ({2: "y"}, {})})
+    text = sh.render(h, spans(f"{one}:1"), mode=MODE).text      # cited by its whole path
+    assert f"── hits: 2 in 2 files · {MODE_TEXT} ──" in text, text
+    assert "\n" + shown(os.path.normpath(one)) + " (1)\n* 1: x\n" in text, text
+    assert "\n" + shown(os.path.normpath(two)) + " (1)\n  2: y\n" in text, text
 
 
 TESTS = [so_t01_ripgrep_output_parses_to_the_exact_structure,
@@ -539,7 +661,11 @@ TESTS = [so_t01_ripgrep_output_parses_to_the_exact_structure,
          so_t25_the_cut_never_drops_a_cited_file_or_an_unverified_line,
          so_t26_cited_files_survive_the_file_steps,
          so_t27_control_characters_are_escaped_on_both_paths,
-         so_t28_a_capped_parse_claims_no_absence]
+         so_t28_a_capped_parse_claims_no_absence,
+         so_w01_a_citation_names_its_file_in_every_spelling_the_system_takes,
+         so_w02_a_target_given_in_two_spellings_counts_each_hit_once,
+         so_w03_the_top_of_a_tree_is_listed_as_the_top,
+         so_w04_files_that_share_no_directory_are_listed_whole]
 
 if __name__ == "__main__":
     fx.run(TESTS)

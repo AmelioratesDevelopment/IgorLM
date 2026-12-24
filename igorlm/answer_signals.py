@@ -105,14 +105,16 @@ WARNING_PHRASES = (
     (r"\S+ raw line\(s\) not parsed", None),
 )
 # Modules allowed a fully dynamic warning ("⚠ " + text, f"⚠ {text}"), which T-07 cannot
-# check: the cost and effectiveness reports and the routing status. Nowhere else, so answer
-# text stays checked.
+# check: the cost and effectiveness reports, the routing status, and the control command
+# (igorlm/ctl.py: `igorlmctl`'s own lines on a terminal, which are never answer text).
+# Nowhere else, so answer text stays checked.
 DYNAMIC_WARNING_MODULES = frozenset({"cost.py", "effectiveness.py", "routing_mode.py",
-                                     "setting.py"})
+                                     "setting.py", "ctl.py"})
 _WARNING_RES = tuple((re.compile(p, re.I), flag) for p, flag in WARNING_PHRASES)
 
+# An absolute path: `/...` on Linux, `C:\...` (or `C:/...`) on Windows.
 RAW_RE = re.compile(r"(?:full raw output|raw hits|kept at|raw output|partial output \(if any\)):?"
-                    r"\s*(/[^\s)]+)")
+                    r"\s*((?:/|[A-Za-z]:[\\/])[^\s)]+)")
 NLINES_RE = re.compile(r"~(\d[\d,]{0,19}) result lines scanned")
 
 # A line number has at most 9 digits. A longer run is not one, and int() of a run over 4,300
@@ -143,18 +145,33 @@ FENCE_NAMES = ("evidence", "hits")
 _FENCE_OPEN_RE = re.compile(rf"── ({'|'.join(FENCE_NAMES)})(:[^\n]*)? ──")
 
 # The citation grammar (feature_evidence_pack FR-1, and FR-20 `cited`). A path is an
-# optional `/` or `~/`, directories, and a file name whose extension starts with a letter
-# (`a.c`, `x.c++`), or, after at least one `/`, any name (`src/Makefile`). So `12:30`,
+# optional root, directories, and a file name whose extension starts with a letter
+# (`a.c`, `x.c++`), or, after at least one directory, any name (`src/Makefile`). So `12:30`,
 # `e.g.:3` and `v1.2:3` are not paths. A path may not start inside a longer word or path
 # (`example.com:8080` in a URL). It is followed by `:N[-M]` (`–` and `..` too; a closing
 # backtick or bold mark may sit before the colon, as in "`a.c`:5-11", seen live), `#LN[-LM]`,
 # or, in the same clause, `line(s) N[-M]`.
+#
+# ONE grammar on Linux and Windows, so an answer parses to the same (path, start, end)
+# wherever it is read. It is the POSIX grammar (root `/` or `~/`, separator `/`) with two
+# additions for a path written the Windows way: a backslash separates like `/` (a model may
+# double it, as code does), and the root may be a drive, `C:\` or `C:/`, whose colon is
+# therefore never taken for the one before the line number. A path may not start right after
+# a backslash either, as it may not after a `/` (which also keeps a long `a\b\c\...` run
+# linear). Text that holds no backslash and no drive root parses exactly as it did before the
+# additions (tests/test_answer_signals.py compares the two grammars), so every POSIX citation
+# in a ledger or a transcript reads as it always did. The path is kept as the answer wrote
+# it; whether it names a known file is the system's question (igorlm.hostos.paths.names:
+# separators, and letter case on Windows).
 _LINE_NUM = r"(\d{1,9})(?!\d)"
-_PATH = (r"(?:~?/)?(?:[\w.~-]+/)*[\w.-]*\w\.[A-Za-z][\w+-]{0,9}"
-         r"|(?:~?/)?(?:[\w.~-]+/)+(?:[A-Za-z_.][\w.-]*)?")
+_SEP = r"(?:/|\\{1,2})"
+_ROOT = rf"(?:[A-Za-z]:{_SEP}|~?{_SEP})"
+_DIR = rf"(?:[\w.~-]+{_SEP})"
+_PATH = (rf"{_ROOT}?{_DIR}*[\w.-]*\w\.[A-Za-z][\w+-]{{0,9}}"
+         rf"|{_ROOT}?{_DIR}+(?:[A-Za-z_.][\w.-]*)?")
 _RANGE_SEP = r"(?:[-–]|\.\.)"
 _SPAN_RE = re.compile(
-    rf"(?<![\w/.~-])({_PATH})(?:"
+    rf"(?<![\w/.~\\-])({_PATH})(?:"
     rf"[`*]{{0,2}}:{_LINE_NUM}(?:{_RANGE_SEP}{_LINE_NUM})?"
     rf"|#L{_LINE_NUM}(?:-L?{_LINE_NUM})?"
     rf"|[`*'\")\]]*[^\S\n]*(?:[(,:][^\S\n]*)?(?:(?:at|on|in)[^\S\n]+)?[Ll]ines?[^\S\n]+"
@@ -183,8 +200,11 @@ class Span(NamedTuple):
 
 ERRSIG_CHARS = 100
 _ERRSIG_WINDOW = 4_000        # chars masked before the cut, so a long path cannot fill it
-# An absolute path; a trailing ':' or '.' is punctuation after it, not part of it.
-_ABS_PATH_RE = re.compile(r"(?<![\w~.])/[^\s'\"`<>|;,()\[\]{}]*[^\s'\"`<>|;,()\[\]{}:.]")
+# An absolute path, `/...` or one at a drive (`C:\...`, `C:/...`); a trailing ':' or '.' is
+# punctuation after it, not part of it. A lone backslash starts none: `\n` in a quoted
+# string is no path.
+_ABS_PATH_RE = re.compile(r"(?<![\w~.])(?:[A-Za-z]:[\\/]|/)"
+                          r"[^\s'\"`<>|;,()\[\]{}]*[^\s'\"`<>|;,()\[\]{}:.]")
 _DIGITS_RE = re.compile(r"\d+")
 
 
@@ -364,14 +384,17 @@ def citations(text, limit=CITED_LIMIT):
     return out
 
 
-def cited_lines(text, path):
+def cited_lines(text, path, name_flags=0):
     """Line numbers the answer cites for the file `path` (M2), from the whole answer.
 
     `<basename>:N` / `<basename>-N` cite that file directly; `line N`, `lines N-M`, `file: N`
-    and `(N-M)` cite whichever file is under discussion (the first number of a range)."""
+    and `(N-M)` cite whichever file is under discussion (the first number of a range).
+    `name_flags` are the `re` flags the basename is matched under: the caller's rule for how
+    this system compares file names (igorlm.hostos.spelling.NAME_FLAGS)."""
     text = strip_footer(text)
     base = re.escape(os.path.basename(path or ""))
-    nums = ({int(m.group(1)) for m in re.finditer(rf"{base}[:\-]{_LINE_NO}", text)}
+    nums = ({int(m.group(1))
+             for m in re.finditer(rf"{base}[:\-]{_LINE_NO}", text, name_flags)}
             if base else set())
     for rx in _LINE_PATTERNS:
         nums.update(int(m.group(1)) for m in rx.finditer(text))

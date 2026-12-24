@@ -393,7 +393,7 @@ def t_c20_balanced_is_the_users_choice_and_no_code_switches_the_mode():
     assert "`balanced`" in routing and "queue" in routing, routing
     callers = set()
     sources = glob.glob(os.path.join(root, "igorlm", "**", "*.py"), recursive=True)
-    for path in sources + [os.path.join(root, "bin", "igorlm-describe")]:
+    for path in sources:        # igorlm/describe.py, the igorlm-describe command, is among them
         with open(path, encoding="utf-8") as f:
             tree = ast.parse(f.read())
         for fn in ast.walk(tree):

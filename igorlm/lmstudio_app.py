@@ -2,14 +2,16 @@
 is the installed one (feature_lmstudio_management Phase 1, Task 1.3, FR-9; restart_needed is
 Task 4.2's pure half).
 
-  install_kind(facts)   llmster | desktop-deb | desktop-appimage | desktop-other | unknown,
-                        with the reason, from the install-location files (lmstudio.installs)
-                        and who owns the app's folder
-  facts_for(installs)   the I/O half: the folder's owner and writability, and the dpkg package
-                        that lists the app's executable (dpkg's own *.list files, which is what
-                        `dpkg -S` reads: nothing is run)
+  install_kind(facts)   llmster | desktop-deb | desktop-appimage | desktop-system |
+                        desktop-other | unknown, with the reason, from the install-location
+                        files (lmstudio.installs) and who owns the app's folder
+  facts_for(installs)   the I/O half: the folder's owner and writability (igorlm.hostos.paths:
+                        one contract for both systems), and the dpkg package that lists the
+                        app's executable (dpkg's own *.list files, which is what `dpkg -S`
+                        reads: nothing is run)
   app_version(kind)     the desktop app's version from a file beside it, with the file named,
-                        or llmster's from its install folder's name, or None
+                        else the version its program file states (Windows), or llmster's from
+                        its install folder's name, or None
   restart_needed(...)   the running app's executable was replaced on disk (" (deleted)"), or
                         the version on disk moved past the running one
 
@@ -27,7 +29,20 @@ instead of a guess:
     (bug_bench_lmstudio_version_null, read on the maintainer server 2026-11-30: 0.0.20-1, matching
     historical-version-info.json's daemon 0.0.20 build 1). Any other layout is None; the
     llmster binary is never run for it. Also `confirmed=False`.
-The macOS and Windows rows are drafts (`verified=False`, feature_cross_platform).
+
+WINDOWS (measured 2026-12-19 on a Windows 11 machine, LM Studio 0.3.39 installed for every
+user in C:\\Program Files\\LM Studio):
+  * That folder belongs to BUILTIN\\Administrators and this user may not write in it:
+    `desktop-system`, an install for every user. Windows has no package record to ask, so the
+    folder's owner (hostos.paths.administrator) decides alone. An install for one user
+    (LM Studio's installer puts it under %LOCALAPPDATA%\\Programs, which the user may write)
+    is `desktop-other`, by the same rule as on Linux; no such install was there to measure.
+  * The program file's own version resource states the version (FileVersion "0.3.39", which
+    LM Studio's .internal/historical-version-info.json also records). The candidate file
+    resources\\app\\package.json was NOT there to compare: that machine's install folder held
+    the program and six libraries only. So the file is read first, as on Linux, and the
+    program's own statement answers where the file does not. Also `confirmed=False`.
+The macOS row is a draft (`verified=False`, feature_cross_platform).
 
 Stdlib only. Nothing here starts, stops or updates anything, and no argv is built here (the
 update plan is Phase 4).
@@ -42,10 +57,15 @@ from typing import Any, NamedTuple, TypeVar
 
 from igorlm import lmstudio
 from igorlm import lmstudio_power
+from igorlm.hostos import paths as hostpaths
+from igorlm.hostos import procs as hostprocs
 
 LLMSTER, DESKTOP_DEB, DESKTOP_APPIMAGE, DESKTOP_OTHER, UNKNOWN = (
     "llmster", "desktop-deb", "desktop-appimage", "desktop-other", "unknown")
-DESKTOP_KINDS = frozenset({DESKTOP_DEB, DESKTOP_APPIMAGE, DESKTOP_OTHER})
+# An install for every user of the machine, in a folder the system's administrators own and
+# no package record describes (Windows: C:\Program Files\LM Studio).
+DESKTOP_SYSTEM = "desktop-system"
+DESKTOP_KINDS = frozenset({DESKTOP_DEB, DESKTOP_APPIMAGE, DESKTOP_SYSTEM, DESKTOP_OTHER})
 # The package names dpkg_owner() looks in (lower case, as dpkg names its *.list files): only
 # LM Studio's, so the page never reads every package's file list (NFR-2).
 _PACKAGE_HINTS = ("lm-studio", "lmstudio", "lm_studio")
@@ -58,16 +78,26 @@ _LLMSTER_NAME = "llmster"
 
 
 class OsRow(NamedTuple):
-    """One OS's facts: whether its row was checked on a real machine, and where the desktop
-    app's version file is, relative to the executable's folder (the Phase 0 candidate)."""
+    """One OS's facts.
+
+    Attributes:
+        verified: whether the row was checked on a real machine.
+        version_file: where the desktop app's version file is, relative to the executable's
+            folder (the Phase 0 candidate).
+        packaged: an install the system's administrator owns is described by a package
+            record IgorLM reads (dpkg); without one, how it was installed is not known.
+            False: the system keeps no such record, and the owner alone says it is an
+            install for every user.
+    """
     verified: bool
     version_file: tuple[str, ...]
+    packaged: bool = True
 
 
 _OS_ROWS = {
     "linux": OsRow(True, ("resources", "app", "package.json")),
     "darwin": OsRow(False, ("..", "Resources", "app", "package.json")),
-    "windows": OsRow(False, ("resources", "app", "package.json")),
+    "windows": OsRow(True, ("resources", "app", "package.json"), packaged=False),
 }
 
 
@@ -77,17 +107,23 @@ class AppFacts(NamedTuple):
     Attributes:
         installs: lmstudio.installs(home), llmster first.
         system: linux | darwin | windows.
-        uid: This user's uid.
-        owner_uid: The desktop app folder's owner, or None when it was not read.
+        uid: This user's identity (hostos.procs.me(): a uid on Linux, a SID on Windows).
+        owner_uid: The desktop app folder's owner (the same kind of value), or None when it
+            was not read.
         writable: Whether this user may write that folder, or None when not read.
         package: The dpkg package listing the app's executable, or None (none, or not asked).
+        owner_admin: The owner is the system's administrator (root; on Windows the
+            Administrators group, SYSTEM or TrustedInstaller).
+        owner_text: The owner in words ("uid 1001", "BUILTIN\\Administrators"), for the reason.
     """
     installs: list[dict]
     system: str
-    uid: int
-    owner_uid: int | None
+    uid: int | str | None
+    owner_uid: int | str | None
     writable: bool | None
     package: str | None
+    owner_admin: bool = False
+    owner_text: str | None = None
 
 
 class Kind(NamedTuple):
@@ -113,18 +149,22 @@ def _os_row(system: str) -> OsRow:
 
 def _desktop_kind(f: AppFacts, path: str) -> tuple[str, str]:
     """(kind, reason) for a desktop app at `path`."""
+    folder = os.path.dirname(path)
+    owner = f.owner_text or str(f.owner_uid)
     if path.lower().endswith(".appimage"):
         return DESKTOP_APPIMAGE, f"an AppImage: {path}"
     if f.writable is None or f.owner_uid is None:
-        return UNKNOWN, f"the owner of {os.path.dirname(path)} could not be read"
+        return UNKNOWN, f"the owner of {folder} could not be read"
     if f.writable:
-        return DESKTOP_OTHER, f"installed in a folder you own: {os.path.dirname(path)}"
-    if f.owner_uid != 0:
-        return UNKNOWN, (f"{os.path.dirname(path)} belongs to another user (uid "
-                         f"{f.owner_uid}), not to you or root")
+        return DESKTOP_OTHER, f"installed in a folder you own: {folder}"
+    if not f.owner_admin:
+        return UNKNOWN, (f"{folder} belongs to another user ({owner}), not to you or the "
+                         f"system's administrator")
     if f.package:
-        return DESKTOP_DEB, f"installed by the package {f.package} in {os.path.dirname(path)}"
-    return UNKNOWN, (f"{os.path.dirname(path)} belongs to root, and no LM Studio-named dpkg "
+        return DESKTOP_DEB, f"installed by the package {f.package} in {folder}"
+    if not _os_row(f.system).packaged:
+        return DESKTOP_SYSTEM, f"installed for every user in {folder}, which belongs to {owner}"
+    return UNKNOWN, (f"{folder} belongs to root, and no LM Studio-named dpkg "
                      f"package lists {path}: how it was installed is not known")
 
 
@@ -217,27 +257,28 @@ def _status_version(package: str, status: str) -> str | None:
     return None
 
 
-def facts_for(installs: Iterable[Mapping], system: str, *, uid: int | None = None,
+def facts_for(installs: Iterable[Mapping], system: str, *, uid: int | str | None = None,
               dpkg_info: str = DPKG_INFO) -> AppFacts:
     """AppFacts for `installs` on this machine: the desktop app folder's owner and
-    writability (one stat, one access check) and, only for a root-owned folder on Linux, its
-    dpkg package. Never raises."""
+    writability (hostos.paths: one owner read, one access check) and, only for a folder the
+    administrator owns where the system keeps package records (Linux), its dpkg package.
+    Never raises."""
     installs = [dict(i) for i in installs]
-    me = os.getuid() if uid is None else uid
+    me = hostprocs.me() if uid is None else uid
     first = installs[0] if installs else {}
     path = first.get("path") or ""
     if first.get("kind") != "desktop-app" or not path:
         return AppFacts(installs, system, me, None, None, None)
     folder = os.path.dirname(path)
-    try:
-        owner = os.stat(folder).st_uid
-    except OSError:
+    owner, writable = hostpaths.owner(folder), hostpaths.writable(folder)
+    if owner is None or writable is None:
         return AppFacts(installs, system, me, None, None, None)
-    writable = os.access(folder, os.W_OK)
+    admin = hostpaths.administrator(owner)
     package = _memo(("owner", path, dpkg_info), dpkg_info,
                     lambda: dpkg_owner(path, dpkg_info)) \
-        if system == "linux" and owner == 0 and not writable else None
-    return AppFacts(installs, system, me, owner, writable, package)
+        if _os_row(system).packaged and admin and not writable else None
+    return AppFacts(installs, system, me, owner, writable, package, admin,
+                    hostpaths.owner_text(owner))
 
 
 def _llmster_version(path: str | None) -> AppVersion | None:
@@ -260,9 +301,12 @@ def _llmster_version(path: str | None) -> AppVersion | None:
 def app_version(kind: Kind, read_json: Callable[[str], object] = lmstudio.read_json,
                 system: str = "linux") -> AppVersion | None:
     """The install's version with its source named, or None. A desktop app's comes from the
-    candidate file beside its executable (None when the file is missing or corrupt, or its
-    "version" is not a version); llmster's is its install folder's name (_llmster_version).
-    Any other kind is None. Never a guess (module docstring)."""
+    candidate file beside its executable; where that file is missing or corrupt, or its
+    "version" is not a version, from the version the program file itself states
+    (hostos.paths.program_version: a Windows program's version resource; a Linux program
+    states none), and None when that is not a version either. llmster's is its install
+    folder's name (_llmster_version). Any other kind is None. Never a guess (module
+    docstring)."""
     if kind.kind == LLMSTER:
         return _llmster_version(kind.path)
     if kind.kind not in DESKTOP_KINDS or not kind.path:
@@ -271,9 +315,12 @@ def app_version(kind: Kind, read_json: Callable[[str], object] = lmstudio.read_j
                                            *_os_row(system).version_file))
     doc = read_json(source)
     version = doc.get("version") if isinstance(doc, dict) else None
-    if not isinstance(version, str) or not _VERSION.fullmatch(version):
-        return None
-    return AppVersion(version, source)
+    if isinstance(version, str) and _VERSION.fullmatch(version):
+        return AppVersion(version, source)
+    stated = hostpaths.program_version(kind.path)
+    if isinstance(stated, str) and _VERSION.fullmatch(stated):
+        return AppVersion(stated, kind.path)
+    return None
 
 
 def restart_needed(exes: Iterable[str], app_exe: str | None, *,

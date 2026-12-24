@@ -40,9 +40,11 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import sys
 from collections.abc import Mapping
+
+from igorlm.hostos import paths as hostpaths    # a path as this system compares and roots it
+from igorlm.hostos import tools as hosttools    # a program as this system names and starts it
 
 STATES = ("current", "not_built", "data", "schema_older", "schema_newer", "code", "unknown",
           "partial")
@@ -148,7 +150,7 @@ def _same_repo(entry, canon):
     """Entry's repo_path equals `canon` after realpath; an unusable path (embedded NUL,
     …) is simply not a match — lookup never raises."""
     try:
-        return _canon(entry["repo_path"]) == canon
+        return hostpaths.same(_canon(entry["repo_path"]), canon)
     except (TypeError, ValueError, OSError):
         return False
 
@@ -230,7 +232,7 @@ DOXYGEN_DB = os.path.join("clew.doxygen", "sqlite3", "doxygen_sqlite3.db")
 def _target_slug(root) -> str:
     """clew's directory name for the whole-repo index of `root`, or '' when `root` is
     not an absolute path (or cannot be encoded, which clew itself would fail on)."""
-    if not isinstance(root, str) or not os.path.isabs(root):
+    if not isinstance(root, str) or not hostpaths.absolute(root):
         return ""
     try:
         real = os.path.realpath(root)              # clew: Path(repo).resolve()
@@ -326,7 +328,7 @@ def _protected(root: str) -> str:
     if os.path.dirname(root) == root:
         return "the filesystem root"
     home = os.path.expanduser("~")
-    if not os.path.isabs(home) or os.path.dirname(home) == home:    # unset, or HOME=""
+    if not hostpaths.absolute(home) or os.path.dirname(home) == home:    # unset, or HOME=""
         return "not provably outside the home directory (the home directory is unknown)"
     home, root = os.path.normcase(os.path.realpath(home)), os.path.normcase(root)
     if root == home:
@@ -353,7 +355,13 @@ def _repo_files(root: str, git: str) -> int | None:
     """
     import subprocess       # here, not at module level: the gates import this module
     env = {k: v for k, v in os.environ.items() if k not in _GIT_REDIRECTS}
-    cmd = [git, "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+    # A name is resolved as this system starts programs (hosttools.find: PATH; on Windows a
+    # `git.cmd` counts, and Git for Windows' own folder when git is not on PATH). A path is
+    # taken as given.
+    exe = git if os.path.dirname(git) else hosttools.find(git)
+    if not exe:
+        return None
+    cmd = [exe, "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
     try:
         done = subprocess.run(cmd, env=env, check=False, stdin=subprocess.DEVNULL,
                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -378,7 +386,7 @@ def _build_root(target: str) -> Eligibility:
     not protected, holds a repo marker and is not already indexed. `ok` here means "go on
     to count"; its reason is the note for a registered root whose build never finished."""
     path = os.path.expanduser(target)
-    if not os.path.isabs(path):
+    if not hostpaths.absolute(path):     # on Windows `\\x` and `C:x` too: the daemon's drive
         return _refused("relative", f"{target!r} is not an absolute path")
     if not os.path.exists(path):
         return _refused("missing", f"{path} does not exist")
@@ -473,27 +481,30 @@ def _not_ready(code: str, what: str, exe: str = "") -> Doxygen:
 
 
 def _resolve_doxygen(doxygen: str, path: str | None) -> str:
-    """The executable `doxygen` names, or ''. Empty PATH entries are dropped first: to a
-    shell an empty entry means the current directory, and a `doxygen` lying there must
-    never be found, let alone run."""
+    """The executable `doxygen` names, or ''. A path is that file when it is a program
+    this system can start (hosttools.is_program: the one answer, on every Python). A name
+    is looked for in the directories PATH names and nowhere else (hosttools.program in
+    each): an empty entry means the current directory to a shell, and Windows searches the
+    current directory before PATH unasked; a `doxygen` lying there must never be found,
+    let alone run."""
+    if os.path.dirname(doxygen):            # a path, not a name: PATH does not apply
+        return doxygen if hosttools.is_program(doxygen) else ""
     if path is None:
         path = os.environ.get("PATH", os.defpath)
-    kept = os.pathsep.join(p for p in path.split(os.pathsep) if p)
-    if os.path.dirname(doxygen):            # a path, not a name: PATH does not apply
-        kept = kept or os.defpath
-    return (shutil.which(doxygen, path=kept) or "") if kept else ""
+    for folder in (p for p in path.split(os.pathsep) if p):
+        found = hosttools.program(folder, doxygen)
+        if found:
+            return found
+    return ""
 
 
 def _stop_probe(proc) -> None:
-    """End a probe that outlived its limit, and whatever it started: it runs in its own
-    session where the OS has one, so the whole group goes. Bounded; never raises."""
-    import signal
+    """End a probe that outlived its limit, and whatever it started (hostprocs.stop_tree:
+    it was started as a tree of its own). Bounded; never raises."""
     import subprocess
+    from igorlm.hostos import procs as hostprocs    # here: the gates import this module
     try:
-        if hasattr(os, "killpg"):
-            os.killpg(proc.pid, signal.SIGKILL)
-        else:
-            proc.kill()
+        hostprocs.stop_tree(proc)
     except OSError:
         pass                                # already gone
     try:
@@ -507,10 +518,10 @@ def _probe(argv: list[str]) -> tuple[int, bytes] | None:
     does not finish within DOXYGEN_PROBE_TIMEOUT (it and whatever it started are then
     stopped). Its stdin is closed and its stderr dropped."""
     import subprocess       # here, not at module level: the gates import this module
+    from igorlm.hostos import procs as hostprocs
     try:
-        proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                start_new_session=True)
+        proc = hostprocs.start_tree(argv, stdin=subprocess.DEVNULL,
+                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
     try:
@@ -1004,8 +1015,9 @@ def _identity_name(item):
 
 
 def _file_parts(item):
-    """An identity's file path as its segments ([] without one)."""
-    return [p for p in str(item.file or "").split("/") if p]
+    """An identity's file path as its segments ([] without one). hostpaths.shown gives
+    the path one separator, whichever the index wrote it with on Windows."""
+    return [p for p in hostpaths.shown(str(item.file or "")).split("/") if p]
 
 
 def _own_words(item):
@@ -1020,7 +1032,7 @@ def _own_words(item):
 def _named_files(text):
     """The file names and paths a text writes (`ble_adv.c`, `ble/ble_adv.c`, `./x/y.py`),
     lowercased, without a leading `./` or a trailing full stop."""
-    runs = (r.rstrip(".").lower() for r in _PATHISH.findall(text))
+    runs = (r.rstrip(".").lower().replace("\\", "/") for r in _PATHISH.findall(text))
     return {r[2:] if r.startswith("./") else r for r in runs if _is_file_name(r)}
 
 
@@ -1089,10 +1101,12 @@ _FILE_EXTS = frozenset("c h cc cpp cxx hpp hh inl py pyi rs go js jsx mjs ts tsx
                        "json yaml yml toml ini cfg conf env sh mk ld s S dts dtsi cmake proto csv "
                        "xml html css log lock rb php swift gradle bzl cu".split())
 # A path in a question (a/b, ./x.c, dir/sub/f.py): masked before tokens are read, so neither
-# it nor any of its directory parts becomes a symbol (M2).
-_PATH_RUN = re.compile(r"[\w.\-]*(?:/[\w.\-]+)+")
+# it nor any of its directory parts becomes a symbol (M2). A question may write a path the
+# Windows way (dir\sub\f.py), so `\` separates like `/`, on both systems: a question means
+# the same wherever it is read, and one without a backslash reads exactly as before.
+_PATH_RUN = re.compile(r"[\w.\-]*(?:[\\/][\w.\-]+)+")
 # A run that may name a file or a path in a question (FR-3.2): `ble_adv.c`, `ble/ble_adv.c`.
-_PATHISH = re.compile(r"[\w.\-]+(?:/[\w.\-]+)*")
+_PATHISH = re.compile(r"[\w.\-]+(?:[\\/][\w.\-]+)*")
 # "which functions call X?" and "what calls X?" ask for callers too (D5 of
 # bug_bench_unverified_citations: the bench's callers tasks are worded that way). Only a
 # generic noun may stand between: "which main calls report_data?" asks which identity of
@@ -1225,8 +1239,8 @@ def _file_lines(name: str, root: str, counts: dict, need: int) -> int | None:
     `counts` keeps each name's (count, exact) for the rest of the reply."""
     known = counts.get(name, False)
     if known is False or (known is not None and not known[1] and known[0] < need):
-        real = os.path.realpath(name if os.path.isabs(name) else os.path.join(root, name))
-        inside = os.path.commonpath([real, root]) == root
+        real = os.path.realpath(name if hostpaths.absolute(name) else os.path.join(root, name))
+        inside = hostpaths.below(real, root) is not None
         known = _count_lines(real, need) if inside and os.path.isfile(real) else None
         counts[name] = known
     return None if known is None else known[0]
@@ -1340,31 +1354,60 @@ _ASK_VERSION = f"import importlib.metadata as m; print(m.version({CLEW_DIST!r}))
 
 def find_clew_mcp(env: Mapping[str, str] | None = None) -> str:
     """Where clew-mcp is, by the ONE detection order (feature_clew_index_build FR-1):
-    $IGORLM_CLEW_MCP when set (taken as given, never second-guessed), else
-    ~/.local/bin/clew-mcp when it is executable (pipx's default), else `clew-mcp` on PATH.
-    With none of them, the default path: the one the "not found" message names. `env`:
-    the environment to read (None: this process's)."""
+    $IGORLM_CLEW_MCP when set (taken as given, never second-guessed), else the clew-mcp
+    program in ~/.local/bin (pipx's default on both systems; `clew-mcp.exe` on Windows:
+    hosttools.program), else `clew-mcp` on PATH. With none of them, the default path: the
+    one the "not found" message names. `env`: the environment to read (None: this
+    process's)."""
     env = os.environ if env is None else env
     override = env.get("IGORLM_CLEW_MCP")
     if override is not None:
         return override
     home = env.get("HOME") or env.get("USERPROFILE") or os.path.expanduser("~")
-    default = os.path.join(home, ".local", "bin", CLEW_MCP_NAME)
-    if os.access(default, os.X_OK):
-        return default
-    return shutil.which(CLEW_MCP_NAME, path=env.get("PATH", os.defpath)) or default
+    folder = os.path.join(home, ".local", "bin")
+    default = os.path.join(folder, hosttools.exe_name(CLEW_MCP_NAME))
+    found = hosttools.program(folder, CLEW_MCP_NAME) or hosttools.on_path(
+        CLEW_MCP_NAME, {"PATH": env.get("PATH", os.defpath)})
+    return found or default
+
+
+_LAUNCHER_SCAN = 1024       # the bytes before a launcher's archive that may hold its `#!` line
+
+
+def _launcher_shebang(script: str) -> bytes:
+    """The `#!` line a Windows console-script launcher carries, or b''. pip writes such a
+    program (`clew-mcp.exe`) as a launcher, then the line `#!<the venv's python>`, then a
+    zip archive holding `__main__.py`; the launcher itself reads the line that way: the
+    bytes right before the archive. Anything else (no archive, no line) is b''."""
+    import zipfile          # here, not at module level: the gates import this module
+    try:
+        with zipfile.ZipFile(script) as z:
+            start = min((i.header_offset for i in z.infolist()), default=0)
+        with open(script, "rb") as f:
+            f.seek(max(0, start - _LAUNCHER_SCAN))
+            before = f.read(min(start, _LAUNCHER_SCAN))
+    except (OSError, ValueError, zipfile.BadZipFile):
+        return b""
+    at = before.rfind(b"#!")
+    return before[at:] if at >= 0 else b""
 
 
 def _shebang_python(script: str) -> str:
-    """The absolute interpreter path a script's `#!` line names, or '' (a binary, an
-    `env` shebang, a relative path)."""
+    """The absolute interpreter path a script names: on its `#!` line, or, for a Windows
+    console-script launcher, on the `#!` line it carries before its archive (there the
+    path is quoted when it holds a space). '' for any other binary, an `env` shebang and
+    a relative path."""
     with open(script, "rb") as f:
         head = f.read(512)
     if not head.startswith(b"#!"):
-        return ""
-    words = head[2:].split(b"\n", 1)[0].decode("utf-8", "replace").split()
-    exe = words[0] if words else ""
-    return exe if os.path.isabs(exe) and os.path.basename(exe) != "env" else ""
+        head = _launcher_shebang(script)
+    line = head[2:].split(b"\n", 1)[0].decode("utf-8", "replace").strip()
+    if line.startswith('"'):
+        exe = line[1:].split('"', 1)[0]
+    else:
+        words = line.split()
+        exe = words[0] if words else ""
+    return exe if hostpaths.absolute(exe) and os.path.basename(exe) != "env" else ""
 
 
 def _dist_info_version(venv: str) -> str | None:
@@ -1398,7 +1441,7 @@ def _asked_version(python: str) -> str | None:
     """The fallback: clew's own interpreter asked, isolated (-I), for its clew-trace
     version. Only an executable whose name is a python is ever run, bounded."""
     if not (python and _PYTHON_NAME.fullmatch(os.path.basename(python))
-            and os.access(python, os.X_OK)):
+            and hosttools.is_program(python)):
         return None
     got = _probe([python, "-I", "-c", _ASK_VERSION])
     if got is None or got[0] != 0:

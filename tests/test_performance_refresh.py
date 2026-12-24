@@ -6,8 +6,10 @@ command now serves a non-interactive caller:
 
   * `--max-age MIN` skips the rebuild when the report at PATH is a stamped one, younger than
     MIN, built for the same window by the same code (T-01..T-04, EC-01),
-  * no browser is opened on a headless host, and the rule is the shell's `no_desktop_reason`
-    ported to Python and pinned against it (T-08, T-09),
+  * no browser is opened by a process without a desktop and one is by a process on a
+    desktop, on Linux and on Windows, each staged for real (tests/desktop_stage.py); the
+    rule is ONE function (igorlm/desktop_rule.py), which `igorlmctl headless` and the
+    report both ask, and the command's answer is put beside the report's (T-08, T-09),
   * `--html` and `--json` work together (T-06) and stdout/exit codes follow one contract
     (T-05, T-07),
   * a whole-run lock on `PATH.lock` with `--wait`: busy exits 3 (T-10..T-12, T-15, EC-02),
@@ -18,9 +20,16 @@ command now serves a non-interactive caller:
     (feature_dashboard FR-60, T-101).
 
 TM-01 (approved 2026-10-25, feature_headless_report_refresh "User decisions"): a one-line fake
-`xdg-open` first on PATH that appends its argv to a file, to observe that a headless run does
-not launch a browser and a desktop run does. It is the ONLY test double here: everything else
-is a real subprocess, a real flock, a real timestamp (os.utime) and a real temp tree.
+opener that appends its argument to a file, to observe that a headless run does not launch a
+browser and a desktop run does. It is installed by tests/desktop_stage.py and named in
+IGORLM_OPEN_COMMAND, the opener's explicit override, so a run that is watched can start
+nothing else. It is the ONLY test double here: everything else is a real subprocess, a real
+lock, a real timestamp (os.utime), a real temp tree, and a directory that really refuses files.
+
+NOTHING HERE REACHES A REAL BROWSER. Every child process gets IGORLM_NO_OPEN=1 (clean_env),
+except the few runs of T-08 that must be seen to open or not: those get the stand-in opener
+instead (desktop_stage.watched). On Windows this test process is itself on the desktop, so
+without that a run would hand the report to the real browser.
 
 Hermetic (NFR-9 of the performance report): every IGORLM_* path and HOME point into a temp
 tree BEFORE any igorlm import, so nothing here reads ~/.claude, ~/.config/igorlm or
@@ -30,13 +39,10 @@ Run: python3 tests/test_performance_refresh.py
 """
 import atexit
 import datetime as dt
-import fcntl
 import json
 import os
 import re
-import shlex
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -45,6 +51,14 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import ctl_fixture  # noqa: E402
+import desktop_stage  # noqa: E402
+import file_trouble  # noqa: E402
+from igorlm.hostos import locks  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
+
 SAFE = tempfile.mkdtemp(prefix="igorlm-refresh-test-")
 atexit.register(shutil.rmtree, SAFE, True)
 HOME = os.path.join(SAFE, "home")
@@ -59,7 +73,8 @@ ENV = {"HOME": HOME,
        "IGORLM_PRICING": os.path.join(SAFE, "pricing.toml"),
        "IGORLM_BACKENDS": os.path.join(SAFE, "backends.toml"),
        "IGORLM_MODE_FILE": os.path.join(STATE, "mode"),
-       "IGORLM_EFF_SETTLE_S": "0"}
+       "IGORLM_EFF_SETTLE_S": "0",
+       "IGORLM_NO_OPEN": "1"}          # nothing this suite starts may open a real browser
 os.environ.update(ENV)
 os.environ.pop("IGORLM_MODE", None)
 from igorlm import perf_progress as pp  # noqa: E402
@@ -74,10 +89,6 @@ LABELLED = ('[engine.local]\nurl = "http://127.0.0.1:1234"\nmodel = "m"\ncontext
             '\n[engine.remote]\nurl = "http://127.0.0.1:1235"\nmodel = "r"\n'
             'context_budget = 8192\nlabel = "PeerBox"\n')
 STAMP = re.compile(r"<!-- igorlm-performance-report v1 days=(\d+|all) code=([0-9a-f]{40}) -->")
-# The process environment with every variable the headless rule reads removed: a test's
-# outcome must never depend on the shell it runs in.
-RULE_VARS = ("DISPLAY", "WAYLAND_DISPLAY", "SSH_CONNECTION", "SSH_TTY", "XDG_SESSION_TYPE")
-LOCAL_DESKTOP = {"DISPLAY": ":0"}
 _counter = [0]
 
 
@@ -150,8 +161,9 @@ def out_path(name="report.html"):
 
 
 def clean_env(extra=None, drop=()):
-    env = {k: v for k, v in os.environ.items() if k not in RULE_VARS}
-    env.update(extra or {})
+    """The environment of a child that opens nothing: no variable of the desktop rule, and
+    IGORLM_NO_OPEN=1 (desktop_stage.closed)."""
+    env = desktop_stage.closed(extra=extra)
     for k in drop:
         env.pop(k, None)
     return env
@@ -203,34 +215,21 @@ class Held:
     def __init__(self, path):
         os.makedirs(os.path.dirname(path), exist_ok=True)
         self.f = open(path + ".lock", "a")
-        fcntl.flock(self.f.fileno(), fcntl.LOCK_EX)
+        locks.acquire(self.f.fileno())
 
     def release(self):
         if not self.f.closed:
-            fcntl.flock(self.f.fileno(), fcntl.LOCK_UN)
+            locks.release(self.f.fileno())
             self.f.close()
 
 
 def fake_opener(tmp):
-    """TM-01: a one-line `xdg-open` that appends its argv to a log. Returns (env with it first
-    on PATH, the log's path)."""
-    bindir, log = os.path.join(tmp, "bin"), os.path.join(tmp, "opened.log")
-    os.makedirs(bindir, exist_ok=True)
-    script = os.path.join(bindir, "xdg-open")
-    write(script, f'#!/bin/sh\necho "$@" >> {shlex.quote(log)}\n')
-    os.chmod(script, 0o755)
-    return {"PATH": bindir + os.pathsep + os.environ["PATH"]}, log
+    """TM-01: the stand-in opener (desktop_stage.recording_opener). Returns (the program to
+    name in IGORLM_OPEN_COMMAND, the log's path)."""
+    return desktop_stage.recording_opener(os.path.join(tmp, "bin"))
 
 
-def opened_with(log, wait_s=0.0):
-    """The argv lines the fake recorded, polling up to `wait_s` for the first."""
-    deadline = time.monotonic() + wait_s
-    while True:
-        if os.path.exists(log) and os.path.getsize(log):
-            return read(log).split("\n")[:-1]
-        if time.monotonic() >= deadline:
-            return []
-        time.sleep(0.05)
+opened_with = desktop_stage.opened
 
 
 # ---- T-01..T-04: --max-age -----------------------------------------------------------------
@@ -450,33 +449,80 @@ def t07_stdout_is_one_absolute_path_or_the_progress_lines():
 
 
 # ---- T-08, T-09: the headless rule ---------------------------------------------------------
+def run_watched(opener, desktop, *args, extra=None):
+    """`performance.py ARGS` as a real child process that has a desktop, or has none
+    (desktop_stage.command), whose only opener is the stand-in `opener`. Returns (the
+    finished process, the reason it must give for opening nothing, or None)."""
+    argv, env, reason = desktop_stage.command([PERF, *args], desktop)
+    r = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", timeout=300,
+                       env=desktop_stage.watched(opener, extra={**env, **(extra or {})}))
+    return r, reason
+
+
 def t08_no_browser_on_a_headless_host_and_one_on_a_desktop():
+    """A process without a desktop opens nothing and says why; one on a desktop hands the
+    report to the opener once; --no-open and IGORLM_NO_OPEN=1 each win on a desktop. Both
+    kinds of process are made for real on each system (the environment on Linux, the window
+    station on Windows), and the opener is the stand-in throughout."""
     shared_world()
-    tmp = os.path.join(SAFE, "tm01a")
-    path_env, log = fake_opener(tmp)
-    cases = [("headless: no display", {}, False, "no display here"),
-             ("ssh with X forwarded", {"SSH_CONNECTION": "1 2 3 4", "DISPLAY": "localhost:10.0",
-                                        "XDG_SESSION_TYPE": "x11"}, False,
-              "this is an ssh session"),
-             ("local desktop", dict(LOCAL_DESKTOP), True, None),
-             ("ssh inside the local x11 login", {"SSH_CONNECTION": "1 2 3 4", "DISPLAY": ":0",
-                                                  "XDG_SESSION_TYPE": "x11"}, True, None)]
+    opener, log = fake_opener(os.path.join(SAFE, "tm01a"))
+
+    def fresh_log():
+        if os.path.exists(log):
+            os.remove(log)
+
+    p = out_path()
+    r, reason = run_watched(opener, False, "--html", p)
+    assert r.returncode == 0, r.stderr[-1500:]
+    assert opened_with(log, wait_s=0.7) == [], "a process with no desktop opened the report"
+    assert f"not opened: {reason}" in r.stderr, (reason, r.stderr)
+    try:
+        fresh_log()
+        p = out_path()
+        r, reason = run_watched(opener, True, "--html", p)
+    except desktop_stage.NoDesktop as why:
+        print(f"SKIP t08's desktop half: {why}")
+        return
+    assert r.returncode == 0 and reason is None, r.stderr[-1500:]
+    assert opened_with(log, wait_s=5.0) == [p], opened_with(log)
+    assert "not opened" not in r.stderr, r.stderr
+    fresh_log()
+    r, _ = run_watched(opener, True, "--html", out_path(), "--no-open")
+    assert "not opened: --no-open" in r.stderr and opened_with(log, 0.7) == [], r.stderr
+    r, _ = run_watched(opener, True, "--html", out_path(), extra={"IGORLM_NO_OPEN": "1"})
+    assert r.returncode == 0 and "not opened: IGORLM_NO_OPEN is set" in r.stderr, r.stderr
+    assert opened_with(log, 0.7) == [], "IGORLM_NO_OPEN=1 did not stop the opener"
+
+
+def t08b_the_environment_rule_decides_a_real_run_where_the_system_has_no_session_fact():
+    """The two ssh cases through a real run: X forwarded over ssh is not the desktop, ssh
+    inside the local graphical login is. They exist only where the environment is what
+    decides (Linux). Where the system knows the session itself (Windows) these variables
+    are not read at all, which is asserted instead: the same run opens the report whatever
+    they say. The opener is the stand-in throughout."""
+    shared_world()
+    opener, log = fake_opener(os.path.join(SAFE, "tm01b"))
+    forwarded = {"SSH_CONNECTION": "1 2 3 4", "DISPLAY": "localhost:10.0",
+                 "XDG_SESSION_TYPE": "x11"}
+    local_login = {"SSH_CONNECTION": "1 2 3 4", "DISPLAY": ":0", "XDG_SESSION_TYPE": "x11"}
+    cases = [("ssh with X forwarded", forwarded, False, "this is an ssh session"),
+             ("ssh inside the local x11 login", local_login, True, None)]
+    if not desktop_stage.ENVIRONMENT_DECIDES:
+        if perf.no_desktop_reason(desktop_stage.clean()) is not None:
+            print("SKIP t08b: this test run has no desktop session of its own")
+            return
+        cases = [(name, extra, True, None) for name, extra, _opens, _why in cases]
     for name, extra, opens, reason in cases:
         if os.path.exists(log):
             os.remove(log)
         p = out_path()
-        r = run("--html", p, env=clean_env({**path_env, **extra}))
+        r = run("--html", p, env=desktop_stage.watched(opener, extra=extra))
         assert r.returncode == 0, (name, r.stderr[-1500:])
         got = opened_with(log, wait_s=5.0 if opens else 0.7)
         if opens:
-            assert got == [p], (name, got)
-            assert "not opened" not in r.stderr, (name, r.stderr)
+            assert got == [p] and "not opened" not in r.stderr, (name, got, r.stderr)
         else:
-            assert got == [], (name, got)
-            assert f"not opened: {reason}" in r.stderr, (name, r.stderr)
-    os.remove(log) if os.path.exists(log) else None
-    r = run("--html", out_path(), "--no-open", env=clean_env({**path_env, **LOCAL_DESKTOP}))
-    assert "not opened: --no-open" in r.stderr and opened_with(log, 0.7) == [], r.stderr
+            assert got == [] and f"not opened: {reason}" in r.stderr, (name, got, r.stderr)
 
 
 PARITY_CASES = [
@@ -503,19 +549,46 @@ PARITY_CASES = [
 
 
 def t09_the_python_rule_and_the_shell_rule_agree():
+    """`igorlmctl headless` and the report give the same verdict and the same words for every
+    case: both ask igorlm/desktop_rule.py (the command had a bash copy of the rule over the
+    environment, held equal to performance.environment_desktop_reason by this case). Where
+    the system itself says whether a process has a desktop (Windows), that is the answer for
+    every case, as t09b pins for the report. The opener's switch (IGORLM_NO_OPEN=1, which
+    clean_env sets) is not part of `headless`: it asks about the session, and the installer
+    decides the report timer by it."""
     verdicts = set()
+    seen = desktop_stage.hostdesktop.session()
     for name, extra in PARITY_CASES:
-        r = subprocess.run(["bash", CTL, "headless"], capture_output=True, text=True,
+        r = subprocess.run(ctl_fixture.argv(ROOT, "headless"), capture_output=True, text=True,
                            encoding="utf-8", timeout=60, env=clean_env(extra))
-        want = perf.no_desktop_reason(clean_env(extra))
+        want = perf.environment_desktop_reason(clean_env(extra)) if seen is None else \
+            (None if seen else desktop_stage.hostdesktop.NO_SESSION)
         if want is None:
             assert (r.returncode, r.stdout) == (1, ""), (name, r.returncode, r.stdout)
         else:
             assert r.returncode == 0 and r.stdout == want + "\n", (name, r.returncode, r.stdout,
                                                                     want)
         verdicts.add(want is None)
-    assert verdicts == {True, False}, "the matrix must hold both verdicts"
+    assert verdicts == {True, False} or seen is not None, "the matrix must hold both verdicts"
     assert len(PARITY_CASES) >= 10
+
+
+def t09b_the_switch_then_the_systems_own_answer_then_the_environment():
+    """no_desktop_reason(): IGORLM_NO_OPEN=1 forbids opening whatever else is true; then the
+    host layer's answer where the system has one (Windows: the window station; the
+    environment is not read); then the environment rule where it has none (Linux). One
+    assertion, both systems."""
+    seen = desktop_stage.hostdesktop.session()
+    assert seen in (None, True, False)
+    for _name, extra in PARITY_CASES:
+        env = desktop_stage.clean(extra=extra)
+        want = perf.environment_desktop_reason(env) if seen is None else \
+            (None if seen else desktop_stage.hostdesktop.NO_SESSION)
+        assert perf.no_desktop_reason(env) == want, (extra, seen)
+        assert perf.no_desktop_reason({**env, "IGORLM_NO_OPEN": "1"}) == \
+            "IGORLM_NO_OPEN is set", extra
+        assert perf.no_desktop_reason({**env, "IGORLM_NO_OPEN": "0"}) == want, \
+            "only the value 1 is the switch"
 
 
 # ---- T-10..T-12, T-15, EC-02: the run lock -------------------------------------------------
@@ -581,39 +654,35 @@ def t12_two_simultaneous_runs_build_once():
 
 
 def t15_an_unwritable_directory_is_a_failure_not_busy():
-    if os.geteuid() == 0:
-        print("  SKIPPED: root can write anywhere")
-        return
     shared_world()
     fresh = os.path.join(SAFE, "out", "readonly-new")      # no lock file there yet
-    os.makedirs(fresh, mode=0o500)
-    try:
+    os.makedirs(fresh)
+    with file_trouble.refusing(fresh) as refused:
+        if not refused:
+            print("  SKIPPED: this user is not refused by a directory's permissions (root)")
+            return
         r = run("--html", os.path.join(fresh, "report.html"), "--no-open")
         assert r.returncode == 1 and r.stdout == "", (r.returncode, r.stdout, r.stderr[-800:])
         assert "cannot lock" in r.stderr, r.stderr
         r = run("--html", os.path.join(fresh, "report.html"), "--no-open", "--progress")
         assert r.returncode == 1 and "error cannot lock" in r.stdout, r.stdout
-    finally:
-        os.chmod(fresh, 0o700)
     d = os.path.join(SAFE, "out", "readonly")              # a report and its lock file exist
     p = os.path.join(d, "report.html")
     build(p)
     before = read(p)
-    os.chmod(d, 0o500)
-    try:
-        r = run("--html", p, "--no-open", "--max-age", "0")
+    with file_trouble.refusing(d):
+        r = run("--html", p, "--no-open", "--max-age", "0", timeout=120)
         assert r.returncode == 1 and r.stdout == "", (r.returncode, r.stdout, r.stderr[-800:])
         assert "kept the previous report" in r.stderr, r.stderr
         assert read(p) == before, "the failed rebuild must leave the good report alone"
         r = run("--html", p, "--no-open", "--max-age", "10")       # reading needs no lock
         assert r.returncode == 0 and kind(r) == "fresh", r.stderr
-    finally:
-        os.chmod(d, 0o700)
 
 
 def ec02_a_killed_run_leaves_the_lock_free_and_the_page_whole():
-    """A real run is held mid-build by a real flock on the usage index (its catch-up waits
-    for that lock), killed with SIGKILL, and the next run still gets the report lock."""
+    """A real run is held mid-build by a real lock on the usage index (its catch-up waits
+    for that lock), killed at once (hostprocs.kill), and the next run still gets the report
+    lock."""
     shared_world()
     p = out_path()
     cmd = [sys.executable, PERF, "--html", p, "--no-open", "--max-age", "10", "--wait", "0"]
@@ -629,7 +698,7 @@ def ec02_a_killed_run_leaves_the_lock_free_and_the_page_whole():
         assert proc.poll() is None, "the run must still be blocked on the index lock"
         r = run("--html", p, "--no-open", "--wait", "0")
         assert r.returncode == 3 and kind(r) == "busy", (r.returncode, r.stderr[-800:])
-        os.kill(proc.pid, signal.SIGKILL)
+        hostprocs.kill(proc.pid)
     finally:
         proc.kill()
         proc.communicate()
@@ -647,15 +716,21 @@ def m2_a_lock_file_this_user_cannot_open_is_a_failure_not_busy():
     """Gate M2: a `PATH.lock` that statefile.state_lock cannot open for append is a real
     failure (exit 1, naming the file and the fix), never "busy" (exit 3): the service treats 3
     as success, so a root-owned lock file left by a sudo run would otherwise hide a report that
-    never refreshes. Real reproductions, no doubles: a 0444 lock file (a non-root user cannot
-    open it for writing, whoever owns it) and a directory sitting where the lock file goes."""
+    never refreshes. Real reproductions, no doubles: a read-only lock file (mode 0444, which
+    a user who is not root cannot open for writing, whoever owns it; on Windows the same
+    chmod sets the read-only flag) and a directory sitting where the lock file goes."""
     shared_world()
-    if os.geteuid() != 0:
-        p = out_path()
-        build(p)
-        before = read(p)
-        lock = p + ".lock"
-        os.chmod(lock, 0o444)
+    p = out_path()
+    build(p)
+    before = read(p)
+    lock = p + ".lock"
+    os.chmod(lock, 0o444)                          # read-only, on Linux and on Windows
+    try:
+        open(lock, "a").close()
+        refused = False                            # root opens it anyway: nothing to test
+    except OSError:
+        refused = True
+    if refused:
         try:
             r = run("--html", p, "--no-open", "--wait", "0", "--max-age", "0")
             assert r.returncode == 1 and r.stdout == "", (r.returncode, r.stdout, r.stderr[-800:])
@@ -687,7 +762,10 @@ def m2_a_lock_file_this_user_cannot_open_is_a_failure_not_busy():
 
 # ---- T-13, T-14: never replace a good report ------------------------------------------------
 class Reader(threading.Thread):
-    """Reads the page as fast as it can (1 ms apart), the way a dashboard might."""
+    """Reads the page as fast as it can (1 ms apart), the way a dashboard might. A read that
+    cannot open the file at all is no read: before the first page there is no file, and on
+    Windows the file cannot be opened for the instant in which it is being replaced (a
+    browser retries, and so does this). Every read that does happen is kept and judged."""
 
     def __init__(self, path):
         super().__init__()
@@ -698,7 +776,7 @@ class Reader(threading.Thread):
             try:
                 with open(self.path, "rb") as f:
                     self.reads.append(f.read().decode("utf-8"))
-            except FileNotFoundError:
+            except (FileNotFoundError, PermissionError):
                 pass
             time.sleep(0.001)
 
@@ -790,13 +868,17 @@ def t20_the_readme_dashboard_command_works_as_written():
             if ln.startswith("/home/USER/.local/bin/igorlmctl performance --html --no-open "
                              "--max-age 10")]
     assert cmds, "the section must show the dashboard command"
-    line = cmds[0].replace("/home/USER/.local/bin/igorlmctl", CTL)
-    assert CTL in line, line
+    ctl = hosttools.slashed(CTL)                    # as a shell is given a path
+    line = cmds[0].replace("/home/USER/.local/bin/igorlmctl", ctl)
+    assert ctl in line, line
     home = os.path.join(SAFE, "readme-home")
     os.makedirs(home)
-    env = clean_env({"HOME": home})
-    r = subprocess.run(["bash", "-c", line], capture_output=True, text=True, encoding="utf-8",
-                       timeout=300, env=env)
+    # the home, by every variable that names it on this system (Python on Windows reads
+    # USERPROFILE)
+    env = clean_env({"HOME": home, **({"USERPROFILE": home} if "USERPROFILE" in os.environ
+                                      else {})})
+    r = subprocess.run([hosttools.bash(), "-c", line], capture_output=True, text=True,
+                       encoding="utf-8", timeout=300, env=env)
     assert r.returncode == 0, r.stderr[-1500:]
     path = r.stdout.strip()
     want = os.path.join(home, ".local", "state", "igorlm", "performance-report.html")
@@ -807,8 +889,8 @@ def t20_the_readme_dashboard_command_works_as_written():
 
 
 def t21_igorlmctl_documents_the_new_surface():
-    r = subprocess.run(["bash", CTL, "--help"], capture_output=True, text=True, encoding="utf-8",
-                       timeout=60)
+    r = subprocess.run(ctl_fixture.argv(ROOT, "--help"), capture_output=True, text=True,
+                       encoding="utf-8", timeout=60)
     for term in ("headless", "--max-age", "--wait"):
         assert term in r.stdout, f"igorlmctl --help never mentions {term}"
 
@@ -822,7 +904,10 @@ TESTS = [t01_a_fresh_report_is_not_rebuilt, t02_an_old_report_is_rebuilt,
          t101_a_run_that_keeps_the_old_report_keeps_its_data_too,
          t07_stdout_is_one_absolute_path_or_the_progress_lines,
          t08_no_browser_on_a_headless_host_and_one_on_a_desktop,
-         t09_the_python_rule_and_the_shell_rule_agree, t10_a_held_lock_is_busy_and_exits_3,
+         t08b_the_environment_rule_decides_a_real_run_where_the_system_has_no_session_fact,
+         t09_the_python_rule_and_the_shell_rule_agree,
+         t09b_the_switch_then_the_systems_own_answer_then_the_environment,
+         t10_a_held_lock_is_busy_and_exits_3,
          t11_a_waiting_run_starts_after_the_holder_lets_go, t12_two_simultaneous_runs_build_once,
          t15_an_unwritable_directory_is_a_failure_not_busy,
          ec02_a_killed_run_leaves_the_lock_free_and_the_page_whole,

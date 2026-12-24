@@ -15,7 +15,8 @@ The ROLE of a host:
   view-only   no engine URL names this machine's LM Studio (lmstudio.applies() is False)
   shared      it is this machine's, but another system owns the process: the `[lmstudio] owner`
               setting says so, or (fail safe, it can only downgrade own to shared) the LM
-              Studio process sits in the cgroup of a service that is not one of IgorLM's own
+              Studio process runs as a service that is not one of IgorLM's own (detect_owner:
+              its cgroup on Linux, the services' session on Windows)
   own         IgorLM may start, quit and load (today's loopback hosts)
 
 The `[lmstudio]` table lives in backends.toml, the per-host hand-written file `install.sh
@@ -23,8 +24,19 @@ The `[lmstudio]` table lives in backends.toml, the per-host hand-written file `i
 the table (rollback safe, NFR-K7). An invalid table fails safe to owner "external", never to
 "igorlm".
 
-Everything here is pure or reads files only (backends.toml, /proc/<pid>/cgroup); commands are
-run by server.py. Stdlib only.
+UNITS ARE SYSTEMD'S. "system:<unit>" and "user:<unit>" name systemd units, and every question
+IgorLM asks about one is a `systemctl` call. A system without systemd (Windows, whose
+services are of another kind) has nothing those names could mean, so there a table that names
+a unit is refused like any other invalid table (on_host(): owner "external", the keeper off,
+and the problem says what to write instead). `owner = "external"` is the owner such a system
+has: the shared role, the keeper, the holds and the protected identifiers work with it as
+they do on Linux. What needs a unit does not exist there: reading the owner's state, starting
+a user unit, standing down for `conflicting_units`, and the keeper lease (its partners are
+units).
+
+Everything here is pure or reads files and process facts only (backends.toml, and through
+igorlm.hostos.procs the LM Studio process's cgroup or session); commands are run by server.py.
+Stdlib only.
 """
 from __future__ import annotations
 
@@ -34,6 +46,9 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from typing import NamedTuple
 
 from igorlm import backends
+from igorlm.hostos import paths as hostpaths
+from igorlm.hostos import procs as hostprocs
+from igorlm.hostos import services as hostservices
 
 OWN, SHARED, VIEW_ONLY = "own", "shared", "view-only"
 OWNER_IGORLM, OWNER_EXTERNAL = "igorlm", "external"
@@ -88,7 +103,8 @@ class Role(NamedTuple):
         name: OWN, SHARED or VIEW_ONLY.
         owner: who owns the process ("igorlm", a unit ref or "external").
         why: one sentence saying how the role was decided.
-        detected: the foreign unit ref the cgroup named, or None.
+        detected: the foreign owner detect_owner() found (a unit ref the cgroup named, or
+            "external"), or None.
     """
     name: str
     owner: str
@@ -127,7 +143,7 @@ def _units_problem(value: object) -> str:
 
 
 def _files_problem(value: object) -> str:
-    if isinstance(value, list) and all(isinstance(v, str) and os.path.isabs(v) for v in value):
+    if isinstance(value, list) and all(_abs_path(v) for v in value):
         return ""
     return f"external_hold_files must be a list of absolute paths, got {value!r}"
 
@@ -172,7 +188,9 @@ class LeaseConfig(NamedTuple):
 
 
 def _abs_path(value: object) -> bool:
-    return isinstance(value, str) and os.path.isabs(value)
+    """A text that names one place wherever the daemon stands (hostpaths.absolute: on Windows
+    a path needs its drive, whatever the Python version's own isabs says)."""
+    return isinstance(value, str) and hostpaths.absolute(value)
 
 
 def _ttl_ok(value: object) -> bool:
@@ -260,9 +278,51 @@ def parse(table: object) -> Config:
                   lease=lease_config(table.get(LEASE_KEY)))
 
 
+def unit_host() -> bool:
+    """Whether this system has the units a "system:<unit>" / "user:<unit>" ref names:
+    systemd's (igorlm.hostos.services.manager(), the one answer to "which service manager is
+    this system's")."""
+    return hostservices.manager() == hostservices.SYSTEMD
+
+
+NO_UNITS = "and this system has no systemd"
+
+
+def unit_problems(cfg: Config) -> list[str]:
+    """Why `cfg` cannot be used on a system without systemd: one line per key that names a
+    unit, each saying what to write instead ([] when it names none). Pure."""
+    problems = []
+    if unit_ref(cfg.owner):
+        problems.append(f'owner = "{cfg.owner}" names a systemd unit, {NO_UNITS}: write '
+                        f'owner = "{OWNER_EXTERNAL}" for an LM Studio that another program '
+                        "starts (IgorLM then never starts or stops it)")
+    if cfg.conflicting_units:
+        problems.append(f"conflicting_units names systemd units "
+                        f"({', '.join(cfg.conflicting_units)}), {NO_UNITS}: remove the key (no "
+                        "such unit can run here, and IgorLM has no other way to ask whether "
+                        "another program keeps models loaded)")
+    if cfg.lease is not None:
+        problems.append(f"{LEASE_KEY}: its partners are systemd units, {NO_UNITS}: remove the "
+                        f"[{TABLE}.{LEASE_KEY}] table")
+    return problems
+
+
+def on_host(cfg: Config, units: bool) -> Config:
+    """`cfg` as this system can use it. `units`: the system has systemd units (unit_host()).
+    Without them a valid table that names a unit is refused: the fail-safe of every invalid
+    table (owner "external", the keeper off), with unit_problems() as its problems. A table
+    that names none, an absent one and an already invalid one are returned as they are.
+    Pure."""
+    if units or cfg.problems:
+        return cfg
+    problems = unit_problems(cfg)
+    return _fail_safe(problems) if problems else cfg
+
+
 def read_config(path: str | None = None) -> Config:
     """The `[lmstudio]` table of backends.toml (backends.config_path(path), the one file
-    backends.load() reads). No file: the defaults. An unreadable or invalid file fails safe."""
+    backends.load() reads), as this system can use it (on_host()). No file: the defaults. An
+    unreadable or invalid file fails safe."""
     path = backends.config_path(path)
     if not os.path.isfile(path):
         return Config()
@@ -270,10 +330,14 @@ def read_config(path: str | None = None) -> Config:
         doc = backends.read_doc(path)
     except (backends.ConfigError, OSError) as e:
         return _fail_safe([f"could not be read: {e}"])
-    return parse(doc.get(TABLE))
+    return on_host(parse(doc.get(TABLE)), unit_host())
 
 
-# ---- the cgroup fail-safe (FR-K3) --------------------------------------------------------------
+# ---- the detection fail-safe (FR-K3) ------------------------------------------------------------
+# What the system itself records about the running LM Studio process (detect_owner()). Linux
+# records the service a process belongs to in its cgroup, which classify_cgroup() reads.
+# Windows has no cgroups; what it records is the session a process runs in, and session 0 is
+# kept for services (igorlm.hostos.procs.service_session).
 def _cgroup_path(text: str) -> str:
     """The cgroup v2 path of /proc/<pid>/cgroup text ("0::<path>"), else the v1 systemd one."""
     lines = (text or "").splitlines()
@@ -332,30 +396,56 @@ def classify_cgroup(text: str, own_text: str = "") -> tuple[str, str | None]:
 
 
 def detect_owner(pid: int | None, read: Callable[[str], str] | None = None) -> str | None:
-    """The foreign unit ref the cgroup of LM Studio's process `pid` names, else None (no pid,
-    an unreadable file, IgorLM's own unit or cgroup, a session). `read(path)` reads a file
-    (default: the real /proc), for both the process's cgroup and IgorLM's own."""
+    """The foreign owner the system's own records show for LM Studio's process `pid`, else
+    None (no pid, nothing readable, IgorLM's own unit or cgroup, a desktop session).
+
+    Where the system keeps cgroups (Linux), the foreign unit ref the process's cgroup names
+    (classify_cgroup). Where it keeps none (Windows: hostprocs.cgroup() is None), "external"
+    when the process runs in the services' session and IgorLM does not (_service_owner). It
+    can only say "another program's service runs it", never that IgorLM owns it.
+
+    `read(path)`, when given, reads the cgroup texts instead of the host layer: of
+    `/proc/<pid>/cgroup` and of `/proc/self/cgroup` (IgorLM's own)."""
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return None
-    read = read or _read_text
-    try:
-        text = read(f"/proc/{pid}/cgroup")
-    except OSError:
-        return None
-    try:
-        own = read("/proc/self/cgroup")
-    except OSError:
-        own = ""
+    if read is None:
+        text, own = hostprocs.cgroup(pid), hostprocs.cgroup(os.getpid()) or ""
+        if text is None:
+            return _service_owner(pid)
+    else:
+        try:
+            text = read(f"/proc/{pid}/cgroup")
+        except OSError:
+            return None
+        try:
+            own = read("/proc/self/cgroup")
+        except OSError:
+            own = ""
     kind, ref = classify_cgroup(text, own)
     return ref if kind == CGROUP_FOREIGN else None
 
 
-def _read_text(path: str) -> str:
-    with open(path, encoding="utf-8", errors="replace") as f:
-        return f.read(4096)
+def _service_owner(pid: int) -> str | None:
+    """OWNER_EXTERNAL when `pid` runs in the session the system keeps for services and this
+    process does not, else None. A process in that session was started by a service or by a
+    task that runs without a logged-on user; IgorLM, in a person's session, cannot have
+    started it, and a program a person opened is never there. The system names no unit for
+    it, so the owner is "external". When IgorLM itself runs in that session, or either
+    answer is not known (always, on a system with no such session), nothing is detected."""
+    theirs, mine = hostprocs.service_session(pid), hostprocs.service_session(os.getpid())
+    return OWNER_EXTERNAL if theirs is True and mine is False else None
 
 
 # ---- the role (FR-K3) --------------------------------------------------------------------------
+def runs_where(detected: str) -> str:
+    """Where LM Studio runs, after "LM Studio runs", for what detect_owner() found: "in
+    system:<unit>" for a unit the cgroup named; for "external" (a system that names no unit
+    for it) "as a service of this system that IgorLM did not start". Pure."""
+    if detected == OWNER_EXTERNAL:
+        return "as a service of this system that IgorLM did not start"
+    return f"in {detected}"
+
+
 def role(here: bool, cfg: Config, detected: str | None) -> Role:
     """The role from plain facts. `here`: an engine URL names this machine's LM Studio
     (lmstudio.applies); `cfg`: the [lmstudio] table; `detected`: detect_owner()'s answer.
@@ -369,17 +459,17 @@ def role(here: bool, cfg: Config, detected: str | None) -> Role:
     if cfg.owner != OWNER_IGORLM:
         return Role(SHARED, cfg.owner, f'configured: [lmstudio] owner = "{cfg.owner}"', detected)
     if detected:
-        return Role(SHARED, detected, f"detected: LM Studio runs in {detected}; set [lmstudio] "
-                    f'owner = "{detected}" in backends.toml to say so', detected)
+        return Role(SHARED, detected, f"detected: LM Studio runs {runs_where(detected)}; set "
+                    f'[lmstudio] owner = "{detected}" in backends.toml to say so', detected)
     return Role(OWN, OWNER_IGORLM, "IgorLM starts and stops LM Studio here")
 
 
 def host_role(here: bool, cfg: Config, detect: Callable[[], str | None],
               always_detect: bool = False) -> Role:
-    """role() with the cgroup read only when it could still matter: the role could be own
+    """role() with the detection run only when it could still matter: the role could be own
     (no owner configured, a valid table), or `always_detect` (the CLI's dry check shows what
-    the cgroup says beside a configured owner). `detect()` is detect_owner() over the running
-    LM Studio process."""
+    the system records beside a configured owner). `detect()` is detect_owner() over the
+    running LM Studio process."""
     may_detect = always_detect or (here and cfg.owner == OWNER_IGORLM and not cfg.problems)
     return role(here, cfg, detect() if may_detect else None)
 
@@ -636,12 +726,19 @@ def role_line(r: Role) -> str:
     if r.name == VIEW_ONLY and r.owner == OWNER_IGORLM:
         head = "lm studio role: view-only (no owner configured"
         tail = (f"{r.why}, so IgorLM only calls it; if another system runs this machine's LM "
-                'Studio, name it with [lmstudio] owner = "system:<unit>" (or "user:<unit>") in '
-                "backends.toml")
+                f"Studio, name it with [lmstudio] {owner_hint()} in backends.toml")
     else:
         head, tail = f"lm studio role: {r.name} (owner {r.owner}", r.why
     head += f"; detected {r.detected})" if r.detected else ")"
     return f"{head} — {tail}"
+
+
+def owner_hint() -> str:
+    """How to write another program's ownership on this system: a unit ref where the system
+    has units (unit_host()), else "external", the one foreign owner it has."""
+    if unit_host():
+        return 'owner = "system:<unit>" (or "user:<unit>")'
+    return f'owner = "{OWNER_EXTERNAL}"'
 
 
 def doctor_lines(r: Role, cfg: Config) -> list[str]:

@@ -33,6 +33,7 @@ import time
 # package imports below need the repo root on the path (the same shim as cost.py).
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from igorlm import cost  # noqa: E402
+from igorlm import desktop_rule  # noqa: E402
 from igorlm import effectiveness as eff  # noqa: E402
 from igorlm import engine_mix as em  # noqa: E402
 from igorlm import ledger_stats as ls  # noqa: E402
@@ -40,6 +41,7 @@ from igorlm import perf_progress as pp  # noqa: E402
 from igorlm import perf_render as pr  # noqa: E402
 from igorlm import statefile as sf  # noqa: E402
 from igorlm import transcripts as tx  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
 
 fig = pr.fig
 DAILY_DAYS = 60
@@ -78,9 +80,11 @@ def full_rebuild_reason(probe, fingerprint, forced=False):
 
 # ---- refresh (Task 3.2) -----------------------------------------------------------------
 def peak_rss_mb():
-    """This process's peak resident memory so far, in MB (Linux reports KB)."""
-    import resource
-    return round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
+    """This process's peak resident memory so far, in MB: the high-water mark the system
+    keeps for it (hostprocs.status: VmHWM on Linux, the peak working set on Windows). 0.0
+    when the system does not say, which the report prints as it prints a missing figure."""
+    peak_kb = hostprocs.meminfo_kb(hostprocs.status(os.getpid())).get("VmHWM")
+    return round(peak_kb / 1024, 1) if peak_kb else 0.0
 
 
 def _entry(mode, reason, status, t0, stats, warnings):
@@ -532,24 +536,17 @@ def _eta(full):
 
 # ---- the headless rule (feature_headless_report_refresh Task 1.1) -----------------------------
 def no_desktop_reason(env: dict | None = None) -> str | None:
-    """Why this process is not on the desktop (so no browser is opened), or None when it is.
+    """Why this process is not on the desktop (so no browser is opened), or None when it is:
+    igorlm.desktop_rule.no_desktop_reason(), the one rule (IGORLM_NO_OPEN=1 first, then the
+    system's own answer where it has one, else the environment), which `igorlmctl settings`
+    and `igorlmctl headless` follow too."""
+    return desktop_rule.no_desktop_reason(env)
 
-    The same branches and words as `no_desktop_reason` in bin/igorlmctl, which `igorlmctl
-    headless` exposes and the installer asks; tests pin the two against each other. An ssh
-    session counts as headless unless it plainly sits inside a local graphical login (logind
-    sets XDG_SESSION_TYPE to x11/wayland there, and "tty" for ssh) with a local display."""
-    env = os.environ if env is None else env
-    if not (env.get("DISPLAY") or env.get("WAYLAND_DISPLAY")):
-        return "no display here (DISPLAY and WAYLAND_DISPLAY unset)"
-    if not (env.get("SSH_CONNECTION") or env.get("SSH_TTY")):
-        return None
-    session = env.get("XDG_SESSION_TYPE", "")
-    if session in ("x11", "wayland") and (env.get("WAYLAND_DISPLAY")
-                                          or env.get("DISPLAY", "").startswith(":")):
-        return None
-    return (f"this is an ssh session (SSH_CONNECTION/SSH_TTY set, XDG_SESSION_TYPE="
-            f"{session or 'unset'}), not the desktop — even with X forwarding a browser opened "
-            "here is not on the desktop")
+
+def environment_desktop_reason(env: dict | None = None) -> str | None:
+    """The desktop rule over the environment `env` alone (pure):
+    igorlm.desktop_rule.environment_reason()."""
+    return desktop_rule.environment_reason(env)
 
 
 def _why_closed(opts: dict) -> str | None:
@@ -822,4 +819,6 @@ def _failed_run(path, opts, msg, unattended=False, page=True):
 
 
 if __name__ == "__main__":
+    from igorlm.hostos import terminal as hostterminal
+    hostterminal.utf8_streams()
     sys.exit(main(sys.argv))

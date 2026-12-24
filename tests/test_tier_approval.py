@@ -59,6 +59,7 @@ from igorlm import bench_run  # noqa: E402
 from igorlm import catalog  # noqa: E402
 from igorlm import context_fit  # noqa: E402
 from igorlm import vram_tiers as vt  # noqa: E402
+from igorlm.hostos import shell as hostshell  # noqa: E402
 
 TIER = 12
 ENTRY = "gemma-4-12b-it-q5km-64k"
@@ -862,7 +863,7 @@ def t23_tier_approval_imports_on_system_python3():
     code = ("import sys; sys.path.insert(0, sys.argv[1]); "
             "from igorlm import tier_approval, vram_tiers; "
             "assert callable(vram_tiers.approval) and callable(tier_approval.pass_record)")
-    r = subprocess.run(["python3", "-I", "-S", "-c", code, fx.ROOT], capture_output=True,
+    r = subprocess.run([hostshell.PYTHON, "-I", "-S", "-c", code, fx.ROOT], capture_output=True,
                        text=True, timeout=60)
     assert r.returncode == 0, r.stderr
 

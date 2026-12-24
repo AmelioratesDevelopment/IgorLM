@@ -7,9 +7,14 @@ S7 and S15 `waiting`), T-S04 (a view-only host: S1b n/a, every ACT fix disabled 
 catalog.view_only_reason()'s text), T-S05 (structural: setup_check.py derives nothing itself,
 and S12's detail is catalog.fit()'s reason verbatim), T-S06 (S7's REST v1 / OpenAI-compatible
 truth table), T-S07 (S13's disk verdict), T-S08's rows half (an LM Link peer row means "peers
-seen"), T-S09 (setup_fixes.FIXES: a Linux and a Windows row per check, the Windows rows
-unverified and never shown), T-S16 (the summary file), and the edge cases EC-S1, EC-S2, EC-S3,
-EC-S4, EC-S6, EC-S9, EC-S12 and EC-S14.
+seen"), T-S09 (setup_fixes.FIXES: a Linux and a Windows row per check; a Windows row is shown
+only once it was checked on a real Windows machine, WINDOWS_VERIFIED names those, and a draft
+is never shown), T-S16 (the summary file), and the edge cases EC-S1, EC-S2, EC-S3,
+EC-S4, EC-S6, EC-S9 (Windows evaluates for real; macOS is "not yet") , EC-S12 and EC-S14.
+
+Linux and Windows: the judges are pure and the same on both. Where a test stages a real tree
+it uses the system's own names (the CLI's file name, H1's rule for this system) and asks the
+host layer what this system enforces (permission bits).
 
 Also the user's second set of decisions (2026-11-16), "Ready, with a note" (the `ud_` tests): a
 view-only host whose engine answers reads ready, with a note that LM Studio is managed
@@ -58,7 +63,8 @@ IGORLM_LMS and IGORLM_NVIDIA_SMI name missing files, IGORLM_LMSTUDIO and every e
 name closed loopback ports, and IGORLM_LMSTUDIO_HOME is a temp tree per test. No `lms` can
 run: the only runner any Panel here is given is setup_facts.gated_runner(None, ...) on a
 view-only host, the real refusal, which never calls the runner it wraps (calling None would
-raise). Model files are sparse temp files of the pinned size; nothing is hashed.
+raise). Model files are sparse temp files of the pinned size (tests/sparse_file.py: no byte
+of them is stored, on Linux or on Windows); nothing is hashed.
 
 MOCKING (RULE 5): none. The fact dicts are plain data, as the plan's "pure over a facts dict"
 design intends; every function called is the real one.
@@ -66,10 +72,12 @@ design intends; every function called is the real one.
 Run: python3 tests/test_setup_check.py
 """
 import ast
+import atexit
 import contextlib
 import copy
 import json
 import os
+import shutil
 import stat
 import sys
 import tempfile
@@ -79,9 +87,14 @@ FIXTURES = os.path.join(ROOT, "tests", "fixtures")
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
+import sparse_file  # noqa: E402
+from igorlm.hostos import WINDOWS  # noqa: E402
+from igorlm.hostos import files as hostfiles  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
 
 FILES = st.stage("igorlm-setup-check-")
 _TMP = tempfile.mkdtemp(prefix="igorlm-setup-check-trees-")
+atexit.register(shutil.rmtree, _TMP, ignore_errors=True)      # the staged model trees
 _NOWHERE = os.path.join(_TMP, "no-such-dir")
 os.environ.update({
     "IGORLM_LMS": os.path.join(_NOWHERE, "lms"),
@@ -117,6 +130,10 @@ BRIDGE = "http://172.17.0.1:1234"         # likewise: a bridge address on this v
 WHERE_CLAIMS = ("elsewhere", "that machine", "another machine", "other machine",
                 "remote machine")
 LOCAL_ROWS = ("S2", "S3", "S4", "S5", "S8", "S10", "S11", "S12", "S13", "S14", "S15")
+# The Windows fix rows checked on a real Windows machine (setup_fixes says what was checked);
+# every other Windows row, and every variant's, is a draft that is never shown.
+WINDOWS_VERIFIED = {"S0", "S1a", "S2", "S4", "S11", "S13"}
+NATIVE = "Windows" if WINDOWS else "Linux"     # the system running this suite: Panel's own
 RUNTIME = "llama.cpp-linux-x86_64-nvidia-cuda12-avx2"
 GIB = 1024 ** 3
 
@@ -141,8 +158,7 @@ def verified_models():
         for pin in chat()["files"]:
             path = os.path.join(folder, *pin["path"].split("/"))
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "wb") as f:
-                f.truncate(pin["size"])
+            sparse_file.make(path, pin["size"])
             s = os.stat(path)
             rows[path] = {"size": s.st_size, "mtime_ns": s.st_mtime_ns, "sha256": pin["sha256"],
                           "verified_at": "2026-11-16T00:00:00Z"}
@@ -848,8 +864,7 @@ def _unverified_models():
     for pin in chat()["files"]:
         path = os.path.join(folder, *pin["path"].split("/"))
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as f:
-            f.truncate(pin["size"])
+        sparse_file.make(path, pin["size"])
     return folder
 
 
@@ -905,8 +920,7 @@ def t45_s14_names_a_wrong_size_file_with_no_job():
     pin = chat()["files"][0]
     path = os.path.join(folder, *pin["path"].split("/"))
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "wb") as f:
-        f.truncate(pin["size"] - 7)
+    sparse_file.make(path, pin["size"] - 7)
     got = checks(ready(models_dir=folder, hash_cache={}))["S14"]
     assert got["status"] == "fail" and catalog.WRONG_SIZE in got["detail"], got
     assert "remove it in LM Studio" in got["detail"], got["detail"]
@@ -947,17 +961,26 @@ def t_s08_a_peer_row_means_peers_seen():
 # ---- T-S09: the per-OS fix table ------------------------------------------------------------
 def t_s09_every_check_has_a_linux_and_a_windows_fix_row():
     assert set(fx.FIXES) == {"Linux", "Windows"}, set(fx.FIXES)
-    for system, verified in (("Linux", True), ("Windows", False)):
+    for system in ("Linux", "Windows"):
         table = fx.FIXES[system]
         assert set(table) == set(WANT_IDS), (system, set(table) ^ set(WANT_IDS))
         for check_id, fix in table.items():
             assert fix.kind in ("act", "guide", "link") and fix.text, (system, check_id)
+            verified = system == "Linux" or check_id in WINDOWS_VERIFIED
             assert fix.verified is verified, (system, check_id)
             assert (fix.action_id is not None) == (fix.kind == "act"), (system, check_id)
             assert (fix.href is not None) == (fix.kind == "link"), (system, check_id)
-    kinds = {i: f.kind for i, f in fx.FIXES["Linux"].items()}
-    assert {i for i, k in kinds.items() if k == "act"} == {"S5", "S6", "S9"}, kinds
-    assert {i for i, k in kinds.items() if k == "link"} == {"S1b", "S14", "S15", "S16"}, kinds
+        kinds = {i: f.kind for i, f in table.items()}
+        assert {i for i, k in kinds.items() if k == "act"} == {"S5", "S6", "S9"}, kinds
+        assert {i for i, k in kinds.items() if k == "link"} == {"S1b", "S14", "S15", "S16"}, \
+            kinds
+    windows = fx.FIXES["Windows"]
+    assert {i for i, f in windows.items() if f.verified} == WINDOWS_VERIFIED
+    assert all(windows[i].kind == "guide" for i in WINDOWS_VERIFIED), \
+        "no Windows action is offered before it was run there"
+    # The owner's decision: IgorLM's config is under the user's profile on Windows too.
+    assert ".config" in windows["S1a"].text and "LOCALAPPDATA" not in windows["S1a"].text
+    assert fx.FIXES["Linux"]["S0"].text == windows["S0"].text and "Windows" in windows["S0"].text
     # Phase 2b: the rows for an engine IgorLM does not manage, and for no enabled engine.
     wanted = {fx.OFF_LOOPBACK: {"S6", "S7"}, fx.NONE_ENABLED: {"S6"}}
     assert set(fx.ENGINE_FIXES) == set(wanted), set(fx.ENGINE_FIXES)
@@ -989,14 +1012,30 @@ def t_s09_every_check_has_a_linux_and_a_windows_fix_row():
 def t_s09_unverified_windows_rows_are_never_shown():
     broken = ready(lmstudio=lm(found=False, lms=None, installs=[], running=False,
                                api_up=False), setup=setup(compat_api_up=False))
-    assert any(c["fix"] for c in checks(broken, "Linux").values())
-    for system in ("Windows", "Plan9"):
+    linux = checks(broken, "Linux")
+    assert any(c["fix"] for c in linux.values())
+    for system, shown in (("Windows", WINDOWS_VERIFIED), ("Plan9", set())):
         by = checks(broken, system)
-        assert [c["id"] for c in by.values() if c["fix"] is not None] == [], (system, by)
-        assert by["S2"]["status"] == "fail", "the judges do not depend on the system"
+        fixed = {c["id"] for c in by.values() if c["fix"] is not None}
+        assert fixed <= shown, (system, fixed - shown)
+        assert {i: c["status"] for i, c in by.items()} == \
+            {i: c["status"] for i, c in linux.items()}, "the judges do not depend on the system"
+        assert by["S2"]["status"] == "fail" and by["S6"]["status"] == "fail", by
+        assert by["S6"]["fix"] is None, "S6's Windows row is a draft: starting LM Studio"
         remote = checks(_nothing_local(api_up=False), system)
         assert [c["id"] for c in remote.values() if c["fix"] is not None] == [], (system, remote)
         assert remote["S6"]["status"] == "fail", remote["S6"]
+    # A verified Windows row is shown, with Windows' own text and never Linux's.
+    s2 = checks(broken, "Windows")["S2"]["fix"]
+    assert s2["kind"] == "guide" and s2["url"] == fx.WINDOWS_DOWNLOAD, s2
+    assert fx.WINDOWS_DOWNLOAD in s2["text"] and "curl" not in s2["text"], s2
+    off_path = checks(ready(setup=setup(cli_on_path=None)), "Windows")["S4"]
+    assert off_path["status"] == "warn", off_path
+    assert catalog.install_guidance("Windows")["bootstrap"] in off_path["fix"]["text"], off_path
+    assert "lms.exe bootstrap" in off_path["fix"]["text"], off_path
+    no_gpu = checks(ready(machine=machine(kind="unknown")), "Windows")["S11"]
+    assert no_gpu["status"] == "unknown" and fx.NVIDIA_DRIVERS in no_gpu["fix"]["text"], no_gpu
+    assert "sudo" not in no_gpu["fix"]["text"], no_gpu
 
 
 # ---- T-S16, EC-S14: the summary file --------------------------------------------------------
@@ -1008,7 +1047,8 @@ def t_s16_the_summary_file_is_written_atomically():
         assert sc.write_summary(result, state) is True
         assert os.listdir(state) == [sc.SUMMARY_FILE], os.listdir(state)
         path = os.path.join(state, sc.SUMMARY_FILE)
-        assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+        if hostfiles.MODES_ENFORCED:       # elsewhere the user's profile keeps it private
+            assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
         with open(path) as f:
             doc = json.load(f)
         assert doc["counts"] == result["counts"] and doc["ready"] is False, doc
@@ -1027,14 +1067,29 @@ def t_s16_the_summary_file_is_written_atomically():
         assert "setup summary not written" in sc.doctor_line(state)
 
 
+def _unwritable(folder):
+    """Stage `folder` so that no summary can be written in it or below it, the way this
+    system can be made to refuse that; returns the undo. Linux: the folder's mode refuses
+    both. Windows, where a folder's mode stops nobody: a folder holds the summary's own name,
+    so the finished file cannot take its place, and a file holds the name `sub`, so no state
+    folder can be made below it."""
+    if hostfiles.MODES_ENFORCED:
+        os.chmod(folder, 0o500)
+        return lambda: os.chmod(folder, 0o700)
+    blocker, sub = os.path.join(folder, sc.SUMMARY_FILE), os.path.join(folder, "sub")
+    os.makedirs(blocker)
+    open(sub, "w").close()
+    return lambda: (os.rmdir(blocker), os.remove(sub))
+
+
 def ec_s14_an_unwritable_summary_never_breaks_the_evaluation():
-    if os.geteuid() == 0:
+    if hostfiles.MODES_ENFORCED and hostprocs.me() == 0:
         print("   (running as root: a read-only directory cannot be staged, skipped)")
         return
     with tempfile.TemporaryDirectory() as d:
         locked = os.path.join(d, "locked")
         os.makedirs(locked)
-        os.chmod(locked, 0o500)
+        undo = _unwritable(locked)
         try:
             result = sc.evaluate(ready(), "Linux")
             assert sc.write_summary(result, locked) is False
@@ -1049,20 +1104,36 @@ def ec_s14_an_unwritable_summary_never_breaks_the_evaluation():
             assert sc.read_summary(os.path.join(d, "bad")) is None
             assert "setup summary not written" in sc.doctor_line(os.path.join(d, "bad"))
         finally:
-            os.chmod(locked, 0o700)
+            undo()
         panel = view_only_panel(locked)
-        os.chmod(locked, 0o500)
+        undo = _unwritable(locked)
         try:
             assert panel.state()["setup"]["checks"], "Panel.state() still answers"
         finally:
-            os.chmod(locked, 0o700)
+            undo()
 
 
 # ---- the edge cases over real temp trees ----------------------------------------------------
 def _panel_setup(state_dir, **environ):
+    """(checks by id, Panel.state()'s payload) of a real view-only Panel under `environ`.
+    The payload's checklist is judged with this system's own fix table (Panel passes the
+    system it runs on). The checks returned are the SAME facts judged with Linux's table, the
+    one whose every row is verified, so what a test says about a fix holds on either system;
+    the statuses and details are the same in both, which is asserted here."""
     with env(**environ):
-        payload = view_only_panel(state_dir).state()
-    return {c["id"]: c for c in payload["setup"]["checks"]}, payload
+        panel = view_only_panel(state_dir)
+        payload = panel.state()
+        facts = panel.facts()
+    native = payload["setup"]
+    assert native["system"] == NATIVE, native["system"]
+    result = sc.evaluate(cp.setup_input(facts, catalog.load()[0]), "Linux")
+    told = [(c["id"], c["status"], c["detail"]) for c in result["checks"]]
+    assert told == [(c["id"], c["status"], c["detail"]) for c in native["checks"]], \
+        "the judges do not depend on the system"
+    for check in native["checks"]:
+        row = fx.fix_for(NATIVE, check["id"])
+        assert check["fix"] is None or (row is not None and row.verified), check
+    return {c["id"]: c for c in result["checks"]}, payload
 
 
 def ec_s1_lms_present_but_lm_studio_home_missing():
@@ -1130,26 +1201,76 @@ def ec_s4_a_bridge_address_engine_is_view_only_and_reads_no_lms():
     assert "another machine" not in json.dumps(by) and "that machine" not in fix["text"], by
 
 
-def ec_s9_windows_is_not_yet_and_shows_no_windows_text():
+def ec_s9_macos_is_not_yet_and_shows_nothing():
     with tempfile.TemporaryDirectory() as d:
         lm_facts = catalog.lmstudio_facts(lmstudio_locate, lmstudio.runtime_selected,
-                                          env={"HOME": d, "PATH": d}, system="Windows", home=d)
+                                          env={"HOME": d, "PATH": d}, system="Darwin", home=d)
         assert lm_facts["supported"] is False
         host = sf.host_facts(lmstudio_locate, lm_facts, env={"PATH": d, "HOME": d},
-                             system="Windows")
+                             system="Darwin")
         extra = sf.extra(host, False, [], None)
     assert extra["cli_on_path"] is None and extra["disk_free_mib"] is None, extra
     facts = ready(lmstudio=cp.lmstudio_section(lm_facts, API, False, machine(kind="unknown")),
                   setup=extra, applies=False)
-    result = sc.evaluate(facts, "Windows")
+    result = sc.evaluate(facts, "Darwin")
     by = {c["id"]: c for c in result["checks"]}
     assert by["S0"]["status"] == "n/a" and "not supported on this OS yet" in by["S0"]["detail"]
     assert {c["status"] for c in by.values()} == {"n/a"}, by
-    assert all(c["fix"] is None for c in by.values()), "no Windows text is shown"
+    assert all(c["fix"] is None for c in by.values()), "no other system's text is shown"
     text = json.dumps(result)
-    for row in fx.FIXES["Windows"].values():
-        assert row.text not in text
+    for table in fx.FIXES.values():
+        for row in table.values():
+            assert row.text not in text
     assert result["ready"] is False and sc.exit_code(result) == 1
+
+
+def ec_s9_windows_evaluates_over_a_real_tree_read_by_windows_rules():
+    """Windows is judged for real: an LM Studio home laid out as LM Studio lays it out on
+    Windows (bin\\lms.exe, the location file's keys as LM Studio 0.3.39 wrote them), read by
+    the locator's Windows rules (so this runs on Linux too), judged by the same judges, with
+    Windows' own fix rows and never Linux's text."""
+    with tempfile.TemporaryDirectory() as d:
+        user = os.path.join(d, "u")
+        lm_home = os.path.join(user, ".lmstudio")
+        lms = _exe(os.path.join(lm_home, "bin", "lms.exe"))
+        app = _exe(os.path.join(d, "Program Files", "LM Studio", "LM Studio.exe"))
+        os.makedirs(os.path.join(lm_home, "models"))
+        os.makedirs(os.path.join(lm_home, ".internal"))
+        with open(os.path.join(lm_home, ".internal", "app-install-location.json"), "w") as f:
+            json.dump({"path": app, "argv": [app, "--run-as-service"], "cwd": d}, f)
+        environ = {"HOME": user, "PATH": os.path.dirname(lms)}
+        lm_facts = catalog.lmstudio_facts(lmstudio_locate, lmstudio.runtime_selected,
+                                          env=environ, system="Windows", home=user)
+        assert lm_facts["supported"] is True and lm_facts["guidance"] is None, lm_facts
+        assert (lm_facts["lms"], lm_facts["app"], lm_facts["kind"]) == \
+            (lms, app, "desktop-app"), lm_facts
+        host = sf.host_facts(lmstudio_locate, lm_facts, env=environ, system="Windows")
+        assert host["cli_on_path"] == lms and isinstance(host["disk_free_mib"], int), host
+        off_path = sf.host_facts(lmstudio_locate, lm_facts, env={"HOME": user, "PATH": d},
+                                 system="Windows")
+        assert off_path["cli_on_path"] is None, off_path
+    section = cp.lmstudio_section(lm_facts, API, True, machine())
+    result = sc.evaluate(ready(lmstudio=section, setup=setup(**host)), "Windows")
+    by = {c["id"]: c for c in result["checks"]}
+    assert result["system"] == "Windows" and by["S0"]["status"] == "ok", by["S0"]
+    assert by["S2"]["status"] == "ok" and app in by["S2"]["detail"], by["S2"]
+    assert by["S3"]["status"] == "ok" and lms in by["S3"]["detail"], by["S3"]
+    assert by["S4"]["status"] == "ok" and lms in by["S4"]["detail"], by["S4"]
+    assert by["S5"]["status"] == "warn" and by["S5"]["fix"] is None, \
+        "not running; and starting it is not offered on Windows before that was run there"
+    assert {c["status"] for c in by.values()} <= {"ok", "warn", "unknown", "n/a"}, by
+    assert result["ready"] is True and sc.exit_code(result) == 2, result["counts"]
+    # The same machine with lms off PATH: the warning carries Windows' own verified fix.
+    warned = sc.evaluate(ready(lmstudio=section, setup=setup(**off_path)), "Windows")
+    s4 = {c["id"]: c for c in warned["checks"]}["S4"]
+    assert s4["status"] == "warn" and lms in s4["detail"], s4
+    assert "cmd /c %USERPROFILE%/.lmstudio/bin/lms.exe bootstrap" in s4["fix"]["text"], s4
+    text = json.dumps([result, warned])
+    for linux_only in ("sudo", "./install.sh", "~/.lmstudio", "curl ", "app menu"):
+        assert linux_only not in text, linux_only
+    for check_id, row in fx.FIXES["Windows"].items():
+        if not row.verified:
+            assert row.text not in text, (check_id, "a draft is never shown")
 
 
 def ec_s12_no_backends_toml_is_s1as_failure_not_view_only():
@@ -1165,6 +1286,10 @@ def ec_s12_no_backends_toml_is_s1as_failure_not_view_only():
     assert by["S2"]["status"] == "ok" and "note" not in payload["setup"], by["S2"]
     assert by["S1a"]["status"] == "fail", by["S1a"]
     assert "./install.sh" in by["S1a"]["fix"]["text"], by["S1a"]["fix"]
+    shown = {c["id"]: c for c in payload["setup"]["checks"]}["S1a"]["fix"]   # this system's
+    assert shown is not None, "this system's own S1a row is shown: both name a real installer"
+    installer = "install.cmd" if NATIVE == "Windows" else "./install.sh"
+    assert installer in shown["text"], shown
     assert by["S1b"]["status"] == "n/a", by["S1b"]
     assert catalog.MANAGED_ELSEWHERE not in by["S1b"]["detail"], by["S1b"]
     fix = by["S6"]["fix"]
@@ -1191,7 +1316,7 @@ def t_task14_panel_facts_carry_the_new_facts_and_write_the_summary():
         assert facts["applies"] is False and facts["engines"]["count"] >= 0, facts["engines"]
         assert sc.read_summary(state)["fingerprint"] == payload["setup"]["fingerprint"]
         before = copy.deepcopy(payload["setup"])
-        assert sc.evaluate(dict(facts, approved_chat=chat()), "Linux")["checks"] == \
+        assert sc.evaluate(dict(facts, approved_chat=chat()), NATIVE)["checks"] == \
             before["checks"], "Panel.state() is evaluate() over Panel.facts()"
 
 
@@ -1616,8 +1741,7 @@ def rt_02_setup_shows_verified_projector_beside():
     folder, _cache = verified_models()
     proj = os.path.join(folder, *os.path.dirname(chat()["files"][0]["path"]).split("/"),
                         "mmproj-F32.gguf")
-    with open(proj, "wb") as f:
-        f.truncate(1786305248)
+    sparse_file.make(proj, 1786305248)
     try:
         reason = catalog.projector_reason(chat(), folder)
         assert "mmproj-F32.gguf" in reason and "1.79 GB" in reason, reason
@@ -1865,7 +1989,8 @@ TESTS = [t_s01_the_registry_is_s0_to_s15_in_dependency_order,
          ec_s1_lms_present_but_lm_studio_home_missing,
          ec_s2_a_malformed_settings_json_falls_back, ec_s3_no_nvidia_smi_is_unknown_not_fail,
          ec_s4_a_bridge_address_engine_is_view_only_and_reads_no_lms,
-         ec_s9_windows_is_not_yet_and_shows_no_windows_text,
+         ec_s9_macos_is_not_yet_and_shows_nothing,
+         ec_s9_windows_evaluates_over_a_real_tree_read_by_windows_rules,
          ec_s12_no_backends_toml_is_s1as_failure_not_view_only,
          t_task14_panel_facts_carry_the_new_facts_and_write_the_summary,
          t_s23_view_only_with_one_engine_up_and_one_down_is_not_ready,

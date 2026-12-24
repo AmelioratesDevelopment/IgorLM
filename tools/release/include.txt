@@ -13,6 +13,7 @@ assets/
 claude-plugin/
 docs/
 install.sh
+install.cmd
 requirements.txt
 requirements.lock
 README.md
@@ -27,5 +28,8 @@ CONTRIBUTING.md
 -tests/
 -tools/
 -run-tests.sh
+-run-tests.cmd
+-get-igorlm.sh
+-get-igorlm.ps1
 -TODO.md
 -requirements-bench.txt

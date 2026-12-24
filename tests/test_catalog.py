@@ -7,9 +7,10 @@ The catalog is the one source of the trusted configuration: the shipped file mus
 (T-02, T-03), load_plan() is the only builder of pinned `lms load` arguments (T-04),
 identifiers are host-unique slugs (T-05), fit()/state_of()/matches() are pure verdicts over
 facts (T-06, T-07, EC-09), the fast method agrees with model_select's rule (T-08), and the
-installer can read the pins on system python3 (T-09, T-28). T-18 composes the Linux locator
-(igorlm/lmstudio_locate.py, D-C18) and lmstudio.runtime_selected() (T-19) into the LM Studio
-facts payload over a temp LM Studio home.
+installer can read the pins on system python3 (T-09, T-28). T-18 composes the locator
+(igorlm/lmstudio_locate.py: Linux' rules and Windows' rules, each on either system; macOS is
+refused) and lmstudio.runtime_selected() (T-19) into the LM Studio facts payload over a temp
+LM Studio home. Task 1.4's guidance is pinned for Linux and for Windows.
 
 feature_model_profiles Phase 1 (T-1..T-5): the vision entry is approved with its two recorded
 passes (the laptop and the server, both held to the CPU, D-7), its pins describe IgorLM's own
@@ -22,7 +23,8 @@ lmstudio_v1_models_<host>.json, renamed with its instance ids under the de-brand
 tools/release/scrub.py);
 tests/fixtures/lmstudio_ps_ls_server.json is built from the multi_engine lms fixtures (each
 file's "_source" says how).
-Model files are sparse temp files of the pinned size; nothing is hashed here (the hash cache is
+Model files are sparse temp files of the pinned size (tests/sparse_file.py, which stores none
+of their bytes on Linux or on Windows); nothing is hashed here (the hash cache is
 data). Real temp directories and files, an injected env/system/home; nothing is mocked, no
 live service, `lms`, download or real LM Studio home is touched.
 
@@ -44,7 +46,6 @@ import copy
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 
@@ -55,6 +56,8 @@ from igorlm import lmstudio  # noqa: E402
 from igorlm import lmstudio_locate  # noqa: E402
 from igorlm import model_select  # noqa: E402
 import catalog_candidate  # noqa: E402
+import sparse_file  # noqa: E402
+import system_python  # noqa: E402  the system's own Python, in a throwaway home
 from catalog_fakes import tree as _tree  # noqa: E402  RT-08's snapshot (not a stand-in)
 
 # Nothing here saves a selection, but any model_select call must never reach the user's
@@ -185,9 +188,7 @@ LOCAL_IDENT = _fixture("lmstudio_ps_ls_server.json")["ps"][0]["identifier"]
 def _sparse(models_dir, rel, size):
     path = os.path.join(models_dir, *rel.split("/"))
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "wb") as f:
-        f.truncate(size)
-    return path
+    return sparse_file.make(path, size)
 
 
 def _cache_for(path, sha):
@@ -516,8 +517,7 @@ def t_07_state_of_and_matches_over_the_server_fixtures():
         assert got["state"] == "hash mismatch" and path in got["files"][0]["path"], got
         # A file of a different size is `wrong size` without hashing (D-C21, spike G6: LM
         # Studio renames a finished download, so a wrong-size final file is interference).
-        with open(path, "wb") as f:
-            f.truncate(CHAT_SIZE - 1)
+        sparse_file.make(path, CHAT_SIZE - 1)
         facts["hash_cache"] = {}
         got = catalog.state_of(e, facts)
         assert got["state"] == catalog.WRONG_SIZE == "wrong size", got
@@ -548,10 +548,10 @@ def t_08_fast_method_matches_model_selects_rule():
             model_select.default_fast_method(e["model_key"], "link:x"), e["id"]
 
 
-def _system_python(args, **kw):
-    env = {"PATH": "/usr/bin:/bin", "HOME": kw.pop("home"), "LC_ALL": "C.UTF-8"}
-    return subprocess.run(["/usr/bin/python3", *args], cwd=ROOT, env=env, capture_output=True,
-                          text=True, timeout=30, **kw)
+def _system_python(args, home, **env):
+    """The system's own Python (python3 | python, tests/system_python.py) with `args`, from
+    the repo root, in an environment built from nothing and rooted at `home`."""
+    return system_python.run(args, home, **env)
 
 
 def t_09_installer_pins_on_system_python():
@@ -577,13 +577,20 @@ def t_09_installer_pins_on_system_python():
     assert vision_keys == {"VISION_MODEL", "VISION_GET", "VISION_CTX", "VISION_PARALLEL"} | {
         f"VISION_{kind}_{i}" for kind in ("FILE", "SIZE", "SHA256")
         for i in range(1, len(VISION_FILES) + 1)}, vision_keys
-    # The same values install.sh keeps as its no-card defaults (feature_vram_tiers FR-15: the
-    # pick for a read card comes from installer-pins --card).
-    with open(os.path.join(ROOT, "install.sh")) as f:
-        text = f.read()
-    assert "IGORLM_CHAT_GET:-" + pins["CHAT_GET"] + "}" in text
-    assert "IGORLM_VISION_GET:-" + pins["VISION_GET"] + "}" in text
-    assert "IGORLM_VISION_MODEL:-" + pins["VISION_MODEL"] + "}" in text
+    # The same values the installer keeps as its no-card defaults (feature_vram_tiers FR-15:
+    # the pick for a read card comes from installer-pins --card): what it holds before it
+    # reads any card, with none of the variables that override them set.
+    from igorlm import installer
+    names = ("IGORLM_CHAT_MODEL", "IGORLM_CHAT_GET", "IGORLM_VISION_GET", "IGORLM_VISION_MODEL")
+    saved = {name: os.environ.pop(name, None) for name in names}
+    try:
+        defaults = installer.Installer(ROOT)
+    finally:
+        os.environ.update({name: value for name, value in saved.items() if value is not None})
+    assert defaults.chat_get == pins["CHAT_GET"], defaults.chat_get
+    assert defaults.chat_model == pins["CHAT_MODEL"], defaults.chat_model
+    assert defaults.vision_get == pins["VISION_GET"], defaults.vision_get
+    assert defaults.vision_model == pins["VISION_MODEL"], defaults.vision_model
 
 
 def t_09b_cli_check_list_and_a_bad_catalog():
@@ -599,10 +606,9 @@ def t_09b_cli_check_list_and_a_bad_catalog():
             [[CHAT_ID, "approved"], [CTX_ID, "candidate"],
              *([c, TIER_STATUS[c]] for c in TIER_ENTRIES), [VISION_ID, "approved"]], r.stdout
         bad = _write(os.path.join(home, "bad.json"), "{")
-        env = {"PATH": "/usr/bin:/bin", "HOME": home, "IGORLM_CATALOG_FILE": bad}
         for cmd in ("check", "installer-pins"):
-            r = subprocess.run(["/usr/bin/python3", "-m", "igorlm.catalog", cmd], cwd=ROOT,
-                               env=env, capture_output=True, text=True, timeout=30)
+            r = _system_python(["-m", "igorlm.catalog", cmd], home=home,
+                               IGORLM_CATALOG_FILE=bad)
             assert r.returncode != 0 and bad in r.stderr and r.stdout == "", (cmd, r)
         r = _system_python(["-m", "igorlm.catalog", "nonsense"], home=home)
         assert r.returncode == 2, r
@@ -619,13 +625,14 @@ def t_28_stdlib_import_on_system_python():
 
 
 # ---- T-18, T-19, Task 1.4: LM Studio facts --------------------------------------------------
-def _lmstudio_tree(base, cli=True, kind="llmster"):
-    """A temp user home with an LM Studio home: bin/lms (never run), a location file naming an
-    existing program (never run), a downloadsFolder with a space, and the runtime prefs."""
+def _lmstudio_tree(base, cli=True, kind="llmster", system="Linux"):
+    """A temp user home with an LM Studio home: bin/lms (never run; `system`'s name for it,
+    lms.exe on Windows), a location file naming an existing program (never run), a
+    downloadsFolder with a space, and the runtime prefs."""
     user = os.path.join(base, "home")
     lms_home = os.path.join(user, ".lmstudio")
     if cli:
-        lms = _write(os.path.join(lms_home, "bin", "lms"), "")
+        lms = _write(os.path.join(lms_home, "bin", lmstudio_locate.RULES[system].cli), "")
         os.chmod(lms, 0o755)
     app = _write(os.path.join(base, "opt", "LM Studio", "program"), "")
     name = "llmster-install-location.json" if kind == "llmster" else "app-install-location.json"
@@ -677,11 +684,31 @@ def t_18_lmstudio_facts_compose_the_locator_contract():
                                        system="Linux", home=user)
         assert facts["lms"] is None and facts["kind"] is None and facts["app"] is None
         assert facts["runtime"] is None and facts["guidance"]
-        for system in ("Windows", "Darwin"):          # D-C18: Linux only, a clear refusal
+        for system in ("Darwin", "FreeBSD"):          # not covered yet: a clear refusal
             facts = catalog.lmstudio_facts(lmstudio_locate, lmstudio.runtime_selected, env=env,
                                            system=system, home=user)
             assert facts["supported"] is False, facts
             assert system in facts["reason"] and "not supported" in facts["reason"], facts
+            assert facts["guidance"] == catalog.install_guidance(system), facts
+        # Windows with nothing installed: supported, nothing found, Windows' own guidance.
+        facts = catalog.lmstudio_facts(lmstudio_locate, lmstudio.runtime_selected, env=env,
+                                       system="Windows", home=user)
+        assert facts["supported"] is True and facts["lms"] is None, facts
+        assert facts["installs"] == [] and facts["running"] is False, facts
+        assert facts["guidance"] == catalog.install_guidance("Windows"), facts
+    with tempfile.TemporaryDirectory() as d:          # Windows' rules: the CLI is lms.exe
+        tree = _lmstudio_tree(d, kind="desktop-app", system="Windows")
+        facts = catalog.lmstudio_facts(lmstudio_locate, lmstudio.runtime_selected,
+                                       env=tree["env"], system="Windows", home=tree["user"])
+        assert facts["supported"] is True and facts["guidance"] is None, facts
+        assert facts["lms"] == os.path.join(tree["lms_home"], "bin", "lms.exe"), facts
+        assert (facts["home"], facts["models_dir"]) == (tree["lms_home"], tree["downloads"])
+        assert (facts["kind"], facts["app"]) == ("desktop-app", tree["app"]), facts
+        assert facts["running"] is False and facts["runtime"]["version"] == "2.31.2", facts
+        # The same tree read by Linux' rules has no CLI: lms.exe is not Linux's lms.
+        linux = catalog.lmstudio_facts(lmstudio_locate, lmstudio.runtime_selected,
+                                       env=tree["env"], system="Linux", home=tree["user"])
+        assert linux["lms"] is None and linux["home"] == tree["lms_home"], linux
 
 
 def t_19_runtime_selected_reads_lmstudios_preferences():
@@ -708,9 +735,25 @@ def t_task14_linux_guidance_is_text_never_run():
     assert "curl -fsSL https://lmstudio.ai/install.sh | bash" in text
     assert "~/.lmstudio/bin/lms bootstrap" in text
     assert "at least once" in text
-    for system in ("Windows", "Darwin", "FreeBSD"):
+    for system in ("Darwin", "FreeBSD"):
         other = catalog.install_guidance(system)
         assert other["supported"] is False and system in other["text"], other
+        assert "Linux and Windows" in other["text"], other
+
+
+def t_task14_windows_guidance_is_text_never_run():
+    """Windows' own lines (checked on a Windows machine, see catalog._WINDOWS_GUIDANCE): the
+    same keys as Linux's, so every reader of the guidance is the same on both, and no Linux
+    command in it."""
+    g = catalog.install_guidance("Windows")
+    linux = catalog.install_guidance("Linux")
+    assert g["supported"] is True and g["system"] == "Windows" and set(g) == set(linux), g
+    assert g["bootstrap"] == "cmd /c %USERPROFILE%/.lmstudio/bin/lms.exe bootstrap", g
+    assert g["headless"] == "irm https://lmstudio.ai/install.ps1 | iex", g
+    for line in (g["download_page"], g["headless"], g["bootstrap"], g["note"]):
+        assert line in g["text"], (line, g["text"])
+    assert "https://lmstudio.ai" in g["text"] and "at least once" in g["text"], g
+    assert "curl" not in g["text"] and "~/" not in g["text"] and "bash" not in g["text"], g
 
 
 # ---- T-S21 (feature_lmstudio_setup_assistant Task 1.1): the shared view-only reason ----------
@@ -1330,6 +1373,7 @@ TESTS = [t_01_shipped_catalog_validates_with_the_overview_values,
          t_18_lmstudio_facts_compose_the_locator_contract,
          t_19_runtime_selected_reads_lmstudios_preferences,
          t_task14_linux_guidance_is_text_never_run,
+         t_task14_windows_guidance_is_text_never_run,
          t_s21_view_only_reason_is_the_gates_first_clause,
          t_s21_approved_chat_is_the_installers_chat_entry,
          t_rt11_variant_rows_match_the_pinned_variant_only,

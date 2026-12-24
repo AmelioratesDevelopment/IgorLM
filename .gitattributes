@@ -1,3 +1,13 @@
+# Every text file is checked out with LF line endings on every operating system. Git for
+# Windows defaults to core.autocrlf=true, which would hand a Windows clone CRLF copies of
+# install.sh, bin/igorlmctl and the gate hooks (bash then fails on the first line), and would
+# make the same release differ byte for byte between a Linux and a Windows checkout
+# (statefile.code_fingerprint, the release archive's hashes). `eol=lf` overrides that setting.
+* text=auto eol=lf
+# cmd.exe reads its scripts reliably only with CRLF.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
 # The benchmark corpus is pinned by sha256 (igorlm/bench_corpus.py): git must never
 # rewrite its line endings (core.autocrlf on Windows), or every hash breaks.
 igorlm/bench_corpus/** -text

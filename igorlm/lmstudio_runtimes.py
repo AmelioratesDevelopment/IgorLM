@@ -135,7 +135,7 @@ def dir_of(path: str | None, backends: str) -> str | None:
         return None
     if path.endswith(lmstudio_power.DELETED):
         path = path[:-len(lmstudio_power.DELETED)]
-    rel = path[len(os.path.join(os.path.realpath(backends), "")):]
+    rel = os.path.realpath(path)[len(os.path.join(os.path.realpath(backends), "")):]
     return rel.split(os.sep, 1)[0] or None
 
 

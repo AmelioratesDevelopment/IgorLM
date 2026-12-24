@@ -27,7 +27,7 @@ Run: python3 tests/test_performance.py
 import ast
 import atexit
 import datetime as dt
-import fcntl
+import getpass
 import glob
 import json
 import os
@@ -40,6 +40,12 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import ctl_fixture  # noqa: E402
+import desktop_stage  # noqa: E402
+from igorlm.hostos import locks  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
+
 SAFE = tempfile.mkdtemp(prefix="igorlm-performance-test-")
 atexit.register(shutil.rmtree, SAFE, True)
 STATE = os.path.join(SAFE, "home", ".local", "state", "igorlm")
@@ -53,7 +59,8 @@ ENV = {"HOME": os.path.join(SAFE, "home"),
        "IGORLM_PRICING": os.path.join(SAFE, "pricing.toml"),
        "IGORLM_BACKENDS": os.path.join(SAFE, "backends.toml"),
        "IGORLM_MODE_FILE": os.path.join(STATE, "mode"),
-       "IGORLM_EFF_SETTLE_S": "0"}
+       "IGORLM_EFF_SETTLE_S": "0",
+       "IGORLM_NO_OPEN": "1"}          # nothing this suite starts may open a real browser
 os.environ.update(ENV)
 os.environ.pop("IGORLM_MODE", None)
 from igorlm import cost  # noqa: E402
@@ -63,7 +70,6 @@ from igorlm import performance as perf  # noqa: E402
 from igorlm import statefile as sf  # noqa: E402
 
 PERF = os.path.join(ROOT, "igorlm", "performance.py")
-CTL = os.path.join(ROOT, "bin", "igorlmctl")
 TODAY = dt.date.today()
 SECTIONS = ["run", "headline", "claude_use", "igorlm", "overflow", "coverage"]
 LABELLED = ('[engine.local]\nurl = "http://127.0.0.1:1234"\nmodel = "m"\ncontext_budget = 8192\n'
@@ -281,13 +287,16 @@ def t24_cli_flags():
 def t26_a_ledger_that_is_a_directory_fails_only_the_ledger_sections():
     reset(ledger=False)
     os.makedirs(ENV["IGORLM_LEDGER"])
+    # ledger_stats.read_rows names a directory as one on both systems (opening one says
+    # "Permission denied" on Windows, which names the wrong fault).
+    refusal = "IsADirectoryError"
     data, r = run_json()
     for part in (data["igorlm"], data["overflow"], data["headline"]["savings"],
                  data["coverage"]["ledger"]):
-        assert "IsADirectoryError" in part.get("error", ""), part
+        assert refusal in part.get("error", ""), part
     assert data["headline"]["window"]["spend"]["value"] > 0, "the headline spend renders"
     assert data["coverage"]["transcripts"]["files"] == 5, "the coverage renders"
-    assert "warning" in r.stderr and "IsADirectoryError" in r.stderr, r.stderr
+    assert "warning" in r.stderr and refusal in r.stderr, r.stderr
 
 
 def ec06_no_ledger_yet_is_said_and_everything_renders():
@@ -370,7 +379,7 @@ def it05_a_held_effectiveness_lock_shows_busy_and_rebuilds_nothing():
     with open(path, "rb") as f:
         before = f.read()
     with open(path + ".lock", "a") as held:
-        fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+        locks.acquire(held.fileno())
         data, _ = run_json()
     assert data["run"]["effectiveness"]["status"] == "busy", data["run"]["effectiveness"]
     assert data["run"]["effectiveness"]["mode"] == "refresh"
@@ -509,8 +518,9 @@ def t25_new_modules_are_311_stdlib_only_and_none_imports_gtk():
         if name in new:
             outside = {m for m in mods if m not in sys.stdlib_module_names and m != "igorlm"}
             assert not outside, (name, outside)
-    import pwd                              # HOME is a temp dir here: the real one has uv's
-    real_home = pwd.getpwuid(os.getuid()).pw_dir     # interpreters (read-only use)
+    # HOME is a temp dir here: the real one has uv's interpreters (read-only use). "~name"
+    # is the account's own home whatever HOME says; where uv keeps none, nothing is found.
+    real_home = os.path.expanduser("~" + getpass.getuser())
     olds = glob.glob(os.path.join(real_home, ".local/share/uv/python/cpython-3.1[12]*/bin/"
                                   "python3.1[12]"))
     for py in olds:
@@ -524,10 +534,12 @@ def t25_new_modules_are_311_stdlib_only_and_none_imports_gtk():
 
 def t28_igorlmctl_lists_and_runs_performance():
     reset()
-    h = subprocess.run([CTL, "--help"], capture_output=True, text=True, timeout=60)
+    # through this system's launcher of the command (tests/ctl_fixture.py)
+    h = subprocess.run(ctl_fixture.argv(ROOT, "--help"), capture_output=True, text=True,
+                       encoding="utf-8", timeout=60)
     assert "igorlmctl performance" in h.stdout, h.stdout
-    r = subprocess.run([CTL, "performance", "--json"], capture_output=True, text=True,
-                       timeout=300, env=dict(os.environ))
+    r = subprocess.run(ctl_fixture.argv(ROOT, "performance", "--json"), capture_output=True,
+                       text=True, encoding="utf-8", timeout=300, env=dict(os.environ))
     assert r.returncode == 0, r.stderr[-2000:]
     assert set(SECTIONS) <= set(json.loads(r.stdout)), r.stdout[:200]
 
@@ -547,17 +559,19 @@ def it03_headless_with_one_engine():
     write(ENV["IGORLM_LEDGER"], "".join(json.dumps(r) + "\n" for r in rows))
     empty_bin = os.path.join(SAFE, "empty-bin")
     os.makedirs(empty_bin, exist_ok=True)
-    env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
-    env["PATH"] = empty_bin
-    r = subprocess.run([sys.executable, PERF], capture_output=True, text=True, timeout=300,
-                       env=env)
+    # No variable of the desktop rule, no opener program on PATH, and IGORLM_NO_OPEN=1: on
+    # Windows this test process is on the desktop, and nothing here may reach a real browser.
+    env = desktop_stage.closed(extra={"PATH": empty_bin})
+    r = subprocess.run([sys.executable, PERF], capture_output=True, text=True,
+                       encoding="utf-8", timeout=300, env=env)
     assert r.returncode == 0 and "One engine configured — nothing overflows" in r.stdout, \
         (r.returncode, r.stderr[-2000:])
     path = os.path.join(SAFE, "out", "headless.html")
     r = subprocess.run([sys.executable, PERF, "--html", path], capture_output=True, text=True,
-                       timeout=300, env=env)
+                       encoding="utf-8", timeout=300, env=env)
+    assert "not opened: IGORLM_NO_OPEN is set" in r.stderr, r.stderr[-2000:]
     assert r.returncode == 0 and os.path.isfile(path), r.stderr[-2000:]
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         assert "One engine configured — nothing overflows" in f.read()
 
 

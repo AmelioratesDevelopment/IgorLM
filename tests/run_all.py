@@ -20,6 +20,21 @@ given; then the run ends "PASSED, N SKIPPED" with exit 0. Configuration errors e
 
 Every suite sees IGORLM_MODELS_FILE pointed at a file that never exists
 (feature_lmstudio_multi_engine FR-2, T-39), so no suite reads the user's own selection.
+
+Windows. IgorLM is one code base for Linux and Windows, and this runner is what holds it to
+that: on both systems every suite must pass, so a suite written for a new feature fails the
+run on a system where the feature does not work yet. There is no list of exceptions (while
+Windows support was being built there was one, tests/windows_pending.txt; it was emptied on
+2026-12-21 and removed with the code that read it). Suites run in Python's UTF-8 mode on
+Windows, as every IgorLM launcher there runs Python.
+
+Retry. A suite that fails is run once more (unless --no-retry). If the second run passes, the
+suite counts as passed, and the run says so three times, so that nobody takes it for fine: a
+"PASSED ON RETRY" line where it happened, a line in the summary, and its name in the final
+line ("ALL SUITES PASSED, 1 PASSED ON RETRY (test_x)"). On GitHub Actions it is a warning
+annotation holding the first run's failing cases. Timing budgets fail now and then on a busy
+or a hosted machine; a suite that passes on retry again and again has a real fault and is to
+be fixed, not ignored. A suite that fails both runs fails the run as before.
 """
 import argparse
 import os
@@ -39,7 +54,7 @@ VENV_SUITES = frozenset({
     "test_capacity_footer", "test_daemon_selection", "test_daemon_budget",
     "test_settings_api", "test_settings_tabs", "test_catalog_api",
     "test_setup_api", "test_setup_cli", "test_setup_actions", "test_bind_refusal",
-    "test_clew_build", "test_settings_client", "test_settings_tui_pty",
+    "test_clew_build", "test_settings_client",
     "test_launch_execute", "test_dashboard_api", "test_dashboard_restart",
     "test_dashboard_autostart", "test_dashboard_power", "test_performance_data",
     "test_history_scan_daemon", "test_history_scan_api", "test_vision_cpu_engine",
@@ -53,7 +68,7 @@ VENV_SUITES = frozenset({
     "test_release_check", "test_release_update",
     "test_update_result", "test_install_release", "test_release_migrate",
     "test_igorlmctl_release", "test_release_dashboard",
-    "test_keeper_lease", "test_favicon",
+    "test_keeper_lease", "test_favicon", "test_cli_streams", "test_selfcheck",
 })
 PROBE = "import mcp, uvicorn"      # the same probe install.sh uses
 PROBE_TIMEOUT = 60
@@ -63,6 +78,12 @@ VENV_ENV = "IGORLM_VENV"
 EXIT_PASSED, EXIT_FAILED, EXIT_INCOMPLETE = 0, 1, 2
 HOW_TO_GET_A_VENV = (f"set {VENV_ENV}=<venv dir>, or build one: "
                      "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt")
+ACTIONS_ENV = "GITHUB_ACTIONS"           # "true" on a GitHub Actions machine
+ANNOTATION_LINES = 6                     # failing cases named per suite in an annotation
+# The longest line shown whole. A failure that happens only on a hosted machine is read from
+# its annotation alone (the log needs a signed-in reader), and an assertion's message, with
+# its paths, did not fit in 320 characters.
+ANNOTATION_WIDTH = 1600
 
 
 class VenvError(Exception):
@@ -169,17 +190,68 @@ def resolve_venv(env, root: Path, main_root: Path | None, system: str,
     return _main_checkout_venv(root, main_root, system, check)
 
 
+def failing_cases(lines: list[str]) -> list[str]:
+    """One entry per failing case in a suite's output: its FAIL or ERROR line, and when the
+    case's message runs over several lines (an assertion that shows a whole usage text) also
+    the message's last line, which is usually the fact."""
+    blocks: list[list[str]] = []
+    current: list[str] | None = None
+    for ln in lines:
+        if ln.startswith(("FAIL", "ERROR")):
+            current = [ln]
+            blocks.append(current)
+        elif ln.startswith("PASS") or ln.endswith(" passed"):
+            current = None
+        elif current is not None and ln:
+            current.append(ln)
+    return [b[0] if len(b) == 1 else f"{b[0]} [...] {b[-1]}" for b in blocks]
+
+
+def annotation(suite: str, output: str, code: int, retried: bool = False) -> str:
+    """The GitHub Actions annotation for a failed suite: its first failing cases (the lines
+    starting FAIL or ERROR), else the end of its output. An error, or with `retried` (the
+    suite then passed on its second run) a warning. A run's log needs a signed-in reader; its
+    annotations do not, so this is how a failure is read from outside."""
+    lines = [ln.strip() for ln in output.splitlines()]
+    cases = failing_cases(lines)
+    shown = cases[:ANNOTATION_LINES] if cases else [ln for ln in lines if ln][-ANNOTATION_LINES:]
+    text = "\n".join(ln if len(ln) <= ANNOTATION_WIDTH
+                     else f"{ln[:ANNOTATION_WIDTH // 2 - 10]} ... {ln[-ANNOTATION_WIDTH // 2:]}"
+                     for ln in shown) or f"exit {code}, no output"
+    escaped = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    if retried:
+        return f"::warning title={suite} passed on retry (first run: exit {code})::{escaped}"
+    return f"::error title={suite} failed (exit {code})::{escaped}"
+
+
+def run_one(python: str, suite: Path, env: dict[str, str]) -> tuple[int, str | None]:
+    """Run one suite: (its exit code, its output or None). On GitHub Actions its output is
+    also read, so that a failure can be annotated; everywhere else the suite writes straight
+    through and there is no output to return."""
+    if env.get(ACTIONS_ENV) != "true":
+        return subprocess.run([python, str(suite)], env=env).returncode, None
+    p = subprocess.run([python, str(suite)], env=env, stdout=subprocess.PIPE,
+                       stderr=subprocess.STDOUT)
+    output = p.stdout.decode("utf-8", "replace")
+    sys.stdout.write(output)
+    return p.returncode, output
+
+
 class Tally(NamedTuple):
-    """How a run went: how many suites ran, which failed, which venv suites could not run."""
+    """How a run went: how many suites ran, which failed, which venv suites could not run,
+    and which passed only on their second run."""
     ran: int
     failed: list[str]
     not_run: list[str]
+    retried: tuple[str, ...] = ()
 
 
 def run_suites(suites: list[Path], venv: Venv | None, env: dict[str, str],
-               skip_word: str) -> Tally:
-    """Run each suite on its interpreter; a venv suite with no venv is listed, not run."""
-    ran, failed, not_run = 0, [], []
+               skip_word: str, retry: bool = True) -> Tally:
+    """Run each suite on its interpreter; a venv suite with no venv is listed, not run. With
+    `retry` a suite that fails is run once more (module docstring, "Retry")."""
+    ran, failed, not_run, retried = 0, [], [], []
+    annotate = env.get(ACTIONS_ENV) == "true"
     for suite in suites:
         name = suite.stem
         python = sys.executable
@@ -191,15 +263,32 @@ def run_suites(suites: list[Path], venv: Venv | None, env: dict[str, str],
             python = str(venv.python)
         print(f"── {name} ({python})")
         ran += 1
-        if subprocess.run([python, str(suite)], env=env).returncode != 0:
+        code, output = run_one(python, suite, env)
+        if code != 0 and retry:
+            print(f"── {name} FAILED (exit {code}): running it once more")
+            first_code, first_output = code, output
+            code, output = run_one(python, suite, env)
+            if code == 0:
+                retried.append(name)
+                print(f"── {name} PASSED ON RETRY: it failed once and passed once. That is an "
+                      "unreliable suite, not a passing one: find out why.")
+                if annotate:
+                    print(annotation(name, first_output or "", first_code, retried=True))
+        if code != 0:
             failed.append(name)
-    return Tally(ran, failed, not_run)
+            if annotate:
+                print(annotation(name, output or "", code))
+    return Tally(ran, failed, not_run, tuple(retried))
 
 
 def verdict(tally: Tally, allow_skip: bool) -> int:
     """Print the counts and the final line, and return the exit code (module docstring)."""
     n = len(tally.not_run)
     print(f"suites: {tally.ran} ran, {len(tally.failed)} failed, {n} not run")
+    again = ""
+    if tally.retried:
+        again = f", {len(tally.retried)} PASSED ON RETRY ({', '.join(tally.retried)})"
+        print(f"PASSED ON RETRY: {', '.join(tally.retried)} (each failed once, then passed)")
     if tally.failed:
         print(f"FAILED: {', '.join(tally.failed)}")
         if n:
@@ -207,10 +296,10 @@ def verdict(tally: Tally, allow_skip: bool) -> int:
         print("SUITE FAILURES — see above")
         return EXIT_FAILED
     if not n:
-        print("ALL SUITES PASSED")
+        print("ALL SUITES PASSED" + again)
         return EXIT_PASSED
     if allow_skip:
-        print(f"PASSED, {n} SKIPPED (venv suites; no venv found — {HOW_TO_GET_A_VENV})")
+        print(f"PASSED, {n} SKIPPED (venv suites; no venv found — {HOW_TO_GET_A_VENV}){again}")
         return EXIT_PASSED
     print(f"NOT RUN: {n} venv suites (no venv found — {HOW_TO_GET_A_VENV}) — RESULT: INCOMPLETE")
     return EXIT_INCOMPLETE
@@ -221,13 +310,18 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Run every IgorLM test suite.")
     parser.add_argument("--allow-skip", action="store_true",
                         help="exit 0 even when venv suites could not run (never in CI)")
+    parser.add_argument("--no-retry", action="store_true",
+                        help="a suite that fails is not run a second time")
     args = parser.parse_args(argv)
-    sys.stdout.reconfigure(line_buffering=True)    # our lines interleave with the suites'
+    # Our lines interleave with the suites'. UTF-8 whatever the console's code page is: the
+    # header lines hold box-drawing characters, which a Windows pipe's default cannot encode.
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     allow_skip = args.allow_skip or os.environ.get(ALLOW_SKIP_ENV) == "1"
     root = Path(__file__).resolve().parent.parent
     suites = sorted((root / "tests").glob("test_*.py"))
+    system = platform.system().lower()
     try:
-        venv = resolve_venv(os.environ, root, main_worktree(root), platform.system().lower())
+        venv = resolve_venv(os.environ, root, main_worktree(root), system)
     except VenvError as e:
         print(f"run-tests: {e}", file=sys.stderr)
         print("RESULT: NOT RUN (venv configuration error)")
@@ -239,7 +333,14 @@ def main(argv: list[str]) -> int:
     with tempfile.TemporaryDirectory() as models_dir:
         env = dict(os.environ,
                    IGORLM_MODELS_FILE=os.path.join(models_dir, "absent", "models.json"))
-        tally = run_suites(suites, venv, env, "SKIPPED" if allow_skip else "NOT RUN")
+        if system == "windows":
+            env.setdefault("PYTHONUTF8", "1")
+        # No suite may open anything on the desktop of whoever runs the tests (a browser page
+        # on Windows really opens their browser). A test that must observe an open clears
+        # this for its own child and uses a stand-in opener.
+        env["IGORLM_NO_OPEN"] = "1"
+        tally = run_suites(suites, venv, env, "SKIPPED" if allow_skip else "NOT RUN",
+                           retry=not args.no_retry)
     return verdict(tally, allow_skip)
 
 

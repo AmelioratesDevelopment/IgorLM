@@ -59,6 +59,8 @@ from igorlm import briefing_log
 from igorlm import service_control
 from igorlm import statefile
 from igorlm import update_result as ur
+from igorlm.hostos import files as hostfiles
+from igorlm.hostos import launchers as hostlaunchers
 
 IDLE, RUNNING, DONE, REFUSED, FAILED = "idle", "running", "done", "refused", "failed"
 FINAL_STATES = frozenset({DONE, REFUSED, FAILED})
@@ -102,8 +104,12 @@ def valid_unit(unit: Any) -> bool:
 
 
 def command(repo: str, stash: bool) -> list[str]:
-    """<repo>/bin/igorlmctl update [--stash]: a git checkout's update."""
-    return [os.path.join(repo, "bin", "igorlmctl"), "update", *(["--stash"] if stash else [])]
+    """<repo>/bin/igorlmctl update [--stash]: a git checkout's update, through the checkout's
+    own launcher of the control command on this system (bin/igorlmctl, or bin\\igorlmctl.cmd
+    where no file starts by its `#!` line: igorlm.hostos.launchers.command). Both start
+    igorlm/ctl.py, the one implementation of `update`."""
+    launcher = os.path.join(repo, "bin", hostlaunchers.command("igorlmctl"))
+    return [launcher, "update", *(["--stash"] if stash else [])]
 
 
 def release_command(app_root: str, action: str, restore_state: bool = False) -> list[str]:
@@ -340,8 +346,7 @@ def log_path(state_dir: str | None = None) -> str:
 def read_record(state_dir: str | None = None) -> dict | None:
     """The record, or None when it is absent, unreadable or not a JSON object."""
     try:
-        with open(record_path(state_dir), encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(record_path(state_dir)).decode("utf-8"))
     except (OSError, ValueError):
         return None
     return doc if isinstance(doc, dict) else None
@@ -353,7 +358,10 @@ def write_record(state_dir: str | None, record: Mapping) -> None:
 
 
 def read_log(state_dir: str | None = None) -> str:
-    """The log's last LOG_READ_BYTES (from a line start), or "" when there is none."""
+    """The log's last LOG_READ_BYTES (from a line start), or "" when there is none. Every line
+    ends with "\n" in the text returned, however the file ends them: a program whose output
+    goes to a file ends its lines "\r\n" on Windows, and the outcome is read from whole lines
+    (update_result's patterns end at the line's end)."""
     try:
         with open(log_path(state_dir), "rb") as f:
             size = f.seek(0, os.SEEK_END)
@@ -363,7 +371,7 @@ def read_log(state_dir: str | None = None) -> str:
         return ""
     if len(data) == LOG_READ_BYTES and size > LOG_READ_BYTES:
         data = data[data.find(b"\n") + 1:] if b"\n" in data else b""
-    return data.decode("utf-8", errors="replace")
+    return data.decode("utf-8", errors="replace").replace("\r\n", "\n")
 
 
 def _start_log(state_dir: str | None, unit: str, argv: list[str], now: float) -> None:

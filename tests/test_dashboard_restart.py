@@ -25,9 +25,22 @@ route, the guard and service_control are the real code. Why a fake: the real cal
 the live user unit, which the hard rules forbid in tests. The test checks that PATH resolves
 `systemctl` to the fake before any daemon starts.
 
+On Windows the units are real and there is no stand-in (tests/unit_fixture.py): the daemon is
+the main process of a real supervisor under a unit name of this suite's own, and the balancer's
+unit runs a stand-in that only sleeps. The same rules, read from what really happened:
+
+  * T-23 / EC-10 (t23w): a daemon run by hand, while the daemon unit's main process is another
+    program, answers 409 with service_control's reason; the unit's supervisor is asked nothing
+    and its main process is the one it was;
+  * TM-1, IT-4 / EC-13, RT-5 (tm1w): 202 {"boot_id"} while the daemon still runs and before its
+    supervisor has been asked anything; a second POST is 409; the supervisor is then asked for
+    exactly one restart and the balancer's for nothing; the SUPERVISOR starts the next daemon
+    (a new pid, the unit's MainPID, a new boot_id), and the old page's token is refused.
+
 HERMETIC: balancer_stage.stage() points HOME and the config files into a throwaway directory;
 LM Studio, the balancer and the vision port are closed ports; no `lms` exists; the daemon runs
-on a free non-live port; the unit names are staged ones only the fake answers for.
+on a free non-live port; the unit names are staged ones only the fake answers for (on Windows:
+`IgorLM-test-...` names in a throwaway service directory, deleted at the end).
 
 Run: .venv/bin/python tests/test_dashboard_restart.py (from the repo root)
 """
@@ -47,12 +60,17 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "tests"))
 import balancer_stage as st  # noqa: E402
+import bench_fixture as fx  # noqa: E402
 
 FILES = st.stage("igorlm-dash-restart-")
 FILES.write_toml(st.toml_engine("local", st.closed_url(), "test-local-model"))
 _NOWHERE = os.path.join(tempfile.gettempdir(), "no-such-dir-igorlm-dash-restart")
-DAEMON_UNIT = "igorlm-test-tm1.service"
-BALANCER_UNIT = "igorlm-test-tm1-balancer.service"
+import unit_fixture as uf  # noqa: E402  (after stage(): the units are made in the staged home)
+from igorlm.hostos import procs as hostprocs  # noqa: E402
+
+UNITS = uf.Units("tm1") if uf.TASKS else None      # Windows: real units of this suite's own
+DAEMON_UNIT = UNITS.daemon_unit if UNITS else "igorlm-test-tm1.service"
+BALANCER_UNIT = UNITS.balancer_unit if UNITS else "igorlm-test-tm1-balancer.service"
 START_WAIT_S = 60
 EXIT_WAIT_S = 15
 
@@ -183,27 +201,36 @@ def home():
     return json.loads(body)
 
 
-def start_daemon():
-    """The real igorlm/server.py daemon in its own process, answering; the Popen."""
-    log = open(os.path.join(FAKE_DIR, "daemon.log"), "ab")
-    p = subprocess.Popen([sys.executable, os.path.join(ROOT, "igorlm", "server.py"),
-                          "--transport", "http", "--host", "127.0.0.1", "--port", str(PORT)],
-                         stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                         start_new_session=True, cwd=os.environ["HOME"])
-    log.close()
-    _procs.append(p)
-    with open(DAEMON_PID_FILE, "w") as f:
-        f.write(str(p.pid))
+def answering(alive=lambda: True, why=""):
+    """Wait until the staged daemon answers Home; AssertionError when it does not within
+    START_WAIT_S, or as soon as `alive()` says its process is gone."""
     deadline = time.monotonic() + START_WAIT_S
     while time.monotonic() < deadline:
-        assert p.poll() is None, f"the staged daemon exited ({p.returncode}): see {FAKE_DIR}"
+        assert alive(), f"the staged daemon exited: {why}"
         try:
             if request("GET", "/settings/api/home")[0] == 200:
-                return p
+                return
         except OSError:
             pass
         time.sleep(0.2)
     raise AssertionError(f"the staged daemon did not answer within {START_WAIT_S} s")
+
+
+def start_daemon():
+    """The real igorlm/server.py daemon in its own process (a run by hand: no service
+    manager started it), answering; the Popen."""
+    log = open(os.path.join(FAKE_DIR, "daemon.log"), "ab")
+    p = hostprocs.start_tree([sys.executable, os.path.join(ROOT, "igorlm", "server.py"),
+                              "--transport", "http", "--host", "127.0.0.1",
+                              "--port", str(PORT)],
+                             stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                             cwd=os.environ["HOME"])
+    log.close()
+    _procs.append(p)
+    with open(DAEMON_PID_FILE, "w") as f:
+        f.write(str(p.pid))
+    answering(lambda: p.poll() is None, f"exit code {p.returncode}: see {FAKE_DIR}")
+    return p
 
 
 def stop_all():
@@ -214,6 +241,9 @@ def stop_all():
                 p.wait(EXIT_WAIT_S)
             except subprocess.TimeoutExpired:
                 p.kill()
+        hostprocs.stop_tree(p)            # what it started too (Windows: the venv's child)
+    if UNITS:
+        UNITS.close()
 
 
 def daemon():
@@ -222,8 +252,19 @@ def daemon():
     return live[-1] if live else start_daemon()
 
 
+def needs_systemd():
+    if not uf.SYSTEMD:
+        raise fx.Skip(uf.NOT_SYSTEMD)
+
+
+def needs_tasks():
+    if not uf.TASKS:
+        raise fx.Skip(uf.NOT_HERE)
+
+
 # ---- T-23 / EC-10 --------------------------------------------------------------------------
 def t23_an_unmanaged_daemon_answers_409_and_nothing_restarts():
+    needs_systemd()
     install_fake()
     p = daemon()
     set_mainpid(p.pid + 100000)                 # systemd's MainPID is some other process
@@ -241,6 +282,7 @@ def t23_an_unmanaged_daemon_answers_409_and_nothing_restarts():
 
 # ---- TM-1 then IT-4 / EC-13 ------------------------------------------------------------------
 def tm1_202_first_then_one_queued_restart_then_a_new_daemon():
+    needs_systemd()
     install_fake()
     p = daemon()
     set_mainpid(p.pid)
@@ -268,8 +310,70 @@ def tm1_202_first_then_one_queued_restart_then_a_new_daemon():
     assert status == 403 and "Settings token" in json.loads(body)["error"], (status, body)
 
 
+# ---- the same rules on real units (Windows) ----------------------------------------------------
+def t23w_a_daemon_the_unit_did_not_start_answers_409_and_nothing_restarts():
+    needs_tasks()
+    other = UNITS.sleeper(DAEMON_UNIT)          # the unit's MainPID is some other process
+    p = start_daemon()                          # ... and this daemon was run by hand
+    try:
+        status, body = request("POST", "/settings/api/restart", tok=token(), body=b"{}")
+        assert status == 409, (status, body[:300])
+        why = json.loads(body)["error"]
+        assert DAEMON_UNIT in why and "not started by" in why, why
+        assert f"pid {home()['daemon']['pid']}" in why, (why, home()["daemon"])
+        doc = home()
+        assert doc["daemon"]["managed"] is False and doc["daemon"]["managed_reason"] == why, doc
+        assert doc["restart"] == {"pending": False, "error": None}, doc["restart"]
+        time.sleep(1.0)                         # a queued restart would have run by now
+        assert UNITS.asked(DAEMON_UNIT) == [], UNITS.notes(DAEMON_UNIT)
+        assert len(UNITS.started(DAEMON_UNIT)) == 1 and UNITS.main_pid(DAEMON_UNIT) == other, \
+            (UNITS.notes(DAEMON_UNIT), other)
+        assert p.poll() is None, "the daemon still runs"
+    finally:
+        hostprocs.stop_tree(p)
+        UNITS.stop(DAEMON_UNIT)
+
+
+def tm1w_202_first_then_one_queued_restart_then_the_supervisor_starts_a_new_daemon():
+    needs_tasks()
+    balancer = UNITS.sleeper(BALANCER_UNIT)
+    first = UNITS.daemon(PORT)
+    try:
+        answering(lambda: UNITS.active(DAEMON_UNIT), UNITS.log(DAEMON_UNIT))
+        tok, old = token(), home()
+        assert old["daemon"]["managed"] is True and old["daemon"]["managed_reason"] is None, old
+        assert old["daemon"]["pid"] == first, (old["daemon"], first)
+        status, body = request("POST", "/settings/api/restart", tok=tok, body=b"{}")
+        asked_at_the_202 = UNITS.asked(DAEMON_UNIT)
+        assert status == 202, (status, body[:300])
+        assert json.loads(body) == {"boot_id": old["boot_id"]}, body
+        assert hostprocs.alive(first), "the 202 arrived while the daemon still ran"
+        assert asked_at_the_202 == [], \
+            f"the restart is asked for after the 202 reached us: {UNITS.notes(DAEMON_UNIT)}"
+        status, body = request("POST", "/settings/api/restart", tok=tok, body=b"{}")
+        assert status == 409 and "already" in json.loads(body)["error"], (status, body[:300])
+        assert home()["restart"]["pending"] is True
+        assert UNITS.gone(first, seconds=EXIT_WAIT_S), "the supervisor's restart ends it"
+        answering(lambda: UNITS.stage.state(DAEMON_UNIT).live, UNITS.log(DAEMON_UNIT))
+        assert UNITS.asked(DAEMON_UNIT) == ["restart"], UNITS.notes(DAEMON_UNIT)
+        assert UNITS.asked(BALANCER_UNIT) == [], "RT-5: a restart leaves the balancer alone"
+        assert len(UNITS.started(BALANCER_UNIT)) == 1 and \
+            UNITS.main_pid(BALANCER_UNIT) == balancer, UNITS.notes(BALANCER_UNIT)
+        new, second = home(), UNITS.main_pid(DAEMON_UNIT)
+        assert second and second != first, (first, second)
+        assert new["boot_id"] != old["boot_id"] and new["daemon"]["pid"] == second, new
+        assert new["daemon"]["managed"] is True, new["daemon"]
+        status, body = request("POST", "/settings/api/footer", tok=tok,
+                               body=b'{"mode": "auto"}')
+        assert status == 403 and "Settings token" in json.loads(body)["error"], (status, body)
+    finally:
+        UNITS.stop()
+
+
 TESTS = [t23_an_unmanaged_daemon_answers_409_and_nothing_restarts,
-         tm1_202_first_then_one_queued_restart_then_a_new_daemon]
+         tm1_202_first_then_one_queued_restart_then_a_new_daemon,
+         t23w_a_daemon_the_unit_did_not_start_answers_409_and_nothing_restarts,
+         tm1w_202_first_then_one_queued_restart_then_the_supervisor_starts_a_new_daemon]
 
 if __name__ == "__main__":
-    st.run(TESTS, cleanup=(stop_all,))
+    fx.run(TESTS, cleanup=(stop_all,))

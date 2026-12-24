@@ -9,6 +9,9 @@ This page explains how IgorLM decides who owns LM Studio, what it never does on 
 machine, how to describe the owner in `backends.toml`, how to hand model keeping over to
 IgorLM safely, and the keeper lease contract for a watchdog that keeps running beside it.
 
+The page is written for Linux, where the owner is usually a systemd unit. Windows has no
+systemd: [On Windows](#on-windows) says what is the same there and what is not.
+
 ## The three roles
 
 IgorLM gives each machine one LM Studio role. `igorlmctl doctor` shows it on the
@@ -365,7 +368,7 @@ daemon writes one `released` lease at start.
 | `window_until` | number or null | The end of the maintenance window open now. |
 | `claimed_at` | number or null | When the current claiming period began (state `claiming`); null in every other state. |
 | `verdict`, `rule`, `unit`, `tick` | str, str, str, number (or null) | The keeper's last check: its verdict, the rule that decided it, the conflicting unit it stood down for, and when. |
-| `keeper_pid`, `keeper_started`, `keeper_start_ticks`, `first_by` | int, number, int, number (or null) | The keeper process and its start: pid, start time, start time in clock ticks since boot, and when its first check is due. |
+| `keeper_pid`, `keeper_started`, `keeper_start_ticks`, `first_by` | int, number, int, number (or null) | The keeper process and its start: pid, start time, start time as the system counts a process's start (clock ticks since boot on Linux; 100 ns units since 1601 on Windows), and when its first check is due. |
 | `error`, `error_at` | str, number (or null) | The last failed check's text and time. |
 
 The first nine fields (`schema` to `models`) are required. A watchdog must ignore fields it does
@@ -533,6 +536,54 @@ inside a window, and W6's alert reports it meanwhile.
 | The lease cannot be written | `MISSING` or `STALE` | its own logic | does not act beside the partner; doctor warns |
 
 IgorLM shows the lease and ack state in doctor, on the Home tab and in the setup check (S18).
+
+## On Windows
+
+IgorLM runs on Windows too, and a shared LM Studio works there with one owner value:
+
+```toml
+[lmstudio]
+owner = "external"          # another program starts LM Studio here
+keeper = "auto"
+external_hold_files = ['C:\ProgramData\model-watchdog\hold']
+protected_identifiers = ["my-embed-model"]
+```
+
+With it the role is `shared`, and everything on this page that does not need a unit works as
+it does on Linux: IgorLM never starts, quits or signals LM Studio, the model keeper keeps the
+chat model loaded, holds and the maintenance window work, and protected models stay loaded.
+
+What is different:
+
+- **No unit names.** `"system:<unit>"` and `"user:<unit>"` name systemd units, and Windows has
+  none. A table that names one (in `owner`, `conflicting_units` or `[lmstudio.lease]`) is
+  refused like any invalid table: IgorLM treats LM Studio as owned by another program, keeps
+  the keeper off, and doctor, `igorlmctl lmstudio role` and setup's S17 say which key to
+  change. Write `owner = "external"` instead. So on Windows IgorLM cannot read an owner's
+  state, never starts an owner, cannot stand down for another keeper (`conflicting_units`),
+  and has no keeper lease: all four need a unit. If another program also keeps models loaded
+  on a Windows machine, give it a hold file and list it in `external_hold_files`.
+- **Detection.** Windows has no cgroups. IgorLM detects a foreign owner there when LM Studio's
+  process runs in the session Windows keeps for services (session 0: Windows services, and
+  scheduled tasks that run whether or not anyone is logged on) while IgorLM runs in yours. It
+  then shows `detected external` and the role is `shared`. An LM Studio that another program
+  starts inside your own desktop session cannot be told from one you started yourself, so
+  there the table is the only way to say it.
+- **Paths.** Absolute paths need a drive (`C:\...` or `C:/...`). In TOML, write a Windows
+  path in single quotes, or double its backslashes.
+
+The keeper lease code itself is the same on both systems, and a lease or ack file is read
+with the same care on Windows (see the table), but with no unit to name as a partner the
+`[lmstudio.lease]` table cannot be configured there yet.
+
+| The lease files' rule | Linux | Windows |
+|---|---|---|
+| Never read through a link | `O_NOFOLLOW` | The path is opened as itself; a reparse point (symbolic link, junction) is refused. |
+| A file that would block is refused | A FIFO opens at once and is not a regular file. | A pipe or a device opens at once and is not a regular file. |
+| Whose file it may be | root or IgorLM's user | The Administrators group, SYSTEM, TrustedInstaller, or IgorLM's user. A file you create from an elevated prompt (or as an administrator with UAC off) belongs to the Administrators group, not to you: it passes too, so IgorLM reads its own lease whether or not it runs elevated. |
+| At most 4096 bytes | yes | yes |
+| Who may write the lease | `igorlm/` is 0755 inside the user's 0700 runtime directory; the file is 0644. | No mode bits, and IgorLM sets no access rule. The directory and the file get the access list of the directory above and their creator as owner: under your profile that is you, SYSTEM and administrators. |
+| Default place | `$XDG_RUNTIME_DIR/igorlm/` (in memory: gone after a reboot) | `%USERPROFILE%\.local\state\igorlm\` (on disk: after a reboot the old lease is still there, expired) |
 
 ## A loopback address for a bridge-bound LM Studio
 

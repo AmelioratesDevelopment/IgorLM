@@ -110,6 +110,9 @@ from igorlm import settings_client  # noqa: E402
 from igorlm import tier_approval  # noqa: E402
 from igorlm import tier_report  # noqa: E402
 from igorlm import vram_tiers  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
+from igorlm.hostos import terminal as hostterminal  # noqa: E402
+from igorlm.release import tree as release_tree  # noqa: E402
 
 VERBS = ("run", "score", "report", "list", "compare", "regrade", "corpus", "judge", "session",
          "approval", "pass-record", "tiers")
@@ -317,7 +320,11 @@ def _corpus_info(corpus: Any) -> dict:
 
 # ---- run ------------------------------------------------------------------------------------
 def _worker_python() -> str:
-    venv = os.path.join(REPO, ".venv", "bin", "python")
+    """The interpreter the bench worker and the staged daemon run under: this checkout's venv
+    (the worker imports the daemon, which needs its packages), found by the release client's
+    one rule for where a venv keeps its interpreter (bin/python on Linux,
+    Scripts\\python.exe on Windows); this interpreter where there is no venv."""
+    venv = release_tree.venv_python(REPO)
     return venv if os.access(venv, os.X_OK) else sys.executable
 
 
@@ -437,15 +444,19 @@ def _sampler(footprint: bench_probe.FootprintReader) -> bench_probe.Sampler:
 
 @contextlib.contextmanager
 def _interruptible():
-    """SIGTERM and SIGHUP (a closed terminal) raise KeyboardInterrupt for the block, so the
-    stage's teardown runs and no balancer or vision engine is left behind (M1). After the
-    first one, both are ignored until the block ends, so a second signal cannot cut the
-    teardown short (N1)."""
+    """The system's stop signals (hostprocs.stop_signals: SIGTERM and SIGHUP, a closed
+    terminal, on Linux; SIGTERM and Ctrl-Break on Windows) raise KeyboardInterrupt for the
+    block, so the stage's teardown runs and no balancer or vision engine is left behind (M1).
+    After the first one, all are ignored until the block ends, so a second signal cannot cut
+    the teardown short (N1). A Windows console that is closed sends no signal a program can
+    catch: there only the next run's sweep of stale stages cleans up after it."""
+    signals = hostprocs.stop_signals()
+
     def stop(_signum, _frame):
-        for sig in (signal.SIGTERM, signal.SIGHUP):
+        for sig in signals:
             signal.signal(sig, signal.SIG_IGN)
         raise KeyboardInterrupt
-    saved = {sig: signal.signal(sig, stop) for sig in (signal.SIGTERM, signal.SIGHUP)}
+    saved = {sig: signal.signal(sig, stop) for sig in signals}
     try:
         yield
     finally:
@@ -593,7 +604,7 @@ def _confirm_swap(args: argparse.Namespace) -> None:
     """--yes, or a yes at the terminal; refuses otherwise (nothing was asked of the daemon)."""
     if args.yes:
         return
-    if not sys.stdin.isatty():
+    if not hostterminal.interactive(sys.stdin):
         raise Refused(f"--profile swaps the chat model: add --yes to go ahead without a "
                       f"question")
     if input("Go ahead? [y/N] ").strip().lower() not in ("y", "yes"):
@@ -1128,4 +1139,5 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    hostterminal.utf8_streams()
     sys.exit(main())

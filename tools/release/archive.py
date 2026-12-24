@@ -79,9 +79,14 @@ def _never_shipped(path: str) -> bool:
 
 
 def read_tree(repo: str, rev: str) -> dict[str, TreeFile]:
-    """Every tracked file at `rev` (path -> TreeFile), read through `git archive`."""
+    """Every tracked file at `rev` (path -> TreeFile), read through `git archive`: each file's
+    bytes as committed. `git archive` rewrites line ends as a checkout would, so the
+    maintainer's own core.autocrlf (true is Git for Windows' usual setting) is switched off
+    for this call: without that, the same tag built on such a machine ships "\r\n" in every
+    text file no .gitattributes line pins, and a `#!` script with "\r\n" does not start."""
     try:
-        out = subprocess.run(["git", "-C", repo, "archive", "--format=tar", rev],
+        out = subprocess.run(["git", "-C", repo, "-c", "core.autocrlf=false", "archive",
+                              "--format=tar", rev],
                              capture_output=True, check=True, timeout=GIT_TIMEOUT_S).stdout
     except subprocess.CalledProcessError as e:
         reason = e.stderr.decode(errors="replace").strip()

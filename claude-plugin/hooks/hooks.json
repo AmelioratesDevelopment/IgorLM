@@ -6,11 +6,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py",
-              "read"
-            ],
+            "command": "py=python3; [ \"$OS\" = Windows_NT ] && py=python; \"$py\" \"${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py\" read",
+            "onFailure": "continue",
             "timeout": 10,
             "statusMessage": "igorlm read gate"
           }
@@ -21,13 +18,22 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py",
-              "bash"
-            ],
+            "command": "py=python3; [ \"$OS\" = Windows_NT ] && py=python; \"$py\" \"${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py\" bash",
+            "onFailure": "continue",
             "timeout": 10,
             "statusMessage": "igorlm bash gate"
+          }
+        ]
+      },
+      {
+        "matcher": "PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "py=python3; [ \"$OS\" = Windows_NT ] && py=python; \"$py\" \"${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py\" powershell",
+            "onFailure": "continue",
+            "timeout": 10,
+            "statusMessage": "igorlm powershell gate"
           }
         ]
       },
@@ -36,11 +42,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py",
-              "clew"
-            ],
+            "command": "py=python3; [ \"$OS\" = Windows_NT ] && py=python; \"$py\" \"${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py\" clew",
+            "onFailure": "continue",
             "timeout": 10,
             "statusMessage": "igorlm clew gate"
           }
@@ -52,11 +55,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py",
-              "subagent"
-            ],
+            "command": "py=python3; [ \"$OS\" = Windows_NT ] && py=python; \"$py\" \"${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py\" subagent",
+            "onFailure": "continue",
             "timeout": 5,
             "statusMessage": "igorlm subagent briefing"
           }
@@ -69,11 +69,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3",
-            "args": [
-              "${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py",
-              "session-start"
-            ],
+            "command": "py=python3; [ \"$OS\" = Windows_NT ] && py=python; \"$py\" \"${CLAUDE_PLUGIN_ROOT}/scripts/igorlm_hook.py\" session-start",
+            "onFailure": "continue",
             "timeout": 5,
             "statusMessage": "igorlm doctrine"
           }

@@ -30,6 +30,8 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from igorlm import ledger_stats as ls  # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import ctl_fixture  # noqa: E402
 
 TODAY = dt.date.today()
 
@@ -175,8 +177,9 @@ def rt05_igorlmctl_savings_prints_the_shared_windows():
         with open(os.path.join(state, "ledger.jsonl"), "w") as f:
             f.write("".join(json.dumps(r) + "\n" for r in rows))
         env = {k: v for k, v in os.environ.items() if not k.startswith("IGORLM_")}
-        r = subprocess.run([os.path.join(ROOT, "bin", "igorlmctl"), "savings"],
-                           capture_output=True, text=True, timeout=60, env=dict(env, HOME=home))
+        r = subprocess.run(ctl_fixture.argv(ROOT, "savings"), capture_output=True, text=True,
+                           encoding="utf-8", timeout=60,
+                           env=dict(env, HOME=home, USERPROFILE=home))
     assert r.returncode == 0, r.stderr
     out = r.stdout
     assert "IgorLM ledger — 4 calls" in out, out

@@ -6,18 +6,43 @@
 files and logs, a small vision model reads the images, and Claude gets a short answer instead,
 cited by file and line where the source is a text file.</p>
 
-<p align="center"><kbd>Free and open source (MIT)</kbd> <kbd>Ubuntu</kbd>
+<p align="center"><kbd>Free and open source (MIT)</kbd> <kbd>Ubuntu</kbd> <kbd>Windows 11</kbd>
 <kbd>NVIDIA GPU with 16 GB+</kbd> <kbd>LM Studio</kbd></p>
 
 <p align="center"><img src="assets/igorlm-hero.svg" width="100%" alt="An animated example, not
 real output: Claude asks a question about a 3,000-line file, IgorLM answers with two cited line
 ranges, and the file itself stays out of Claude's context."></p>
 
-<p align="center"><a href="#install">Install</a> · <a href="#how-it-works">How it works</a> ·
+<p align="center"><a href="#quick-start">Quick start</a> · <a href="#how-it-works">How it works</a> ·
 <a href="#what-it-doesnt-promise">What it doesn't promise</a></p>
 
 IgorLM is an independent project, not affiliated with any television show, film or their
 owners, nor with LM Studio, Anthropic or any similarly named project.
+
+## Quick start
+
+You need an NVIDIA GPU with 16 GB or more and Claude Code. Paste one line.
+
+Windows 11, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/AmelioratesDevelopment/IgorLM/main/get-igorlm.ps1 | iex
+```
+
+Ubuntu, in a terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/AmelioratesDevelopment/IgorLM/main/get-igorlm.sh | sh
+```
+
+It checks the machine first and changes nothing until everything it needs is there. It asks
+before it installs anything (Git or Python on Windows, LM Studio's engine when no LM Studio is
+found), then installs IgorLM, asks it one real question to prove it works, connects Claude
+Code and opens IgorLM's dashboard. Start a new Claude Code session afterwards and the tools
+are there as `mcp__igorlm__*`.
+
+To remove it again: `igorlmctl uninstall --all`. [Install](#install) has the details, the
+step-by-step route and what each part does.
 
 ## The problem
 
@@ -75,11 +100,66 @@ which runs the model. [Architecture](#architecture) has the diagram.
 
 ## Install
 
-The first release supports Ubuntu with an NVIDIA GPU of 16 GB or more. You need
-[LM Studio](https://lmstudio.ai) with its `lms` command, Claude Code, Python 3.11 or newer as
-the system `python3` (Ubuntu 24.04 ships 3.12; 22.04 ships 3.10, which the installer refuses),
-`jq`, `unzip` and `python3-venv`; [Prerequisites](#prerequisites) has the full list. The first
-install downloads about 17 GB of models unless you already have them or pass `--skip-models`.
+IgorLM supports Ubuntu and Windows 11, with an NVIDIA GPU of 16 GB or more.
+
+### One command
+
+Have Claude Code. Then paste one line. On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/AmelioratesDevelopment/IgorLM/main/get-igorlm.ps1 | iex
+```
+
+On Ubuntu, in a terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/AmelioratesDevelopment/IgorLM/main/get-igorlm.sh | sh
+```
+
+It downloads the code into `IgorLM` in your home folder with `git clone` and starts the
+installer there, which sets everything up, downloads the models (about 17 GB the first time),
+starts IgorLM and registers it with Claude Code. Start a new Claude Code session afterwards
+and the tools are there as `mcp__igorlm__*`.
+
+The installer works in three layers and says which one it is in:
+
+1. **Checking this machine.** Everything IgorLM needs is asked for first: Python, the service
+   manager, Git Bash on Windows, and [LM Studio](https://lmstudio.ai) with its server
+   answering. Nothing of IgorLM's is changed in this part, and if something is missing the
+   run ends here and names it. When no LM Studio is found it asks whether to install LM
+   Studio's headless engine (llmster: the same engine, no window) with LM Studio's own
+   installer; answer n to install the desktop app yourself and run the line again.
+2. **Installing.** IgorLM itself: its Python environment, the models, the two services.
+3. **Verifying that it works, then connecting Claude Code.** The installed IgorLM is asked
+   one real question the way Claude Code will ask (`python -m igorlm.selfcheck`), and only
+   after a right answer is Claude Code pointed at it. The last lines say whether IgorLM is
+   ready and list anything left for you to do, and IgorLM's dashboard opens in your browser.
+
+- It installs nothing without asking: on Windows a missing Git or Python (with `winget`),
+  and on both systems LM Studio's headless engine when no LM Studio is found. On Ubuntu a
+  missing git or Python is named, not installed. `IGORLM_LMSTUDIO_HEADLESS=yes` or `no`
+  answers the LM Studio question ahead of time.
+- If the run ends naming something that stands in the way (LM Studio not installed, say), see
+  to it and paste the same line again. Every part is safe to run twice. A folder IgorLM is
+  installed from is never changed by it (`igorlmctl update` updates an install); one that was
+  only downloaded is brought up to date first.
+- This is an install from a git clone: the newest code, not a signed release. For a release
+  zip, or to do each step yourself, read on.
+- To see what the installer would do first, set `IGORLM_GET_ARGS` to `--check` before the
+  line; `IGORLM_GET_DIR` names another folder. To read the script before it runs, open the
+  address in a browser: it is about a hundred lines.
+
+### Step by step
+
+This section is the Ubuntu install from a release; [On Windows](#on-windows), below, is the
+same install there. You need Claude Code, Python 3.11 or newer as the system `python3`
+(Ubuntu 24.04 ships 3.12; 22.04 ships 3.10, which the installer refuses), `unzip` and
+`python3-venv`; [Prerequisites](#prerequisites) has the full list. It also needs
+[LM Studio](https://lmstudio.ai) with its `lms` command and its server answering. When none
+is found, `install.sh` offers at a terminal to install LM Studio's headless engine with LM
+Studio's own installer, and ends before it changes anything if you decline (install the
+desktop app, open it once, and run it again). The first install downloads about 17 GB of
+models unless you already have them or pass `--skip-models`.
 
 Download `igorlm-<version>.zip` from the
 [releases page](https://github.com/AmelioratesDevelopment/IgorLM/releases), then:
@@ -93,8 +173,64 @@ unzip igorlm-<version>.zip && cd igorlm-<version>
 Start a new Claude Code session and the tools are there as `mcp__igorlm__*`; `igorlmctl doctor`
 checks the install. [Quick setup](#quick-setup) says what the installer writes and what it
 backs up first, and covers installing from a git clone, checking a download's signature by
-hand, updates and rollback. `igorlmctl uninstall` takes it out again, and
-[Uninstall](#uninstall) lists what it leaves for you to delete.
+hand, updates and rollback. `igorlmctl uninstall --all` takes it out again, and
+[Uninstall](#uninstall) says what it removes and what it never does (LM Studio and its models).
+
+### On Windows
+
+The installer is one program for Linux and Windows: `install.sh` and `install.cmd` only start
+it, and it takes the same flags and prints the same eleven steps on both. The
+[one command](#one-command) above is the easy way in: from a machine that has only an NVIDIA
+GPU with its driver and Claude Code, it asks before it installs a missing Git for Windows or
+Python (with `winget`) and before it installs LM Studio's headless engine, and installs
+nothing you decline. To do it by hand instead, on Windows 11 you need, before you start:
+
+1. **An NVIDIA GPU of 16 GB or more with its driver**, so that `nvidia-smi` answers in a
+   terminal. IgorLM never installs the driver.
+2. **Python 3.11 or newer from [python.org](https://www.python.org/downloads/windows/)**, with
+   "Add python.exe to PATH" ticked (or `winget install Python.Python.3.13`). `python --version`
+   in a NEW terminal must print the version; if it opens the Microsoft Store instead, that is
+   the Store's placeholder and not Python.
+3. **[Git for Windows](https://git-scm.com/download/win)**. It brings Git Bash, which Claude
+   Code's Bash tool and IgorLM's `run_and_digest` tool run their commands in. `install.cmd`
+   ends before it changes anything when Git Bash is missing.
+4. **Claude Code** (the `claude` CLI, or the VS Code extension).
+5. **[LM Studio](https://lmstudio.ai)** with its server answering. This one the installer
+   checks first and can bring: when no LM Studio is found, `install.cmd` offers at a terminal
+   to install LM Studio's headless engine (llmster, no window) with LM Studio's own installer
+   (`IGORLM_LMSTUDIO_HEADLESS=yes` or `no` answers ahead of time). Say no to use the desktop
+   app: install it and open it once, which is what puts its `lms.exe` command in
+   `%USERPROFILE%\.lmstudio\bin`, then run `install.cmd` again. An LM Studio that is installed
+   but whose server is not running is started by the installer.
+
+Then, in PowerShell or cmd:
+
+```powershell
+git clone https://github.com/AmelioratesDevelopment/IgorLM.git IgorLM
+cd IgorLM
+.\install.cmd --check   # dry run: reports what is present or missing, changes nothing
+.\install.cmd           # installs it, starts it and registers it with Claude Code
+```
+
+Nothing asks for an administrator. What differs from Linux is only where things go:
+
+- the two services are per-user **Task Scheduler** tasks, `igorlm-balancer` and `igorlm`, which
+  start when you log on (their logs are in `%USERPROFILE%\.local\state\igorlm\services`);
+- `igorlmctl` is a small launcher, `%USERPROFILE%\.local\bin\igorlmctl.cmd`. When that
+  folder is not on your PATH the installer asks, and on a yes adds it to your own PATH
+  setting (no administrator; `IGORLM_ADD_TO_PATH=yes` or `no` answers ahead of time);
+- the dashboard is opened from the **Start Menu** entry "IgorLM";
+- settings, state and the engine config are in the same places under your profile as on Linux
+  (`%USERPROFILE%\.claude`, `.config\igorlm`, `.local\state\igorlm`).
+
+With Claude Code installed as the VS Code extension only there is no `claude` command on
+PATH. The extension ships its own copy of that program, and the installer registers the MCP
+server through it (step 1 says which program it found). Where an editor's extension ships
+none, step 9 says so and you add the server once in the Claude Code panel: type `/mcp`,
+choose **Add server**, name `igorlm`, transport HTTP, URL `http://127.0.0.1:1236/mcp`, scope
+User. The gate hooks and the doctrine are installed either way (the extension reads the same
+`settings.json` and `CLAUDE.md`), and the gates let every call through until the server is
+registered.
 
 ## Honest by design
 
@@ -179,10 +315,17 @@ LM Studio (local, :1234) ── + optionally more engines and LM Link models (se
 
 ## Prerequisites
 
-Required (checked by `./install.sh`):
+Required (checked by `./install.sh`; on Windows by `install.cmd`, see
+[On Windows](#on-windows) for that system's list). The installer checks all of these first,
+before it changes anything, and a real run that lacks one ends there and names it:
 - [LM Studio](https://lmstudio.ai) with its `lms` CLI at `~/.lmstudio/bin/lms` (override
   with `$IGORLM_LMS`), serving its API on `:1234` — installed LM Studio's GUI only and
-  don't have `lms` yet? run `lms bootstrap` once to set up the CLI
+  don't have `lms` yet? run `lms bootstrap` once to set up the CLI. When no LM Studio is
+  found the installer offers, at a terminal, to install LM Studio's headless engine
+  (llmster) with LM Studio's own installer (`IGORLM_LMSTUDIO_HEADLESS=yes|no` answers ahead
+  of time); an installed LM Studio whose server is down is started. Set
+  `IGORLM_SKIP_LMSTUDIO=1` when this machine runs no LM Studio of its own and its engines are
+  other machines
 - Python ≥ 3.11 (the engine config is read with the stdlib `tomllib`, added in 3.11 —
   there is no TOML *writer* in the stdlib at any version, which is why `backends.py`
   emits TOML from a hand-rolled template), both as `python3` on `PATH` and as
@@ -192,7 +335,6 @@ Required (checked by `./install.sh`):
   unit always names `/usr/bin/python3`, so `install.sh` refuses on a stock 22.04. Use Ubuntu
   24.04 or newer (24.04 ships 3.12); on 22.04 IgorLM installs only once `/usr/bin/python3`
   itself is 3.11 or newer
-- `jq` (used by the installer)
 - an NVIDIA GPU of 16 GB or more with its driver installed, so that `nvidia-smi` answers (on
   Ubuntu `sudo ubuntu-drivers install`, then reboot; IgorLM never installs the driver).
   `./install.sh` only notes a missing `nvidia-smi` and goes on, but setup check S11, "The
@@ -213,7 +355,7 @@ Also needed, and not checked by `./install.sh` before it starts:
   is still to download plus 2 GiB, and never less than the catalog entry's own floor (15,000
   MiB for the 16 GB chat model)
 
-On Ubuntu the three packages are one command: `sudo apt install jq unzip python3-venv`.
+On Ubuntu the two packages are one command: `sudo apt install unzip python3-venv`.
 
 **First-run download:** unless you already have both downloaded in LM Studio, `./install.sh`
 downloads two models from Hugging Face via `lms get` — `qwen3.6-35b-a3b` (~14 GB, chat)
@@ -259,8 +401,8 @@ naming the approved chat model on this machine's LM Studio, installs and starts 
 `igorlm-balancer` and `igorlm` systemd user services, installs an app-grid launcher (and, on a headless host
 only, the Performance report's refresh timer, see below), registers the MCP
 server with Claude Code (user scope, every project), and — unless you pass `--no-hook` /
-`--no-doctrine` — registers four Claude Code hooks in `~/.claude/settings.json` (the Read,
-Bash and clew gates under `hooks.PreToolUse` and the subagent briefing under
+`--no-doctrine` — registers five Claude Code hooks in `~/.claude/settings.json` (the Read,
+Bash, PowerShell and clew gates under `hooks.PreToolUse` and the subagent briefing under
 `hooks.SubagentStart`) and appends the IgorLM doctrine
 to `~/.claude/CLAUDE.md` (see `docs/claude-instructions.md`). Both of those edits are
 additive — the hooks are appended to whatever those two hook lists already hold, and the
@@ -271,6 +413,10 @@ collision warnings (a pre-existing install pointing elsewhere — re-run with `-
 replace it), or `1` if a step actually failed; `--check` always exits `0`. An unmarked
 doctrine copy (a hand-pasted "Prefer IgorLM for token-heavy work" section) is refused,
 not duplicated: the installer leaves the file alone and tells you how to remove the copy.
+The Claude Code registration, hooks and doctrine come last: the installer first asks the
+installed IgorLM one real question (`python -m igorlm.selfcheck`) and verifies the model files
+against the catalog, and does not point Claude Code at an IgorLM that cannot answer. It ends
+by opening the dashboard at a terminal.
 `./install.sh --plugin` wires Claude Code through the IgorLM plugin instead of these two
 files; see [Claude Code plugin](#claude-code-plugin).
 
@@ -417,7 +563,9 @@ IgorLM's model keeper. Both say "does not apply" where IgorLM owns LM Studio and
 served by your other devices over LM Link; IgorLM does not yet read whether LM Link is on
 while no device is using it. When one of IgorLM's own enabled engines is reached over LM
 Link, LM Link being on is expected: S9 is ok and names that engine, and IgorLM refuses to
-turn LM Link off while it uses it.
+turn LM Link off while it uses it. S14's Verify of model files that are already on disk reads
+their sha256 only (nothing is downloaded or loaded), so it does not need a test record for this
+system; installing a download, and the approved-profile checks S12 and S16, still do.
 
 **Every enabled engine must answer.** S6 and S7 ask each engine IgorLM would send work to:
 the enabled entries of your list in Settings, or, before you have saved a list, the engines
@@ -444,9 +592,11 @@ What the checklist never does:
   attempt, refusal and "no" is written to `~/.local/state/igorlm/setup-actions.jsonl`. After
   turning LM Link off or on, IgorLM re-reads what discovery shows; it does not yet read LM
   Link's own status.
-- It never installs LM Studio or the NVIDIA driver, and never edits LM Studio's settings.
-  Those fixes are instructions for you, with the official page to use. The LM Studio tab shows
-  LM Studio's version, its runtimes and their updates, and how to update LM Studio: IgorLM
+- Setup never installs LM Studio or the NVIDIA driver, and never edits LM Studio's settings.
+  Those fixes are instructions for you, with the official page to use. (The installer, once,
+  offers to install LM Studio's headless engine before anything else is changed: that is
+  [One command](#one-command), not this page.) The LM Studio tab shows
+  LM Studio's version, its runtimes and their updates, and how to update LM Studio: from here IgorLM
   never installs LM Studio and never runs anything as administrator. "Check for updates" asks
   LM Studio which runtime versions it offers, after you confirm; downloading, selecting and
   removing runtimes from the tab is not built yet.
@@ -456,7 +606,7 @@ What the checklist never does:
   reads ready there when every enabled
   engine answers, with a note that IgorLM does not manage LM Studio on that host. The
   Settings page's existing model listing is unchanged by setup.
-- Setup supports Linux for now. On another OS every check reads `does not apply`.
+- Setup supports Linux and Windows for now. On another OS every check reads `does not apply`.
 
 Every result is also written to `~/.local/state/igorlm/setup-summary.json` (the time, the
 counts and the failing check ids), except under `./install.sh --check`, which writes nothing.
@@ -500,12 +650,18 @@ left. `excerpt=True` appends the located lines themselves, read from the lines t
 fed (at most 40 lines / 2,400 chars, inside an evidence fence; a range the cap cuts names the
 Read that finishes it), so "show me the lines" needs no second call; it is off by default.
 The ledger row says how it went (`narrow`: off, hit, none or retry, `narrow_chars`,
-`full_chars`, `windows`, `excerpt`, `excerpt_chars`, `excerpted`). Two of the installer's
-three PreToolUse hooks redirect
+`full_chars`, `windows`, `excerpt`, `excerpt_chars`, `excerpted`). Three of the installer's
+four PreToolUse hooks redirect
 understanding-reads to it: the Read gate (`igorlm/gates/read_gate.sh`, a fail-open shim
 around `read_gate.py`) denies a whole-file Read over 300 lines or 32 KB and a ranged Read
 over 120 lines AND 6 KB; the Bash gate (`bash_gate.py`) denies a `sed -n`/`head`/`tail`/
-`cat`/`nl`/`awk NR` view of a source file over the same size. 120 lines and 6 KB are the
+`cat`/`nl`/`awk NR` view of a source file over the same size, and it is registered once
+more for Claude Code's PowerShell tool (`powershell_gate.py`, matcher `PowerShell`; on
+Windows most commands go through that tool), where the same rules read `Get-Content`/`gc`/
+`type` with `-TotalCount`/`-Tail` or `| Select-Object`, `(Get-Content f)[a..b]`,
+`Get-ChildItem -Recurse | Select-String`, `findstr /s` and test runs through a PowerShell
+parser (`igorlm/gates/pwsh_grammar.py`, which lists what it reads and what it lets through:
+when it is not sure a command is an expensive view, the command runs). 120 lines and 6 KB are the
 defaults of a knob, not constants: `<state>/view-lines` and `view-bytes` (written by
 `igorlmctl gates lines N` / `gates bytes N`; `gates reset` clears them), then
 `IGORLM_VIEW_MAX_LINES` / `IGORLM_VIEW_MAX_BYTES`, are read on every decision, a bad value
@@ -522,7 +678,7 @@ Bash, append `# direct: <reason>` (also `# direct - <reason>` or `# direct (<rea
 reason is mandatory: a bare `# direct` is refused with a one-line fix-it (add a reason, or drop
 the marker if no gate redirected the command), and `# directory` is not the marker. The
 effectiveness and performance reports sort the reasons into categories (verbatim, edit, small,
-side effect, IgorLM unfit, check, other, bare). The third PreToolUse hook, the clew gate
+side effect, IgorLM unfit, check, other, bare). The fourth PreToolUse hook, the clew gate
 (`igorlm/gates/clew_gate.py`, matcher `mcp__(plugin_clew_)?clew__dossier`), denies a direct
 clew `dossier` call in a clew-indexed repo and names the `clew_digest` call that answers it
 server-side (`clew_explore` for a walk of depth 2 or more), in at most 400 chars. It lets the
@@ -581,6 +737,7 @@ call parameter: the schema is unchanged.
 | variable | default | effect |
 |---|---|---|
 | `IGORLM_PASSTHROUGH_BYTES` | `2000` | outputs of at most this many bytes come back verbatim with no model call; `0` turns pass-through off; a malformed or negative value keeps the default |
+| `IGORLM_BASH` | `bash` on PATH (Linux); Git for Windows' `bin\bash.exe` (Windows) | the bash that runs the script, as a full path. On Windows a bare `bash` is the WSL launcher, which is never used: without Git for Windows (and without this variable) the tool fails loud and says so. A path that is not a file means "no bash", never another one |
 
 Paths and windows. The shared daemon (`--transport http`, as `install.sh` runs it) has its
 own working directory, not your project's, so `digest`, `search`, `draft` and
@@ -1069,31 +1226,21 @@ first model (fill-first or least-busy), and shows the calls per engine. The page
 only on loopback, refuses foreign `Host`, `Origin` and cross-site requests, and needs a
 per-page token for every change.
 
-### Settings in a terminal (server-only hosts)
+### Settings on a server-only host
 
-On a server you reach over SSH, with no desktop and no browser, the same Settings run in the
-terminal:
+On a server you reach over SSH, with no desktop and no browser, `igorlmctl settings` and
+`igorlmctl dashboard` print the page's address, open nothing, and say how to reach it.
 
-```bash
-igorlmctl tui            # the four tabs: Models, Model catalog, LM Studio, About
-igorlmctl tui catalog    # open on one tab (models | catalog | lmstudio | about)
-```
-
-It is a thin client of the daemon's Settings API on `127.0.0.1:1236` (or
-`$IGORLM_DAEMON_PORT`), the one the page uses, so every rule about what may be saved stays
-in the daemon. It runs on the system `python3` with no extra packages. Keys need no modifier:
-`1`-`4` pick a tab, Tab moves between the parts of a tab, `?` (or `h`) lists every key, and
-`q` quits, asking first when edits are unsaved. On Models: Up and Down select, `K`/`J` (or
-`[`/`]`) reorder, Space enables, `c` enters a context budget, `a` adds an offered model, Left
-and Right change spread and vision, Enter edits the connection, `t` tests it, `s` saves and
-`R` (or `l`) reloads the saved list. While the daemon is down, every tab says so and retries
-on its own; unsaved edits are kept. `igorlmctl settings` prints a pointer to it on a host
-with no desktop. The Model catalog is view-only here; installing from it is still the page's.
-
-The browser page also works from another machine through an SSH tunnel, with no new code:
+The page works from your own machine through an SSH tunnel, with no new code:
 `ssh -L 1236:127.0.0.1:1236 <server>`, then open `http://127.0.0.1:1236/settings` locally.
 Never widen the daemon's bind (`--host 0.0.0.0`) to reach it remotely: the Settings guard
 trusts the loopback bind, and a remote client could then claim a loopback `Host`.
+
+In the terminal itself, the model list is `igorlmctl models` (order, enable, disable, spread,
+vision, connection, reset: the commands above), the Model catalog is `igorlmctl catalog`, and
+LM Studio's role, the keeper and a hold are `igorlmctl lmstudio`. They talk to the daemon's
+Settings API on `127.0.0.1:1236` (or `$IGORLM_DAEMON_PORT`), the one the page uses, so every
+rule about what may be saved stays in the daemon.
 
 ## `backends.toml`
 
@@ -1238,7 +1385,7 @@ not on `main`, and after the branch is merged you go back with
 `git checkout main && igorlmctl update`.
 
 A host that does not have Claude Code installed — an engine box you only ever reach over
-the network — installs and updates fine: the MCP registration, the four hooks and the doctrine
+the network — installs and updates fine: the MCP registration, the five hooks and the doctrine
 (steps 9-11) skip themselves, and the daemon still serves any MCP client on
 `http://127.0.0.1:1236/mcp`.
 
@@ -1269,11 +1416,12 @@ IgorLM can reach Claude Code in one of two ways, chosen by one setting, the **wi
 mode** (`igorlmctl integration` shows it; `igorlmctl doctor` prints it on its `wiring`
 line):
 
-- **`settings`** (the default): `install.sh` writes this checkout's four hooks (the Read,
-  Bash and clew gates and the SubagentStart briefing) into `~/.claude/settings.json` and the
+- **`settings`** (the default): `install.sh` writes this checkout's five hooks (the Read
+  gate, the Bash gate once for the Bash tool and once for the PowerShell tool, the clew gate
+  and the SubagentStart briefing) into `~/.claude/settings.json` and the
   doctrine block into `~/.claude/CLAUDE.md`, as described under [Quick setup](#quick-setup).
 - **`plugin`**: the IgorLM Claude Code plugin (`claude-plugin/` in this repo) runs the same
-  four hooks and has a fifth, a SessionStart hook that injects the same doctrine when a
+  five hooks and has a sixth, a SessionStart hook that injects the same doctrine when a
   session starts (`startup`, `/clear`, `/compact`). `install.sh` then writes nothing into
   `~/.claude/settings.json` or `CLAUDE.md`, and takes out what an earlier settings-mode
   install put there.
@@ -1286,7 +1434,10 @@ keep their `mcp__igorlm__*` names. Never use both ways at once: a plugin hook an
 hook in `settings.json` would both run. The mode keeps that from happening: in `settings`
 mode an installed plugin defers and says so at session start.
 
-**Linux (Ubuntu) only for now.** The plugin is not supported on Windows or macOS.
+**Linux (Ubuntu) and Windows.** On Windows prefer `settings` mode: the plugin's hooks are
+started through Git Bash there, which costs about 50 ms more on every gated call than the
+hooks `install.cmd` writes, and they do nothing where Git for Windows is not installed.
+macOS is not supported yet.
 
 ### Install with the Claude Code plugin
 
@@ -1344,7 +1495,7 @@ igorlmctl integration plugin            # retire the settings.json hooks and the
 
 Then start a new Claude Code session. `igorlmctl integration plugin` backs up
 `~/.claude/settings.json` and `~/.claude/CLAUDE.md` into `~/.local/state/igorlm/backups/`,
-removes only the four hooks whose command is exactly this checkout's (anyone else's hooks stay),
+removes only the five hooks whose command is exactly this checkout's (anyone else's hooks stay),
 removes only the managed block between the `IGORLM:BEGIN`/`END` markers, and only then sets
 the mode. If `CLAUDE.md` holds a hand-pasted doctrine copy (unmarked, or next to the managed
 block) it changes nothing and tells you what to remove by hand first. Run it from the checkout
@@ -1368,6 +1519,16 @@ defers).
   7 days).
 - `disableAllHooks` in your Claude Code settings turns the plugin's hooks off too.
 
+The gates also stand aside by themselves in a session that cannot use the tools they point
+to: while the daemon or the balancer is down, and while Claude Code has no IgorLM server
+registered. The second is read from Claude Code's own `~/.claude.json` (only read, never
+written): when that file names no MCP server at `127.0.0.1:1236`, every call passes and no
+subagent is briefed. That is the state of a machine where the hooks are installed and the
+server is still yours to add (Claude Code as an editor extension, with no `claude` command
+for the installer to run); the gates start working as soon as the server is there. If you
+register the server somewhere that file does not show (a managed configuration), set
+`IGORLM_GATES_REGISTERED=1` in the environment Claude Code starts in.
+
 ### Managed Claude Code settings
 
 If your Claude Code account is managed by your organization, two managed settings matter.
@@ -1380,40 +1541,58 @@ Claude Code settings, and tell the IgorLM maintainer.
 ## Uninstall
 
 ```bash
-igorlmctl uninstall
+igorlmctl uninstall --all    # take out everything IgorLM put on this machine
+igorlmctl uninstall          # the plain form: registrations only, then it asks about the rest
 ```
 
-Stops and disables both the `igorlm` and `igorlm-balancer` systemd services,
-removes both unit files, the report refresh timer and its service (one you masked stays), the
-legacy tray autostart entry (`igorlm-tray.desktop`) and the app-grid launcher, and
-unregisters the MCP server from Claude Code. It also removes this checkout's four Claude Code
-hooks from `~/.claude/settings.json` (backed up first), the install pointer, and the
-`~/.local/bin/igorlmctl` link when it points into this install (a link to anything else, or
-a regular file, is kept and named). A later `install.sh` from another place also replaces a
+Both forms first stop and disable the `igorlm` and `igorlm-balancer` services (systemd units
+on Ubuntu, Task Scheduler tasks on Windows) and remove their unit files, the report refresh
+timer and its service (one you masked stays), the legacy tray autostart entry
+(`igorlm-tray.desktop`) and the launcher (the app-grid entry, or the Start Menu shortcut
+"IgorLM"), and unregister the MCP server from Claude Code. They also remove this checkout's
+five Claude Code hooks from `~/.claude/settings.json` (backed up first), the install pointer,
+and the `~/.local/bin/igorlmctl` link when it points into this install (a link to anything else, or a
+regular file, is kept and named). A later `install.sh` from another place also replaces a
 leftover link into an IgorLM tree that is gone or that no install claims, without `--force`.
-It prints what it left behind; you'll want to clean that up by hand for a full wipe:
+`igorlmctl` runs on the system Python (3.11 or newer), uninstall included: `bin/igorlmctl`
+(and `bin\igorlmctl.cmd` on Windows) only start `igorlm/ctl.py`, the one implementation for
+both systems, and say so when no Python is on `PATH`.
 
+What is then left is IgorLM's own. The plain form lists it and, at a terminal, asks whether
+to remove it too (default no); with nobody at a terminal it removes nothing more.
+`--all` removes it after one yes (`--yes` answers that yes, which is how a script does it),
+and `--keep` keeps it without asking. The list:
+
+- `~/.local/state/igorlm/` — the savings ledger, the routing-mode state, the backups of your
+  Claude Code files and the raw outputs `run_and_digest`/`search`/`clew_digest`/`clew_explore`
+  keep as audit trails (bounded: the newest 200, none older than 7 days, 256 MiB in total —
+  override with `IGORLM_RAW_KEEP_FILES` / `IGORLM_RAW_KEEP_SECONDS` / `IGORLM_RAW_KEEP_BYTES`;
+  files written in the last 16 minutes, `IGORLM_RAW_BYTES_GRACE_SECONDS`, are spared by the
+  byte budget, so the total can briefly go over it; one `search` keeps at most 64 MiB,
+  `IGORLM_RAW_MAX_BYTES`). A plain uninstall keeps it, so a reinstall picks up where you left
+  off; `--all` removes it
 - `~/.config/igorlm/` — your `backends.toml`
-- `~/.local/state/igorlm/` — the savings ledger, the routing-mode state, and the raw
-  outputs `run_and_digest`/`search`/`clew_digest`/`clew_explore` keep as audit trails (bounded: the
-  newest 200, none older than 7 days, 256 MiB in total — override with `IGORLM_RAW_KEEP_FILES` /
-  `IGORLM_RAW_KEEP_SECONDS` / `IGORLM_RAW_KEEP_BYTES`; files written in the last 16 minutes,
-  `IGORLM_RAW_BYTES_GRACE_SECONDS`, are spared by the byte budget, so the total can briefly go
-  over it; one `search` keeps at most 64 MiB, `IGORLM_RAW_MAX_BYTES`). Kept deliberately, so a
-  reinstall picks up where you left off
-- the doctrine block in `~/.claude/CLAUDE.md` (delimited by `<!-- IGORLM:BEGIN -->`/
-  `<!-- IGORLM:END -->` markers), if you installed it and didn't pass `--no-doctrine`
-- the IgorLM Claude Code plugin, if you installed it: `claude plugin uninstall
-  igorlm@igorlm`
-- the models in LM Studio. `igorlmctl uninstall` runs no `lms` command and deletes nothing in
-  LM Studio's models folder, so the two models the install downloaded (about 17 GB) stay, and
-  so does any model you downloaded from the Model catalog; the list it prints does not name
-  them. They are LM Studio's files: delete them in LM Studio (My Models), or remove their
-  folders from its models folder (`~/.lmstudio/models` unless LM Studio's settings name
-  another)
-- IgorLM's own files: for a release install the app directory, `~/.local/share/igorlm/app/`
-  (every installed version and its `.venv`; `IGORLM_APP_DIR` if you set it), for a git install
-  the cloned repo directory itself
+- IgorLM's block in `~/.claude/CLAUDE.md` (between the `<!-- IGORLM:BEGIN -->`/
+  `<!-- IGORLM:END -->` markers): only the block is removed and the rest of the file is as it
+  was; a file that held nothing else is deleted
+- `~/.local/bin`, when the `igorlmctl` link was all that was in it: the empty folder, and on
+  Windows its entry in your own PATH setting
+- IgorLM's own files: for a release install the app directory in force
+  (`~/.local/share/igorlm/app/` on Linux, `%LOCALAPPDATA%\igorlm\app` on Windows, or
+  `IGORLM_APP_DIR` if you set it; every installed version and its `.venv`), and for an
+  install the one-command line downloaded the cloned repo directory itself. They are removed
+  by a process of its own a moment after the command ends (leave that folder first if your
+  terminal is in it). A clone you made yourself is never removed: it is yours, and the
+  command says so. Nor is a release app directory that is not the one in force: it stays, is
+  named, and you delete it by hand
+
+`igorlmctl uninstall` never removes LM Studio or its models. It runs no `lms` command and
+deletes nothing in LM Studio's folder, so LM Studio (the app, or the headless engine the
+installer brought), the two models the install downloaded (about 17 GB) and any model you
+downloaded from the Model catalog stay, and it prints where they are. They are LM Studio's
+files: delete them in LM Studio (My Models), or remove their folders from its models folder
+(`~/.lmstudio/models` unless LM Studio's settings name another). If you installed the IgorLM
+Claude Code plugin, take it out with `claude plugin uninstall igorlm@igorlm`.
 
 ## Contributing and security
 

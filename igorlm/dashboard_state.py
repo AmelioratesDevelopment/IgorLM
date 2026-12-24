@@ -12,15 +12,17 @@ Two layers, so every payload rule is a plain-function test:
     fetch), the ledger behind a (size, mtime) cache, and the report's stamp.
 
 The facts other modules provide arrive as arguments: the daemon's identity and whether
-systemd manages it (`daemon`), the setup checklist's result (`setup`, setup_check.evaluate()'s
-dict, whose numbers setup_check.summary() is the one definition of), and the report job's
-snapshot (`job`, perf_job.Runner.job()). Until this process has built a checklist, Home's setup
-is the summary file every checklist build writes (setup_check.read_summary()), marked cached
-with its time (Phase 2 M1): a Home poll never runs the checklist.
+its service manager (systemd; Task Scheduler on Windows) manages it (`daemon`), the setup
+checklist's result (`setup`, setup_check.evaluate()'s dict, whose numbers
+setup_check.summary() is the one definition of), and the report job's snapshot (`job`,
+perf_job.Runner.job()). Until this process has built a checklist, Home's setup is the summary
+file every checklist build writes (setup_check.read_summary()), marked cached with its time
+(Phase 2 M1): a Home poll never runs the checklist.
 
 autostart() builds Home's "Start IgorLM at login" block (Phase 6 FR-23) from whether
-systemd manages this daemon and service_control.start_at_login()'s answer; the route layer
-(dashboard_api) adds it to the payload, as it adds the restart block.
+the service manager manages this daemon and service_control.start_at_login()'s answer; the
+route layer (dashboard_api) adds it to the payload, as it adds the restart block. The reason
+it gives for an unmanaged daemon names this host's manager (autostart_unmanaged()).
 
 "Engines answering" is the balancer's own view (capacity.is_answering): an engine counts as
 answering while the balancer has not marked it down after a failed call (`healthy`) and its
@@ -39,7 +41,6 @@ import datetime as _dt
 import http.client
 import json
 import os
-import signal
 import subprocess
 import threading
 import time
@@ -50,6 +51,7 @@ from typing import Any
 from igorlm import backends
 from igorlm import capacity
 from igorlm import catalog_panel
+from igorlm import checkout
 from igorlm import ledger_stats
 from igorlm import model_select
 from igorlm import perf_job
@@ -58,9 +60,11 @@ from igorlm import routing_mode
 from igorlm import service_control
 from igorlm import setup_check
 from igorlm import update_job
+from igorlm.hostos import net as hostnet
+from igorlm.hostos import procs as hostprocs
 
 REPO = catalog_panel.REPO
-GIT_TIMEOUT_S = 2.0              # each git call; four per Home poll, so a stuck git costs 8 s
+GIT_TIMEOUT_S = 2.0              # each git call; a Home poll's four take two waits: 4 s stuck
 FETCH_TIMEOUT_S = 30             # Check for updates: one `git fetch origin` (Phase 9)
 PENDING_MAX = 50                 # the commits Home's Update dialog lists (Phase 9 FR-50)
 STATUS_TIMEOUT_S = 0.5           # the balancer's /status, as the capacity footer's read
@@ -72,8 +76,25 @@ NO_ENGINE_TEXT = "the balancer reports no engine"
 _ROW_FIELDS = ("name", "model", "healthy", "inflight", "limit", "location", "reachable",
                "reach_age_s")
 CHECKED_NOTE_AFTER_S = 10        # the engines line names a reading's age only past this
-AUTOSTART_UNMANAGED = ("this IgorLM was not started by its systemd service, so whether the "
-                       "service starts at login does not apply to it")
+_UNMANAGED_SYSTEMD = ("this IgorLM was not started by its systemd service, so whether the "
+                      "service starts at login does not apply to it")
+_UNMANAGED_TASKS = ("this IgorLM was not started by its Task Scheduler task, so whether the "
+                    "task starts at login does not apply to it")
+
+
+def autostart_unmanaged(manager: str | None) -> str:
+    """Why the start-at-login switch does not apply to a daemon its service manager did not
+    start, in that manager's words. Pure.
+
+    Args:
+        manager: service_control.manager()'s answer: "systemd", "task-scheduler" (Windows:
+            IgorLM's services are Task Scheduler tasks) or None. None reads as systemd's
+            wording; there service_control's "unsupported" reason is shown instead.
+    """
+    return _UNMANAGED_TASKS if manager == "task-scheduler" else _UNMANAGED_SYSTEMD
+
+
+AUTOSTART_UNMANAGED = autostart_unmanaged(service_control.manager())   # this host's wording
 _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))   # loopback: no proxy
 
 
@@ -113,14 +134,15 @@ def autostart(managed: bool, at_login: service_control.AtLogin) -> dict:
     """Home's "Start IgorLM at login" block (FR-23). Pure.
 
     Args:
-        managed: systemd's daemon unit runs this process (service_control.managed_self()).
+        managed: the service manager's daemon unit runs this process
+            (service_control.managed_self()).
         at_login: service_control.start_at_login()'s answer.
 
     Returns:
         {"available", "reason", "enabled", "units": [{"unit", "state"}]}. The switch can be
         used only for a unit-managed daemon whose units could be read; otherwise "reason"
-        says why (off Linux: service_control's "unsupported" reason). "enabled" is None when
-        the units could not be read.
+        says why (a host with no service manager IgorLM drives: service_control's
+        "unsupported" reason). "enabled" is None when the units could not be read.
     """
     reason = at_login.error or (None if managed else AUTOSTART_UNMANAGED)
     return {"available": reason is None, "reason": reason,
@@ -277,8 +299,9 @@ def _job_text(job: Mapping) -> str | None:
 
 # ---- the gatherers --------------------------------------------------------------------------
 def report_path() -> str:
-    """The report `igorlmctl performance --html` writes, under the current HOME."""
-    return os.path.expanduser(perf_report.DEFAULT_HTML)
+    """The report `igorlmctl performance --html` writes, under the current HOME: the same
+    absolute path the writer makes of it (one separator throughout on Windows too)."""
+    return os.path.abspath(os.path.expanduser(perf_report.DEFAULT_HTML))
 
 
 def report_facts(path: str | None = None, now: float | None = None) -> dict:
@@ -301,14 +324,28 @@ def report_facts(path: str | None = None, now: float | None = None) -> dict:
 
 def balancer_status(base: str | None = None, timeout: float = STATUS_TIMEOUT_S) -> dict | None:
     """The balancer's /status (model_select.balancer_base() by default), or None when it does
-    not answer with a JSON object within `timeout`."""
-    url = (base or model_select.balancer_base()) + "/status"
+    not answer with a JSON object within `timeout`. A balancer on this machine whose port
+    accepts no connection is None as soon as hostnet.loopback_down() says so (_closed_here)."""
+    base = base or model_select.balancer_base()
+    if _closed_here(base, timeout):
+        return None
+    url = base + "/status"
     try:
         with _OPENER.open(urllib.request.Request(url), timeout=timeout) as r:
             doc = json.load(r)
     except (OSError, ValueError, http.client.HTTPException):
         return None                              # refused, timed out, cut off mid-reply, junk
     return doc if isinstance(doc, dict) else None
+
+
+def _closed_here(base: str, timeout: float) -> bool:
+    """Whether `base` names a port of this machine that accepts no connection, by the host
+    layer's one answer (hostnet.loopback_down, at most `timeout`). Windows takes two seconds
+    to refuse a closed loopback port, so without the probe every Home poll would wait the
+    whole read timeout while the balancer is down; an open port is accepted at once on both
+    systems, and the read that follows keeps its full `timeout`. False for any other host
+    and for a URL that names no usable port: the read answers those."""
+    return hostnet.loopback_down(base, min(timeout, hostnet.PROBE_TIMEOUT_S))
 
 
 def routing_facts() -> dict:
@@ -330,10 +367,44 @@ def footer_facts(state: str | None = None) -> dict:
     return {"mode": capacity.footer_mode(state)}
 
 
+class _Aside:
+    """`function()` run on a thread of its own, started now; result() waits for it and gives
+    its value, or raises what it raised.
+
+    A Home poll's facts are waits on something else: git's processes, which take some 60 ms
+    each to start on Windows (a few on Linux), and the balancer's answer, or the quarter
+    second it takes to know that a balancer is down there (_closed_here). One after the
+    other they pass NFR-2's 300 ms on Windows. gather_home() and freshness_facts() ask the
+    ones that do not depend on each other at the same time, so a poll costs the longest
+    wait and not their sum.
+    """
+
+    def __init__(self, function) -> None:
+        self._value: Any = None
+        self._error: BaseException | None = None
+        self._thread = threading.Thread(target=self._run, args=(function,), daemon=True,
+                                        name="igorlm-home-aside")
+        self._thread.start()
+
+    def _run(self, function) -> None:
+        try:
+            self._value = function()
+        except BaseException as e:           # handed to result()'s caller, whatever it is
+            self._error = e
+
+    def result(self) -> Any:
+        self._thread.join()
+        if self._error is not None:
+            raise self._error
+        return self._value
+
+
 def _git(repo: str, *args: str, timeout: float) -> str | None:
-    """`git -C repo ARGS`'s stdout, stripped; None when git fails, is missing or hangs."""
+    """`git -C repo ARGS`'s stdout, stripped; None when git fails, is missing or hangs. Read
+    as UTF-8, which is what git writes (a commit's subject), whatever this system's locale."""
     try:
         r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace",
                            timeout=timeout, check=False, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         return None
@@ -344,7 +415,8 @@ def freshness_facts(boot_commit: str, repo: str = REPO,
                     timeout: float = GIT_TIMEOUT_S) -> dict:
     """The checkout against the code the daemon runs, `igorlmctl version`'s semantics:
     HEAD, a dirty tree (`git status --porcelain`), and ahead/behind the upstream as of the
-    last fetch. Offline: nothing is fetched.
+    last fetch. Offline: nothing is fetched. The tree's status and the upstream's name are
+    asked while HEAD is (_Aside); the counts need the upstream, so they follow it.
 
     Args:
         boot_commit: the commit the daemon read at start (settings_page's About commit).
@@ -355,10 +427,11 @@ def freshness_facts(boot_commit: str, repo: str = REPO,
         {"boot_commit", "head", "dirty", "ahead", "behind", "upstream"}; "head" is
         catalog_panel.UNKNOWN_COMMIT and "upstream" None where git cannot say.
     """
+    dirty = _Aside(lambda: _git(repo, "status", "--porcelain", timeout=timeout))
+    tracked = _Aside(lambda: _git(repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name",
+                                  "@{u}", timeout=timeout))
     head = _git(repo, "rev-parse", "--short", "HEAD", timeout=timeout)
-    dirty = _git(repo, "status", "--porcelain", timeout=timeout)
-    upstream = _git(repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}",
-                    timeout=timeout) or None
+    upstream = tracked.result() or None
     ahead = behind = 0
     if upstream:
         counts = (_git(repo, "rev-list", "--left-right", "--count", f"HEAD...{upstream}",
@@ -366,7 +439,8 @@ def freshness_facts(boot_commit: str, repo: str = REPO,
         if len(counts) == 2 and all(c.isdigit() for c in counts):
             ahead, behind = int(counts[0]), int(counts[1])
     return {"boot_commit": boot_commit, "head": head or catalog_panel.UNKNOWN_COMMIT,
-            "dirty": bool(dirty), "ahead": ahead, "behind": behind, "upstream": upstream}
+            "dirty": bool(dirty.result()), "ahead": ahead, "behind": behind,
+            "upstream": upstream}
 
 
 def parse_pending(text: str) -> list[dict]:
@@ -449,17 +523,10 @@ def fetch_env(ssh: Mapping[str, str], base: Mapping[str, str]) -> dict[str, str]
 
 
 def git_failure_reason(text: str) -> str | None:
-    """The reason in a failed git command's output: its first non-empty line that is not a
-    warning or a hint (any case, so ssh's "Warning: Permanently added ..." too), trimmed; None
-    when there is none. Never git's last line, which is boilerplate ("and the repository
-    exists.", the `git remote prune origin` hint). bin/igorlmctl's fetch_reason() is the
-    same rule (it prints "git fetch failed" for None); tests/test_dashboard_state.py feeds
-    both the same samples."""
-    for line in text.split("\n"):              # lines as awk sees them (fetch_reason)
-        line = line.strip()
-        if line and not line.lower().startswith(("warning:", "hint:")):
-            return line
-    return None
+    """The reason in a failed git command's output, or None when it holds none:
+    igorlm.checkout.failure_reason(), the one rule `igorlmctl update` and `igorlmctl version
+    --fetch` print by too (they say "git fetch failed" for None)."""
+    return checkout.failure_reason(text)
 
 
 def fetch_origin(repo: str, env: Mapping[str, str],
@@ -468,15 +535,18 @@ def fetch_origin(repo: str, env: Mapping[str, str],
     not: git's reason (git_failure_reason()), or that it did not finish within `timeout`. Any
     non-zero exit is a failure, a partial fetch (some refs not updated) included. Git Credential
     Manager is told not to ask (credential.interactive=false; other helpers ignore the key).
-    git runs in a session of its own: no controlling terminal for ssh to prompt on, and on a
-    timeout the whole process group (git, its ssh or remote helper) is killed, so nothing
-    outlives the fetch."""
+    git runs as a process tree of its own (hostprocs.start_tree), and on a timeout the whole
+    tree (git, its ssh or remote helper, whatever they started) is ended, so nothing outlives
+    the fetch. On Linux the tree is a session of its own: no controlling terminal for ssh to
+    prompt on. Windows has no such terminal to take away: `env` (fetch_env()) and the closed
+    stdin are what keep git and ssh from asking there, and the timeout ends a fetch that
+    waits all the same. git's words are read as UTF-8."""
     argv = ["git", "-c", "credential.interactive=false", "-C", repo, "fetch", "--quiet",
             "origin"]
     try:
-        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.PIPE, text=True, env=dict(env),
-                             start_new_session=True)
+        p = hostprocs.start_tree(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                                 errors="replace", env=dict(env))
     except OSError as e:
         return f"git fetch could not run: {e}"
     try:
@@ -491,11 +561,10 @@ def fetch_origin(repo: str, env: Mapping[str, str],
 
 
 def _kill_group(p: subprocess.Popen) -> None:
-    """SIGKILL `p`'s process group (start_new_session made `p` its leader), then reap `p`."""
-    try:
-        os.killpg(p.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        p.kill()
+    """End `p`, which hostprocs.start_tree() started, now and with every process it started
+    (hostprocs.stop_tree: its process group on Linux, its Job Object on Windows), then reap
+    `p`."""
+    hostprocs.stop_tree(p)
     p.communicate()
 
 
@@ -565,8 +634,8 @@ def gather_home(*, boot_id: str, daemon: Mapping, savings: SavingsCache,
         boot_id: this daemon process's identity (a new one after a restart).
         daemon: {"pid", "repo", "commit" (read at start), "started" (epoch s), "managed",
             "managed_reason", "advice" (dashboard_api.install_advice(): what Home advises for
-            a tree this daemon does not serve)}; whether systemd manages this process is the
-            caller's fact.
+            a tree this daemon does not serve)}; whether the service manager manages this
+            process is the caller's fact.
         savings: the daemon's one SavingsCache.
         setup: setup_check.evaluate()'s result (the catalog panel's cached checklist), or
             None when there is none; then the summary file is read instead (a file read:
@@ -578,10 +647,11 @@ def gather_home(*, boot_id: str, daemon: Mapping, savings: SavingsCache,
             update_source.ReleaseSource.freshness()); git is asked when None.
     """
     now = time.time() if now is None else now
+    status = _Aside(balancer_status)         # asked while git answers: see _Aside
     return {"now": now, "boot_id": boot_id, "daemon": dict(daemon),
             "freshness": dict(freshness) if freshness is not None else
             freshness_facts(daemon.get("commit") or "", repo),
-            "status": balancer_status(), "setup": setup,
+            "status": status.result(), "setup": setup,
             "setup_file": setup_check.read_summary() if setup is None else None,
             "routing": routing_facts(),
             "footer": footer_facts(), "savings": savings.get(now), "job": job}

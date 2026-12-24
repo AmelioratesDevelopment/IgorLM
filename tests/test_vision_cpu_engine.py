@@ -16,14 +16,21 @@ configuration, not a test double. RT-01..RT-12 and the EC tests use no double at
 builders under test are pure, and the file-reading ones read temp files.
 
 The only doubles are the three the user approved on 2026-11-19 ("Yes, all of them", plan
-D-4): RTM-01 and RTM-03, a fake `llama-server` shell script under a temp HOME's LM Studio
-backends directory, and RTM-02, a fake engine process (a small HTTP server on the test's
+D-4): RTM-01 and RTM-03, a fake `llama-server` program under a temp HOME's LM Studio
+backends directory (a stand-in written in Python, installed by tests/standin.py so that
+both Linux and Windows start it by path: it was a shell script while IgorLM was
+Linux-only), and RTM-02, a fake engine process (a small HTTP server on the test's
 vision port). Each says so in its docstring. The real llama-server is never run.
+
+Linux and Windows: what differs between the two (the name of the library path variable, the
+return code of an aborted program, how a program file is named) is read from the host layer
+(igorlm/hostos), never written here, so every test asserts the same thing on both. The
+Windows runtime names come from lmstudio_backends_win.json, a real listing.
 
 bug_vision_cpu_host_ram (Phases 2-3): IT-01..IT-05 and RT-03 check the host-RAM gate at engine
 start, describe_image's text choice and doctor's host RAM line with no double: the gate's
 documented knob IGORLM_VISION_RAM_MB sets a need no host has, or one every host has, over
-this host's real /proc/meminfo. TM-01 (approved by the user 2026-12-09) reuses RTM-02's fake
+this host's real memory (/proc/meminfo on Linux, the system's memory status on Windows). TM-01 (approved by the user 2026-12-09) reuses RTM-02's fake
 engine process to show a running engine is served, not stopped, when a start would be refused.
 
 Fixtures (synthetic, in the shapes LM Studio and llama.cpp print; each `_source` note says
@@ -47,6 +54,8 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIXTURES = os.path.join(ROOT, "tests", "fixtures")
 sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+import standin  # noqa: E402  (stand-in programs both systems can start)
 
 LOCAL_ONLY_CONFIG = """
 [engine.local]
@@ -73,6 +82,8 @@ os.environ["IGORLM_LMSTUDIO"] = f"http://127.0.0.1:{_closed_port()}/v1"
 os.environ["IGORLM_VISION_PORT"] = str(_closed_port())
 os.environ["IGORLM_VISION_VRAM_MB"] = str(10 ** 9)
 from igorlm import server  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
+from igorlm.hostos import tools as hosttools  # noqa: E402
 
 HOLD_FLAGS = frozenset({"--device", "--no-mmproj-offload", "--no-op-offload"})
 VK = "llama.cpp-linux-x86_64-vulkan-avx2-2.73.0"
@@ -80,6 +91,9 @@ CUDA12 = "llama.cpp-linux-x86_64-nvidia-cuda12-avx2-2.73.0"
 CPU_OLD = "llama.cpp-linux-x86_64-avx2-2.27.1"
 CPU_NEW = "llama.cpp-linux-x86_64-avx2-2.73.0"
 HIDE_VARS = ("CUDA_VISIBLE_DEVICES", "GGML_VK_VISIBLE_DEVICES")
+# What Popen reports for an engine that called abort(), and its name, on this system.
+ABORTED = hostprocs.ABORTED_EXIT
+ABORTED_NAME = hostprocs.died_of(ABORTED)
 # The laptop's vision-server.log line from earlier spawns of CUDA builds with CUDA hidden
 # (vision-20261119-130910.log:235): a CPU-only engine says it, and it is no GPU contact.
 CUDA_HIDDEN_LINE = ("ggml_cuda_init: failed to initialize CUDA: no CUDA-capable device is "
@@ -144,17 +158,19 @@ def isolated_state():
 
 @contextlib.contextmanager
 def temp_home():
-    """HOME pointed at a fresh temp dir (expanduser reads it per call), restored after."""
-    saved = os.environ.get("HOME")
+    """The home directory pointed at a fresh temp dir (expanduser reads it per call: HOME on
+    Linux, USERPROFILE on Windows, so both are set), restored after."""
+    saved = {k: os.environ.get(k) for k in ("HOME", "USERPROFILE")}
     with tempfile.TemporaryDirectory() as d:
-        os.environ["HOME"] = d
+        os.environ.update(HOME=d, USERPROFILE=d)
         try:
             yield d
         finally:
-            if saved is None:
-                os.environ.pop("HOME", None)
-            else:
-                os.environ["HOME"] = saved
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
 
 
 # ---- RT-01 / RT-02: argv ---------------------------------------------------------------
@@ -188,13 +204,15 @@ def rt02_a_flag_the_binary_does_not_list_is_never_passed():
 
 # ---- RT-03: env ------------------------------------------------------------------------
 def rt03_env_hides_cuda_and_vulkan_and_leaves_the_caller_alone():
-    """RT-03 (FR-2, D-1 adopt): LD_LIBRARY_PATH is the binary's directory, CUDA and Vulkan
-    are both hidden, and the caller's dict is not mutated."""
+    """RT-03 (FR-2, D-1 adopt): the loader looks in the binary's directory first (the host
+    layer's library variable: LD_LIBRARY_PATH on Linux, the front of PATH on Windows), CUDA
+    and Vulkan are both hidden, the caller's PATH entry is kept, and the caller's dict is not
+    mutated."""
     base = {"PATH": "/x"}
     env = server._own_engine_env(base, "/b/d/llama-server")
-    assert env["LD_LIBRARY_PATH"] == "/b/d", env
+    assert env[hosttools.LIBRARY_VAR].split(os.pathsep)[0] == "/b/d", env
     assert env["CUDA_VISIBLE_DEVICES"] == "" and env["GGML_VK_VISIBLE_DEVICES"] == "", env
-    assert env["PATH"] == "/x", env
+    assert "/x" in env["PATH"].split(os.pathsep), env
     assert base == {"PATH": "/x"}, base
 
 
@@ -261,6 +279,26 @@ def rt05_gpu_kinds_come_from_the_name_and_the_libraries():
                                 else set()) for d, fs in files.items())
 
 
+def rt05_gpu_kinds_of_windows_runtimes_read_the_same_way():
+    """FR-4 on Windows names: a real listing of a Windows machine's backends directory
+    (lmstudio_backends_win.json: llama.cpp-win-* directories, ggml-<kind>.dll libraries) gives
+    the same kinds as the Linux names do, on either system (the reader is pure). A directory
+    name without the kind is told by its library alone."""
+    files = _json_fixture("lmstudio_backends_win.json")["files"]
+    kinds = server._backend_gpu_kinds
+    assert len(files) == 7 and all(d.startswith("llama.cpp-win-") for d in files), list(files)
+    assert all(kinds(d, fs) == ({"cuda"} if "cuda" in d else {"vulkan"} if "vulkan" in d
+                                else set()) for d, fs in files.items())
+    plain = "llama.cpp-win-x86_64-avx2-1.104.2"
+    assert kinds(plain, files[plain]) == set(), "ggml-base.dll and ggml-cpu.dll are no GPU"
+    assert kinds(plain, ["ggml-base.dll", "ggml-vulkan.dll"]) == {"vulkan"}
+    assert kinds(plain, ["ggml-cuda.dll", "GGML-HIP.DLL"]) == {"cuda", "rocm"}
+    assert kinds(plain, ["ggml-sycl.dll", "ggml_llamacpp.dll", "llama.dll"]) == {"other-gpu"}
+    # No runtime of that listing ships a llama-server, so none is a candidate: the names
+    # alone never make one.
+    assert not any(f.lower().startswith("llama-server") for fs in files.values() for f in fs)
+
+
 def rt06_cpu_hold_needs_device_and_the_projector_flag_for_non_cuda():
     """RT-06 (FR-5): a non-CUDA backend is held only with --device (and, with a projector,
     --no-mmproj-offload); CUDA is held by the env; no GPU kind needs nothing."""
@@ -312,17 +350,19 @@ def rt07_the_whole_laptop_listing_picks_the_cpu_build_at_the_top_version():
 
 # ---- RT-08..RT-10: the exit detail and the GPU-contact classifier ----------------------------
 def rt08_exit_detail_names_the_signal_the_lines_and_the_cause():
-    """RT-08 (FR-8): rc=-6 on the laptop's V-2c log names SIGABRT, quotes the
-    ErrorOutOfDeviceMemory line and says it reached a Vulkan GPU; at most 3 log lines."""
+    """RT-08 (FR-8): an aborted engine's return code (rc=-6, SIGABRT, on Linux; the abort
+    status on Windows: hostprocs.ABORTED_EXIT and its name) on the laptop's V-2c log is
+    named, the ErrorOutOfDeviceMemory line is quoted and it says it reached a Vulkan GPU; at
+    most 3 log lines."""
     log = _text_fixture("vision_server_vulkan_oom.log")
-    detail = server._own_exit_detail(-6, log)
-    assert "rc=-6 (SIGABRT)" in detail, detail
+    detail = server._own_exit_detail(ABORTED, log)
+    assert ABORTED_NAME and f"rc={ABORTED} ({ABORTED_NAME})" in detail, detail
     assert "ErrorOutOfDeviceMemory" in detail and "Vulkan GPU" in detail, detail
     assert "GGML_ASSERT(buffer) failed" in detail, detail
     assert "security: no API key" not in detail, "a W line that is not an error"
     assert detail.count(" | ") <= 2, detail
     plain = server._own_exit_detail(1, "")
-    assert "rc=1" in plain and "SIG" not in plain and "GPU" not in plain, plain
+    assert "rc=1" in plain and "(" not in plain and "GPU" not in plain, plain
     assert "/x/vision-server.log" in server._own_exit_detail(-9, "", "/x/vision-server.log")
 
 
@@ -351,7 +391,7 @@ def ec14_the_log_segment_restarts_when_the_log_was_rotated():
     the file is now shorter than that offset (it was rotated)."""
     with tempfile.TemporaryDirectory() as d:
         p = os.path.join(d, "vision-server.log")
-        with open(p, "w") as f:
+        with open(p, "w", newline="\n") as f:       # the engine writes bytes: offsets are bytes
             f.write("old engine line\nthis spawn\n")
         assert server._read_log_segment(p, len("old engine line\n")) == "this spawn\n"
         assert server._read_log_segment(p, 10 ** 6) == "old engine line\nthis spawn\n"
@@ -410,38 +450,112 @@ def fr10_a_written_record_round_trips_and_a_legacy_one_is_stale():
             assert "UNVERIFIED" in server._doctor_own_line(rec)
 
 
+# ---- _stop_own: only the recorded engine is ever signalled ------------------------------------
+def _sleeper(state, *args):
+    """A real, idle process of this user (this interpreter, sleeping), with `args` on its
+    command line, and its start time once the system reports one."""
+    script = os.path.join(state, "sleeper.py")
+    with open(script, "w") as f:
+        f.write("import time\ntime.sleep(120)\n")
+    proc = subprocess.Popen([sys.executable, script, *args])
+    deadline = time.monotonic() + 10
+    while hostprocs.started(proc.pid) is None and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return proc, hostprocs.started(proc.pid)
+
+
+def _stopped_by_stop_own(proc):
+    """Call _stop_own on a process's pid; True when the process ended because of it."""
+    server._own.update(pid=proc.pid)
+    server._stop_own(proc.pid)
+    try:
+        proc.wait(3)
+        return True
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def fr_stop_own_stops_only_the_engine_the_record_names():
+    """A pid read from the pidfile can belong to another process by the time it is used (the
+    engine died, the number was given out again). _stop_own therefore stops a process only
+    while it is the recorded engine: the start time the record holds is its own. Real
+    processes, no double: an idle child plays the engine and, with a start time that is not
+    its own in the record, the stranger that got its number. Either way the pid and record
+    files are removed and the daemon forgets the pid."""
+    with isolated_state() as state:
+        proc, born = _sleeper(state)
+        try:
+            assert born is not None
+            server._write_own_files(proc.pid, {"digest": "d", "started": born + 1})
+            assert server._own_engine_runs(proc.pid) is False
+            assert _stopped_by_stop_own(proc) is False, "a process that is not the engine died"
+            assert server._own["pid"] is None
+            assert not os.path.exists(server._OWN_PIDFILE)
+            assert not os.path.exists(server._OWN_ARGSFILE)
+            server._write_own_files(proc.pid, {"digest": "d", "started": born})
+            assert server._own_engine_runs(proc.pid) is True
+            assert _stopped_by_stop_own(proc) is True, "the recorded engine was not stopped"
+            assert not os.path.exists(server._OWN_PIDFILE) and server._own["pid"] is None
+            assert server._own_engine_runs(proc.pid) is False, "gone: nothing to stop"
+            server._stop_own(proc.pid)                    # a dead pid: no error, no signal
+        finally:
+            _stop(proc)
+
+
+def fr_stop_own_reads_a_record_without_a_start_time_by_the_command_line():
+    """A record written by older code holds no start time. Then the process is the engine
+    only when its command line carries `--port <our port>`; any other live process with that
+    pid is left alone. Real processes, no double."""
+    with isolated_state() as state:
+        engine, _ = _sleeper(state, "--model", "w.gguf", "--port", str(server.VISION_OWN_PORT))
+        stranger, _ = _sleeper(state, "--port", str(server.VISION_OWN_PORT + 1))
+        try:
+            for proc, is_engine in ((stranger, False), (engine, True)):
+                server._write_own_files(proc.pid, {"digest": "legacy"})
+                assert server._own_engine_runs(proc.pid) is is_engine, proc.args
+                assert _stopped_by_stop_own(proc) is is_engine, proc.args
+                assert not os.path.exists(server._OWN_PIDFILE)
+        finally:
+            _stop(engine)
+            _stop(stranger)
+
+
 # ---- RTM-01..RTM-03: the approved doubles --------------------------------------------------------
-FAKE_SERVER_SH = """#!/bin/sh
-# RTM-01 fake llama-server: canned --help, and a record of the argv and hide env it got.
-if [ "$1" = "--help" ]; then
-  echo probed >> "{rec}/help-$(basename "$(dirname "$0")")"
-  cat "$(dirname "$0")/help.txt"
-  exit {help_rc}
-fi
-printf '%s\\n' "$@" > "{rec}/argv"
-env | grep -E '^(LD_LIBRARY_PATH|CUDA_VISIBLE_DEVICES|GGML_VK_VISIBLE_DEVICES)=' \
-  | sort > "{rec}/env"
-"""
+FAKE_SERVER_PY = '''
+"""RTM-01 fake llama-server: canned --help, and a record of the argv and hide env it got."""
+import os, sys
+here, rec, help_rc = os.path.dirname(os.path.abspath(__file__)), {rec!r}, {help_rc}
+if sys.argv[1:2] == ["--help"]:
+    with open(os.path.join(rec, "help-" + os.path.basename(here)), "a") as f:
+        f.write("probed\\n")
+    with open(os.path.join(here, "help.txt"), encoding="utf-8") as f:
+        sys.stdout.write(f.read())
+    sys.exit(help_rc)
+with open(os.path.join(rec, "argv"), "w", encoding="utf-8") as f:
+    f.write("".join(arg + "\\n" for arg in sys.argv[1:]))
+with open(os.path.join(rec, "env"), "w", encoding="utf-8") as f:
+    f.write("".join(k + "=" + os.environ[k] + "\\n" for k in sorted({keys!r}) if k in os.environ))
+'''
 
 
 def _fake_backend(home, name, rec, help_text, libs=(), help_rc=0):
-    """A fake LM Studio runtime directory under `home`, whose llama-server is FAKE_SERVER_SH."""
+    """A fake LM Studio runtime directory under `home`, whose llama-server is FAKE_SERVER_PY
+    (installed by standin.program: started by path on Linux and on Windows). Returns the
+    program's path, the one _backend_candidates finds."""
     d = os.path.join(home, ".lmstudio", "extensions", "backends", name)
     os.makedirs(d)
     for lib in libs:
         open(os.path.join(d, lib), "w").close()
-    with open(os.path.join(d, "help.txt"), "w") as f:
+    with open(os.path.join(d, "help.txt"), "w", encoding="utf-8") as f:
         f.write(help_text)
-    binp = os.path.join(d, "llama-server")
-    with open(binp, "w") as f:
-        f.write(FAKE_SERVER_SH.format(rec=rec, help_rc=help_rc))
-    os.chmod(binp, 0o755)
-    return binp
+    keys = (hosttools.LIBRARY_VAR, *HIDE_VARS)
+    return standin.program(d, server.ENGINE_PROGRAM,
+                           FAKE_SERVER_PY.format(rec=rec, help_rc=help_rc, keys=keys))
 
 
 def rtm01_probe_and_spawn_use_what_the_selection_decided():
     """RTM-01 (FR-1, FR-2, FR-3, FR-6, NFR-2). APPROVED double (user, 2026-11-19, D-4): a
-    fake `llama-server` shell script per runtime directory under a temp HOME, printing a
+    fake `llama-server` program per runtime directory under a temp HOME, printing a
     canned --help (the laptop's listing) and recording its argv and hide env. The real
     _backend_llama_server, _probe_help and _spawn_own run against it."""
     help_text = _text_fixture("llama_server_help_vulkan_avx2_2.73.0.txt")
@@ -464,10 +578,12 @@ def rtm01_probe_and_spawn_use_what_the_selection_decided():
         with open(os.path.join(rec, "argv")) as f:
             got = f.read().split("\n")
         assert got[got.index("--device") + 1] == "none" and "--no-mmproj-offload" in got, got
-        with open(os.path.join(rec, "env")) as f:
-            got_env = f.read().split("\n")
-        assert f"LD_LIBRARY_PATH={os.path.dirname(vk)}" in got_env, got_env
-        assert "CUDA_VISIBLE_DEVICES=" in got_env and "GGML_VK_VISIBLE_DEVICES=" in got_env
+        with open(os.path.join(rec, "env"), encoding="utf-8") as f:
+            got_env = dict(ln.split("=", 1) for ln in f.read().split("\n") if ln)
+        assert got_env[hosttools.LIBRARY_VAR].split(os.pathsep)[0] == os.path.dirname(vk), \
+            got_env
+        assert got_env["CUDA_VISIBLE_DEVICES"] == "" == got_env["GGML_VK_VISIBLE_DEVICES"], \
+            got_env
         # EC-2 / EC-8: the Vulkan build's --help fails (rc 1): flags unknown, it is refused
         # and the CPU build is picked; the refusal is named when nothing else is left.
         os.remove(vk)
@@ -571,18 +687,21 @@ def rtm02_ready_only_after_an_image_answered():
 
 def rtm03_the_crash_detail_end_to_end():
     """RTM-03 (FR-8, FR-9). APPROVED double (user, 2026-11-19, D-4): a fake `llama-server`
-    that writes the laptop's V-2c log lines and kills itself with SIGABRT. The failed detail
-    names SIGABRT and the Vulkan cause, from this spawn's log segment only."""
+    that writes the laptop's V-2c log lines and aborts (os.abort(): SIGABRT on Linux, the
+    abort status on Windows). The failed detail names that return code and the Vulkan cause,
+    from this spawn's log segment only."""
     with isolated_state() as state, temp_home() as home:
         crash_log = os.path.join(state, "v2-today.log")
         with open(crash_log, "w") as f:
             f.write(_text_fixture("vision_server_vulkan_oom.log"))
         d = os.path.join(home, ".lmstudio", "extensions", "backends", VK)
         os.makedirs(d)
-        binp = os.path.join(d, "llama-server")
-        with open(binp, "w") as f:
-            f.write(f'#!/bin/sh\ncat "{crash_log}"\nkill -ABRT $$\n')
-        os.chmod(binp, 0o755)
+        binp = standin.program(d, server.ENGINE_PROGRAM, (
+            "import os, sys\n"
+            f"with open({crash_log!r}, encoding='utf-8') as f:\n"
+            "    sys.stdout.write(f.read())\n"
+            "sys.stdout.flush()\n"
+            "os.abort()\n"))
         with open(os.path.join(state, "vision-server.log"), "w") as f:
             f.write(f"{CUDA_HIDDEN_LINE}\nE previous spawn: GGML_ASSERT(old) failed\n")
         backend = _cand(VK, ["libggml-vulkan.so"], _laptop_flags())._replace(binp=binp)
@@ -594,7 +713,7 @@ def rtm03_the_crash_detail_end_to_end():
         finally:
             _stop(spawn.proc)
         assert ok is False, detail
-        assert "rc=-6 (SIGABRT)" in detail and "Vulkan GPU" in detail, detail
+        assert f"rc={ABORTED} ({ABORTED_NAME})" in detail and "Vulkan GPU" in detail, detail
         assert "ErrorOutOfDeviceMemory" in detail, detail
         assert "previous spawn" not in detail, "only this spawn's log segment is quoted"
 
@@ -602,7 +721,7 @@ def rtm03_the_crash_detail_end_to_end():
 # ---- bug_vision_cpu_host_ram: the host-RAM gate at engine start ---------------------------
 # IGORLM_VISION_RAM_MB is the gate's documented knob, read per check: a need no host has
 # refuses on any machine, a need of 1 MiB fits on any machine. That is configuration over this
-# host's real /proc/meminfo, not a test double.
+# host's real memory (hostprocs.meminfo), not a test double.
 RAM_ENV = "IGORLM_VISION_RAM_MB"
 NO_HOST_HAS = str(1024 ** 3)                     # MiB: 1 EiB
 ANY_HOST_HAS = "1"
@@ -745,6 +864,36 @@ def tm01_a_running_engine_is_served_when_a_start_would_be_refused():
             _stop(proc)
 
 
+def fr_the_engine_and_the_weights_are_read_from_the_home_lmstudio_is_found_in():
+    """The own engine's runtimes and weights come from LM Studio's home as lmstudio_locate
+    finds it, not from a literal ~/.lmstudio. Measured 2026-12-20 (Windows 11, LM Studio
+    0.4.32, home named by IGORLM_LMSTUDIO_HOME): the literal read "no llama-server backend
+    installed" and "no local model weights on disk" with both on disk. A models folder moved
+    in LM Studio's own settings is followed too."""
+    with isolated_state() as state, temp_home() as home, tempfile.TemporaryDirectory() as far:
+        rec = os.path.join(state, "rec")
+        os.makedirs(rec)
+        assert server._backend_candidates() == [], "an empty home has no runtime"
+        saved = os.environ.get("IGORLM_LMSTUDIO_HOME")
+        os.environ["IGORLM_LMSTUDIO_HOME"] = os.path.join(far, ".lmstudio")
+        try:
+            binp = _fake_backend(far, "llama.cpp-linux-x86_64-avx2-9.9.8", rec, "usage\n")
+            assert [c.binp for c in server._backend_candidates()] == [binp]
+            assert server._vision_models_dir() == os.path.join(far, ".lmstudio", "models")
+            moved = os.path.join(far, "moved-models")
+            os.makedirs(moved)
+            with open(os.path.join(far, ".lmstudio", "settings.json"), "w",
+                      encoding="utf-8") as f:
+                json.dump({"downloadsFolder": moved}, f)
+            assert server._vision_models_dir() == moved
+        finally:
+            if saved is None:
+                os.environ.pop("IGORLM_LMSTUDIO_HOME", None)
+            else:
+                os.environ["IGORLM_LMSTUDIO_HOME"] = saved
+        assert not os.listdir(home), "nothing was read from or written to the user's home"
+
+
 TESTS = [rt01_argv_gets_the_cpu_hold_flags_the_binary_lists,
          rt02_a_flag_the_binary_does_not_list_is_never_passed,
          rt03_env_hides_cuda_and_vulkan_and_leaves_the_caller_alone,
@@ -752,6 +901,7 @@ TESTS = [rt01_argv_gets_the_cpu_hold_flags_the_binary_lists,
          rt04_help_flags_parse_the_laptop_listing_and_both_forms,
          rt04_help_cache_key_is_realpath_mtime_and_size,
          rt05_gpu_kinds_come_from_the_name_and_the_libraries,
+         rt05_gpu_kinds_of_windows_runtimes_read_the_same_way,
          rt06_cpu_hold_needs_device_and_the_projector_flag_for_non_cuda,
          rt07_pick_is_deterministic_and_drops_what_cannot_be_held,
          rt07_the_whole_laptop_listing_picks_the_cpu_build_at_the_top_version,
@@ -762,6 +912,8 @@ TESTS = [rt01_argv_gets_the_cpu_hold_flags_the_binary_lists,
          rt11_spawn_uses_the_one_env_builder,
          rt12_the_staleness_digest_covers_the_hide_env,
          fr10_a_written_record_round_trips_and_a_legacy_one_is_stale,
+         fr_stop_own_stops_only_the_engine_the_record_names,
+         fr_stop_own_reads_a_record_without_a_start_time_by_the_command_line,
          rtm01_probe_and_spawn_use_what_the_selection_decided,
          rtm02_ready_only_after_an_image_answered,
          rtm03_the_crash_detail_end_to_end,
@@ -771,7 +923,8 @@ TESTS = [rt01_argv_gets_the_cpu_hold_flags_the_binary_lists,
          it04_the_tool_text_for_a_refusal_and_for_any_other_failure,
          it05_doctor_shows_the_host_ram_line,
          rt03_the_stale_size_claim_is_gone,
-         tm01_a_running_engine_is_served_when_a_start_would_be_refused]
+         tm01_a_running_engine_is_served_when_a_start_would_be_refused,
+         fr_the_engine_and_the_weights_are_read_from_the_home_lmstudio_is_found_in]
 
 if __name__ == "__main__":
     failed = 0

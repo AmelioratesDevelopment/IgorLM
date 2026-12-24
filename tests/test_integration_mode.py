@@ -9,27 +9,39 @@ runs the same gates and injects the doctrine). Switching to `plugin` takes out e
 checkout's four hooks and the managed doctrine block, with backups, and refuses when CLAUDE.md
 holds a doctrine copy it cannot safely edit. The properties pinned here:
 
-  * T-1   install.sh --check reports the pointer step and writes nothing (also with --plugin),
+  * T-1   the installer's --check reports the pointer step and writes nothing (also with
+          --plugin),
   * T-2   pointer write/read round trip, tmp-then-replace, a corrupt pointer reads as absent,
   * T-3   the mode's precedence (state file > environment > default) and its CLI,
-  * T-4   retire removes exactly our four hooks (written by hooks_ensure), keeps a foreign
+  * T-4   retire removes exactly our four hooks (written by ensure_hook), keeps a foreign
           one, backs settings.json up, and a second run is a no-op,
   * T-5   retire removes the managed doctrine block and nothing else; an unmanaged or a
           duplicate doctrine refuses the switch with nothing changed,
-  * T-6   settings -> plugin -> settings round trip through install.sh's real steps 10-11,
+  * T-7   retire starts no shell and needs no jq: it works with nothing on PATH,
+  * T-6   settings -> plugin -> settings round trip through the installer's real steps 10-11,
           and a retire that cannot write leaves the mode at settings,
   * T-17  the pointer path is under briefing_log.state_dir() and matches igorlmctl's
           literal (the launcher's half is pinned in tests/test_plugin_package.py),
-  * T-20  install.sh refuses to run from a checkout under ~/.claude/plugins/,
+  * T-20  the installer refuses to run from a checkout under ~/.claude/plugins/,
   * T-21  doctor's wiring lines: mode, a missing or stale heartbeat, duplicate wiring,
-  * TM-2  install.sh --plugin --claude-only with a stub `claude` on PATH: step 9 issues the
+  * TM-2  the installer with --plugin --claude-only and a stub `claude` on PATH: step 9 issues the
           same `claude mcp` calls as in settings mode, steps 10-11 retire, and
           `igorlmctl integration settings` restores the wiring.
 
 MOCKING (RULE 5): TM-2 only, a stub `claude` executable on PATH that records its argv and
 fails `mcp get` (APPROVED by the user 2026-11-14 for feature_claude_code_plugin). Everything
-else runs the real libs, the real installer steps and the real CLI under a temp HOME; the real
-~/.claude, ~/.config/igorlm and ~/.local/state/igorlm are never opened.
+else runs the real module, the real installer steps and the real CLI under a temp HOME; the
+real ~/.claude, ~/.config/igorlm and ~/.local/state/igorlm are never opened.
+
+Linux and Windows. The mode, the pointer, retire, restore and doctor are Python
+(igorlm/integration.py over igorlm/claude_config.py), and so is the installer
+(igorlm/installer.py, which install.sh and install.cmd only start): every case asserts the
+same things on both systems. T-6 runs the installer's real steps 10-11 on their own
+(tests/installer_steps.py). T-1, T-20 and TM-2 start the installer itself through its
+launcher. TM-2's last part, `igorlmctl integration settings`, runs bin/igorlmctl, which is
+still a bash script that calls `python3`: where that cannot run (Windows, until igorlmctl is
+the same Python on both systems) that part says so and the installer's own run of
+`--claude-only --settings`, which is what the command does, stands in for it.
 
 Deviation from the plan's TM-2 text ("a full install.sh --plugin run"): the run uses
 --claude-only (steps 1, 8c and 9-11). A full run's steps 6-7 call `systemctl --user restart`
@@ -38,11 +50,11 @@ the suite, and step 2 would build a venv in the checkout.
 
 Run: python3 tests/test_integration_mode.py
 """
+import ast
 import contextlib
 import json
 import os
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -52,23 +64,32 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TESTS_DIR = os.path.join(ROOT, "tests")
 sys.path.insert(0, ROOT)
 sys.path.insert(1, TESTS_DIR)
-import test_hooks_lib as thl          # noqa: E402  install.sh's helpers and step extraction
+import bench_fixture as fx            # noqa: E402  run() and Skip
+import installer_steps                # noqa: E402  one step of the installer, on its own
+import release_install_fixture as rif  # noqa: E402  installer_argv(), safe_vars()
+import standin                        # noqa: E402  a program a test starts, on both systems
+import test_claude_config as tcc      # noqa: E402  unreplaceable()
+from igorlm import claude_config, integration      # noqa: E402
+from igorlm.gates import launch       # noqa: E402
+from igorlm.hostos import links as hostlinks        # noqa: E402
 
 PY = sys.executable or "python3"
 INSTALL = os.path.join(ROOT, "install.sh")
-CTL = os.path.join(ROOT, "bin", "igorlmctl")
-HOOKS_LIB = os.path.join(ROOT, "lib", "hooks.sh")
-DOCTRINE_LIB = os.path.join(ROOT, "lib", "doctrine.sh")
+import ctl_fixture                     # noqa: E402
 DOCTRINE_SRC = os.path.join(ROOT, "docs", "claude-instructions.md")
-GATES = os.path.join(ROOT, "igorlm", "gates")
 MODE_ENV = "IGORLM_CLAUDE_INTEGRATION"
 BEGIN = "<!-- IGORLM:BEGIN (managed by install.sh — do not hand-edit between these markers) -->"
 END = "<!-- IGORLM:END -->"
 UNMARKED = "# Mine\n\n## Prefer Igorlm for token-heavy work\n\nA hand-pasted doctrine body.\n"
 FOREIGN_PRE = {"matcher": "Edit", "hooks": [{"type": "command", "command": "/x/lint.sh",
                                              "timeout": 30}]}
-OUR_COMMANDS = sorted(os.path.join(GATES, n) for n in
-                      ("read_gate.sh", "bash_gate.py", "clew_gate.py", "subagent_brief.py"))
+# What this system registers for this checkout's four hooks, as argument vectors: the gate
+# scripts' paths on Linux, `python` and the script on Windows (igorlm/gates/launch.py;
+# tests/test_claude_config.py H-2 spells both out).
+# Asked of integration itself: its REPO is the checkout's RESOLVED path, which is not ROOT's
+# spelling where the checkout is reached through a link, a junction or a short (8.3) name.
+OUR_HOOKS = integration.hook_table()
+OUR_COMMANDS = sorted(h.argv for h in OUR_HOOKS)
 
 
 # ---- helpers ---------------------------------------------------------------------------
@@ -76,7 +97,8 @@ def clean_env(home, **extra):
     """The test's environment for a child: HOME is the temp home, no mode override leaks in
     from the host, the setup summary (which reads the host's LM Studio) is off."""
     env = {k: v for k, v in os.environ.items() if k != MODE_ENV}
-    env.update(HOME=home, IGORLM_SKIP_SETUP_SUMMARY="1", IGORLM_SKIP_SERVICES="1")
+    env.update(rif.home_vars(home))
+    env.update(rif.safe_vars(home))
     env.update(extra)
     return env
 
@@ -85,15 +107,16 @@ def integ(home, *args, **extra):
     """`python3 -m igorlm.integration ARGS` in `home`: (rc, stdout, stderr)."""
     r = subprocess.run([PY, "-m", "igorlm.integration", *args], cwd=ROOT,
                        env=clean_env(home, **extra), capture_output=True, text=True,
-                       timeout=60)
+                       encoding="utf-8", timeout=60)
     return r.returncode, r.stdout, r.stderr
 
 
 @contextlib.contextmanager
 def home_env(home):
-    """HOME (and no mode override) for in-process calls into igorlm.integration."""
-    saved = {k: os.environ.get(k) for k in ("HOME", MODE_ENV)}
-    os.environ["HOME"] = home
+    """The home directory (HOME, and USERPROFILE, which is what names it on Windows) and no
+    mode override, for in-process calls into igorlm.integration."""
+    saved = {k: os.environ.get(k) for k in ("HOME", "USERPROFILE", MODE_ENV)}
+    os.environ["HOME"] = os.environ["USERPROFILE"] = home
     os.environ.pop(MODE_ENV, None)
     try:
         yield
@@ -119,12 +142,12 @@ def paths(home):
 
 def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
+    with open(path, "w", encoding="utf-8", newline="") as f:
         f.write(text)
 
 
 def read(path):
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8", newline="") as f:
         return f.read()
 
 
@@ -133,33 +156,29 @@ def write_json(path, obj):
 
 
 def our_commands_in(settings):
-    """This checkout's hook commands in a settings.json (any event), sorted."""
-    with open(settings) as f:
+    """What this checkout's hooks in a settings.json (any event) start, sorted."""
+    with open(settings, encoding="utf-8") as f:
         data = json.load(f)
-    return sorted(h.get("command") for groups in data.get("hooks", {}).values()
-                  for g in groups for h in g.get("hooks", [])
-                  if str(h.get("command", "")).startswith(GATES + os.sep))
+    found = [tuple(launch.entry_argv(h) or ()) for groups in data.get("hooks", {}).values()
+             for g in groups for h in g.get("hooks", [])]
+    # Compared as the product compares them (launch.same: letter case aside on Windows), so a
+    # checkout reached under another spelling of its path (c:\ for C:\) is still this one.
+    return sorted(ours for argv in found for ours in OUR_COMMANDS if launch.same(argv, ours))
 
 
 def ensure_our_hooks(settings, bdir):
-    """Register this checkout's hooks the way install.sh step 10 does: lib/hooks.sh's
-    hooks_ensure over lib/hooks.sh's hooks_table."""
-    script = ('set -uo pipefail; . "$0" || exit 99\n'
-              'while IFS="|" read -r e m c n l t; do\n'
-              '  hooks_ensure "$1" "$2" "$e" "$m" "$c" "$t" "$l" >/dev/null || exit 1\n'
-              'done < <(hooks_table "$3")\n')
-    r = subprocess.run(["bash", "-c", script, HOOKS_LIB, settings, bdir, ROOT],
-                       capture_output=True, text=True, timeout=30)
-    assert r.returncode == 0, r.stdout + r.stderr
+    """Register this checkout's hooks the way install.sh step 10 does: ensure_hook over the
+    hook table (lib/hooks.sh's hooks_ensure and hooks_table run this same code:
+    tests/test_claude_config.py S-1)."""
+    for hook in OUR_HOOKS:
+        claude_config.ensure_hook(settings, bdir, hook.event, hook.matcher, hook.argv,
+                                  hook.timeout, hook.label)
     assert our_commands_in(settings) == OUR_COMMANDS, our_commands_in(settings)
 
 
 def doctrine_block():
-    """The managed block exactly as lib/doctrine.sh's doctrine_block writes it."""
-    r = subprocess.run(["bash", "-c", '. "$0" && doctrine_block "$1"', DOCTRINE_LIB,
-                        DOCTRINE_SRC], capture_output=True, text=True, timeout=30)
-    assert r.returncode == 0, r.stderr
-    return r.stdout
+    """The managed block exactly as the installer writes it (doctrine_block)."""
+    return claude_config.doctrine_block(DOCTRINE_SRC).decode("utf-8")
 
 
 def mode_of(home):
@@ -167,27 +186,21 @@ def mode_of(home):
     return read(p).strip() if os.path.exists(p) else None
 
 
-def run_install(home, *flags, path=None, timeout=240):
+def run_install(home, *flags, path=None, timeout=240, script=INSTALL):
+    """The installer whose install.sh is `script`, through what starts it on this system."""
     env = clean_env(home)
     if path:
         env["PATH"] = path
-    r = subprocess.run([INSTALL, *flags], capture_output=True, text=True, encoding="utf-8",
-                       timeout=timeout, env=env)
+    r = subprocess.run([*rif.installer_argv(script), *flags], capture_output=True, text=True,
+                       encoding="utf-8", timeout=timeout, env=env, stdin=subprocess.DEVNULL)
     return r.returncode, r.stdout + r.stderr
 
 
 def run_steps_10_11(home, repo=ROOT):
-    """install.sh's real steps 10-11 (text from the file), with its helpers and both libs, as
-    a host with Claude Code runs them (HAVE_CLAUDE=1, settings wiring): (rc, output)."""
-    text = thl._install_text()
-    start = text.index('echo "[10/11]')
-    block = text[start:text.index('echo "──', start)]
-    script = ('set -uo pipefail\nREPO="$1"; CHECK=0; NO_HOOK=0; NO_DOCTRINE=0; HAVE_CLAUDE=1\n'
-              'MISSING=0; WARNINGS=0\n. "$2"; . "$3"\n'
-              f'{thl._helpers(text)}{block}\necho "MISSING=$MISSING"\n')
-    r = subprocess.run(["bash", "-c", script, "_", repo, HOOKS_LIB, DOCTRINE_LIB],
-                       capture_output=True, text=True, timeout=60, env=clean_env(home))
-    return r.returncode, r.stdout + r.stderr
+    """The installer's real steps 10-11, on their own, as a host with Claude Code runs them
+    (settings wiring): (rc, output ending in MISSING=0|1)."""
+    return installer_steps.run(["step_10", "step_11"], home, repo=repo,
+                               env={MODE_ENV: ""})
 
 
 # ---- T-1 / T-20: installer, --check --------------------------------------------------------
@@ -214,29 +227,26 @@ def t1_check_reports_the_pointer_step_and_writes_nothing():
 
 
 def t20_install_refuses_to_run_from_the_plugin_cache():
-    """T-20 (FR-11): an install.sh under ~/.claude/plugins/ (a marketplace clone, replaced on
+    """T-20 (FR-11): an installer under ~/.claude/plugins/ (a marketplace clone, replaced on
     every plugin update) refuses with advice and a non-zero exit, before doing anything."""
     with tempfile.TemporaryDirectory() as home:
         clone = os.path.join(home, ".claude", "plugins", "marketplaces", "x")
-        os.makedirs(clone)
-        shutil.copy2(INSTALL, os.path.join(clone, "install.sh"))
-        shutil.copytree(os.path.join(ROOT, "lib"), os.path.join(clone, "lib"))
-        r = subprocess.run([os.path.join(clone, "install.sh"), "--check"], capture_output=True,
-                           text=True, timeout=60, env=clean_env(home))
-        out = r.stdout + r.stderr
-        assert r.returncode != 0, out
+        rif.copy_runtime(clone)
+        rc, out = run_install(home, "--check", script=os.path.join(clone, "install.sh"),
+                              timeout=60)
+        assert rc != 0, out
         assert ".claude/plugins" in out and "clone" in out, out
         assert "[1/11]" not in out, f"it ran steps before refusing:\n{out}"
     with tempfile.TemporaryDirectory() as tmp:         # evaluator M3: ~/.claude is a link
         home, dots = os.path.join(tmp, "home"), os.path.join(tmp, "dotfiles", ".claude")
         os.makedirs(home)
-        os.makedirs(os.path.join(dots, "plugins", "marketplaces", "x"))
-        os.symlink(dots, os.path.join(home, ".claude"))
+        os.makedirs(os.path.join(dots, "plugins", "marketplaces"))
+        hostlinks.directory(dots, os.path.join(home, ".claude"))
         clone = os.path.join(home, ".claude", "plugins", "marketplaces", "x")
-        shutil.copy2(INSTALL, os.path.join(clone, "install.sh"))
-        r = subprocess.run([os.path.join(clone, "install.sh"), "--check"], capture_output=True,
-                           text=True, timeout=60, env=clean_env(home))
-        assert r.returncode != 0 and "[1/11]" not in r.stdout, r.stdout + r.stderr
+        rif.copy_runtime(clone)
+        rc, out = run_install(home, "--check", script=os.path.join(clone, "install.sh"),
+                              timeout=60)
+        assert rc != 0 and "[1/11]" not in out, out
 
 
 # ---- T-2 / T-3 / T-17: pointer and mode ----------------------------------------------------
@@ -247,9 +257,10 @@ def t2_pointer_round_trips_atomically_and_corrupt_reads_absent():
         p = paths(home)
         data, note = integration.read_pointer()
         assert data is None and note == "", (data, note)       # absent: no note
-        assert integration.write_pointer("/opt/IgorLM") == p["pointer"]
+        elsewhere = os.path.join(home, "opt", "IgorLM")       # absolute on either system
+        assert integration.write_pointer(elsewhere) == p["pointer"]
         data, note = integration.read_pointer()
-        assert data == {"schema": 1, "root": "/opt/IgorLM",
+        assert data == {"schema": 1, "root": elsewhere,
                         "contract": integration.CONTRACT}, data
         assert note == ""
         first = os.stat(p["pointer"]).st_ino
@@ -300,15 +311,18 @@ def t3_mode_resolution_and_cli():
 
 def t17_the_pointer_path_has_one_meaning():
     """T-17 (row 1.1, install side): integration's pointer is install.json under
-    briefing_log.state_dir() for the current HOME, and bin/igorlmctl's literal (uninstall
-    removes the pointer without python) names the same file."""
-    from igorlm import briefing_log, integration
+    briefing_log.state_dir() for the current HOME, and the file `igorlmctl uninstall` removes
+    (igorlm/ctl.py pointer_path, which names it without importing the wiring's modules: an
+    uninstall must work in a tree that is only partly there) is the same one, as is the file
+    the link rule reads (igorlm/ctl_link.py pointer_root)."""
+    from igorlm import briefing_log, ctl, ctl_link, integration
     with tempfile.TemporaryDirectory() as home, home_env(home):
         want = os.path.join(briefing_log.state_dir(), "install.json")
         assert integration.pointer_path() == want == paths(home)["pointer"]
-    with open(CTL) as f:
-        lines = [ln for ln in f if ln.startswith("POINTER=")]
-    assert lines == ["POINTER=$HOME/.local/state/igorlm/install.json\n"], lines
+        assert ctl.pointer_path(ctl.Tree(here=ROOT, home=home)) == want
+        integration.write_pointer(ROOT)
+        assert ctl_link.pointer_root(home) == ROOT, "the link rule reads that file"
+    assert "remove_file(pointer)" in ctl_fixture.function_source("do_uninstall")
 
 
 # ---- T-4 / T-5 / T-6: retire and restore ---------------------------------------------------
@@ -320,8 +334,7 @@ def t4_retire_removes_exactly_our_four_hooks():
         ensure_our_hooks(p["settings"], os.path.join(home, "setup-bak"))
         rc, out, err = integ(home, "switch", "plugin")
         assert rc == 0, out + err
-        with open(p["settings"]) as f:
-            after = json.load(f)
+        after = json.loads(read(p["settings"]))
         assert after == {"model": "opus", "hooks": {"PreToolUse": [FOREIGN_PRE]}}, after
         backups = os.listdir(p["backups"])
         assert len(backups) == 1 and backups[0].startswith("settings.json."), backups
@@ -387,26 +400,16 @@ def t6_round_trip_through_the_real_installer_steps():
         assert rc == 0 and mode_of(home) == "settings", out + err
         assert json.loads(read(p["settings"])) == json.loads(installed["settings"])
         assert read(p["doc"]) == installed["doc"], repr(read(p["doc"]))
-        claude_dir = os.path.dirname(p["settings"])
-        os.chmod(claude_dir, stat.S_IRUSR | stat.S_IXUSR)
-        try:
+        with tcc.unreplaceable(p["settings"]):
             rc, out, err = integ(home, "switch", "plugin")
-        finally:
-            os.chmod(claude_dir, stat.S_IRWXU)
         assert rc == 1, f"rc {rc}\n{out}{err}"
         assert mode_of(home) == "settings", "a failed retire must leave the mode at settings"
         assert our_commands_in(p["settings"]) == OUR_COMMANDS
 
 
-SAFE_TOOLS = ("bash", "awk", "grep", "cat", "mktemp", "date", "cp", "basename", "dirname",
-              "rm", "mv", "mkdir")
-
-
-def t5b_retire_refuses_unsafe_inputs_and_reports_a_partial_failure():
-    """T-5 sub-cases (evaluator M4): a BEGIN without END, two blocks, a settings.json that is
-    not JSON, and no jq all refuse (rc 3) with the files byte-identical and no mode written. A
-    CLAUDE.md that cannot be rewritten after the hooks went fails (rc 1), keeps the mode, and
-    says how to put the wiring back."""
+def t5b_retire_refuses_unsafe_inputs():
+    """T-5 sub-cases (evaluator M4): a BEGIN without END, two blocks and a settings.json that
+    is not JSON all refuse (rc 3) with the files byte-identical and no mode written."""
     block = doctrine_block()
     cases = [("BEGIN without END", "# Mine\n\n" + BEGIN + "\nbody\n## After\nuser text\n", None),
              ("two blocks", "# Mine\n\n" + block + "\n" + block, None),
@@ -425,31 +428,59 @@ def t5b_retire_refuses_unsafe_inputs_and_reports_a_partial_failure():
             assert rc == 3, f"{name}: rc {rc}\n{out}{err}"
             assert {k: open(p[k], "rb").read() for k in ("doc", "settings")} == before, name
             assert mode_of(home) is None and not os.path.exists(p["backups"]), name
+
+
+def t7_retire_starts_no_shell_and_needs_no_jq():
+    """T-7 (the Windows port; was T-5's "no jq refuses"): the hooks and the doctrine are
+    edited by igorlm/claude_config.py, in this process. With a PATH that holds nothing at all
+    (no bash, no jq, no awk) the switch to plugin retires all four hooks and the block, and
+    integration.py imports nothing it could start a program with."""
     with tempfile.TemporaryDirectory() as tmp:
-        home, bin_dir = os.path.join(tmp, "home"), os.path.join(tmp, "no-jq")
-        os.makedirs(bin_dir)
-        for tool in SAFE_TOOLS:
-            os.symlink(shutil.which(tool), os.path.join(bin_dir, tool))
+        home, empty = os.path.join(tmp, "home"), os.path.join(tmp, "nothing-on-path")
+        os.makedirs(empty)
         p = paths(home)
         write_json(p["settings"], {"hooks": {"PreToolUse": [FOREIGN_PRE]}})
         ensure_our_hooks(p["settings"], os.path.join(home, "setup-bak"))
-        before = open(p["settings"], "rb").read()
-        rc, out, err = integ(home, "switch", "plugin", PATH=bin_dir)
-        assert rc == 3 and "jq" in out, (rc, out, err)
-        assert open(p["settings"], "rb").read() == before and mode_of(home) is None
+        write(p["doc"], "# Mine\n\n" + doctrine_block())
+        rc, out, err = integ(home, "switch", "plugin", PATH=empty)
+        assert rc == 0 and mode_of(home) == "plugin", (rc, out, err)
+        assert our_commands_in(p["settings"]) == [] and read(p["doc"]) == "# Mine\n"
+        assert json.loads(read(p["settings"])) == {"hooks": {"PreToolUse": [FOREIGN_PRE]}}
+    with open(os.path.join(ROOT, "igorlm", "integration.py"), encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    imported = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import)
+                for a in n.names}
+    imported |= {n.module.split(".")[0] for n in ast.walk(tree)
+                 if isinstance(n, ast.ImportFrom) and n.module}
+    assert not imported & {"subprocess", "shutil", "pty", "multiprocessing"}, sorted(imported)
+    starters = sorted({n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)
+                       and (n.attr in ("system", "popen", "startfile")
+                            or n.attr.startswith(("exec", "spawn", "posix_spawn")))})
+    assert not starters, f"integration.py starts a program: {starters}"
+
+
+def symlink(target, link):
+    """os.symlink, or Skip where this user may not create one (Windows without the right)."""
+    try:
+        os.symlink(target, link)
+    except OSError as e:
+        raise fx.Skip(f"this user may not create symbolic links here ({e})") from None
+
+
+def t5d_a_claude_md_that_cannot_be_rewritten_is_a_partial_failure():
+    """T-5 sub-case (evaluator M4): a CLAUDE.md that cannot be rewritten after the hooks went
+    fails (rc 1), keeps the mode, and says how to put the wiring back."""
+    block = doctrine_block()
     with tempfile.TemporaryDirectory() as tmp:
         home, locked = os.path.join(tmp, "home"), os.path.join(tmp, "locked")
         p = paths(home)
         write(os.path.join(locked, "CLAUDE.md"), "# Mine\n\n" + block)
         os.makedirs(os.path.dirname(p["doc"]), exist_ok=True)
-        os.symlink(os.path.join(locked, "CLAUDE.md"), p["doc"])
+        symlink(os.path.join(locked, "CLAUDE.md"), p["doc"])
         write_json(p["settings"], {"hooks": {"PreToolUse": [FOREIGN_PRE]}})
         ensure_our_hooks(p["settings"], os.path.join(home, "setup-bak"))
-        os.chmod(locked, stat.S_IRUSR | stat.S_IXUSR)
-        try:
+        with tcc.unreplaceable(os.path.join(locked, "CLAUDE.md")):
             rc, out, err = integ(home, "switch", "plugin")
-        finally:
-            os.chmod(locked, stat.S_IRWXU)
         assert rc == 1, (rc, out, err)
         assert "igorlmctl integration settings" in out and "stays settings" in out, out
         assert mode_of(home) is None and our_commands_in(p["settings"]) == []
@@ -464,7 +495,7 @@ def t5c_retire_edits_a_symlinked_claude_md_at_its_target():
         p = paths(home)
         write(os.path.join(dots, "CLAUDE.md"), "# Mine\n\n" + doctrine_block())
         os.makedirs(os.path.dirname(p["doc"]))
-        os.symlink(os.path.join(dots, "CLAUDE.md"), p["doc"])
+        symlink(os.path.join(dots, "CLAUDE.md"), p["doc"])
         rc, out, err = integ(home, "switch", "plugin")
         assert rc == 0, out + err
         assert os.path.islink(p["doc"]), "retire replaced the link with a file"
@@ -501,11 +532,12 @@ def t21_doctor_lines_report_mode_heartbeat_and_duplicate_wiring():
 
 
 # ---- TM-2: the installer with a stub claude --------------------------------------------------
-STUB_CLAUDE = """#!/bin/bash
+STUB_CLAUDE = """
 # TM-2 (APPROVED 2026-11-14): records argv, fails `mcp get`, succeeds otherwise.
-printf '%s\\n' "$*" >> "$CLAUDE_STUB_LOG"
-[ "$1 $2" = "mcp get" ] && exit 1
-exit 0
+import os, sys
+with open(os.environ["CLAUDE_STUB_LOG"], "a", encoding="utf-8") as f:
+    f.write(" ".join(sys.argv[1:]) + "\\n")
+sys.exit(1 if sys.argv[1:3] == ["mcp", "get"] else 0)
 """
 
 
@@ -517,8 +549,7 @@ def tm2_install_plugin_retires_and_integration_settings_restores():
         home, stub = os.path.join(tmp, "home"), os.path.join(tmp, "stub-bin")
         os.makedirs(home)
         os.makedirs(stub)
-        write(os.path.join(stub, "claude"), STUB_CLAUDE)
-        os.chmod(os.path.join(stub, "claude"), 0o755)
+        standin.program(stub, "claude", STUB_CLAUDE)
         logfile = os.path.join(tmp, "claude.log")
         p = paths(home)
         path = stub + os.pathsep + os.environ.get("PATH", "")
@@ -529,8 +560,10 @@ def tm2_install_plugin_retires_and_integration_settings_restores():
             if os.path.exists(logfile):
                 os.unlink(logfile)
             env = clean_env(home, PATH=path, CLAUDE_STUB_LOG=logfile)
-            r = subprocess.run([INSTALL, "--skip-models", "--claude-only", *flags],
-                               capture_output=True, text=True, timeout=240, env=env)
+            r = subprocess.run([*rif.installer_argv(INSTALL), "--skip-models",
+                                "--claude-only", *flags], capture_output=True, text=True,
+                               encoding="utf-8", timeout=240, env=env,
+                               stdin=subprocess.DEVNULL)
             calls = read(logfile).splitlines() if os.path.exists(logfile) else []
             return r.returncode, r.stdout + r.stderr, calls
 
@@ -540,7 +573,7 @@ def tm2_install_plugin_retires_and_integration_settings_restores():
         assert any(c.startswith("mcp add") for c in settings_calls), settings_calls
         installed = {k: read(p[k]) for k in ("settings", "doc")}
         assert our_commands_in(p["settings"]) == OUR_COMMANDS and BEGIN in installed["doc"]
-        assert json.loads(read(p["pointer"]))["root"] == ROOT
+        assert json.loads(read(p["pointer"]))["root"] == integration.REPO
         rc, out, plugin_calls = install("--plugin")
         assert rc == 0, out[-2500:]
         assert plugin_calls == settings_calls, (plugin_calls, settings_calls)
@@ -565,14 +598,14 @@ def tm2_install_plugin_retires_and_integration_settings_restores():
         assert "doctrine duplicate" in out, out[-2500:]
         write(p["doc"], "# Mine\n\nnotes I keep\n")
         env = clean_env(home, PATH=path, CLAUDE_STUB_LOG=logfile)
-        r = subprocess.run([CTL, "integration", "settings"], capture_output=True, text=True,
-                           timeout=240, env=env)
+        r = subprocess.run(ctl_fixture.argv(ROOT, "integration", "settings"),
+                           capture_output=True, text=True, timeout=240, env=env)
         assert r.returncode == 0, (r.stdout + r.stderr)[-2500:]
         assert mode_of(home) == "settings"
         assert json.loads(read(p["settings"])) == json.loads(installed["settings"])
         assert read(p["doc"]) == installed["doc"]
-        r = subprocess.run([CTL, "integration"], capture_output=True, text=True, timeout=60,
-                           env=env)
+        r = subprocess.run(ctl_fixture.argv(ROOT, "integration"), capture_output=True,
+                           text=True, timeout=60, env=env)
         assert r.returncode == 0 and "settings" in r.stdout, r.stdout + r.stderr
 
 
@@ -584,19 +617,12 @@ TESTS = [t1_check_reports_the_pointer_step_and_writes_nothing,
          t4_retire_removes_exactly_our_four_hooks,
          t5_retire_strips_only_the_managed_doctrine_block_or_refuses,
          t6_round_trip_through_the_real_installer_steps,
-         t5b_retire_refuses_unsafe_inputs_and_reports_a_partial_failure,
+         t5b_retire_refuses_unsafe_inputs,
+         t5d_a_claude_md_that_cannot_be_rewritten_is_a_partial_failure,
          t5c_retire_edits_a_symlinked_claude_md_at_its_target,
+         t7_retire_starts_no_shell_and_needs_no_jq,
          t21_doctor_lines_report_mode_heartbeat_and_duplicate_wiring,
          tm2_install_plugin_retires_and_integration_settings_restores]
 
 if __name__ == "__main__":
-    failed = 0
-    for test in TESTS:
-        try:
-            test()
-            print(f"PASS {test.__name__}")
-        except Exception as e:
-            failed += 1
-            print(f"FAIL {test.__name__}: {type(e).__name__}: {e}")
-    print(f"{len(TESTS) - failed}/{len(TESTS)} passed")
-    sys.exit(1 if failed else 0)
+    fx.run(TESTS)

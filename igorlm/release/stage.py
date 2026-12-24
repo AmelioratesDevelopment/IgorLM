@@ -6,7 +6,7 @@ FR-7, NFR-2; Task 2.3). `safe_extract` is the client's only extractor.
 
 No byte of the archive is extracted before its size and sha256 match the signed manifest, and
 nothing is executed or imported here at all. Extraction refuses absolute paths, `..`, drive
-letters, backslashes, symlinks, device and other non-regular entries, duplicate names (also
+letters, backslashes and NULs (in the name as the archive spells it), symlinks, device and other non-regular entries, duplicate names (also
 ones differing only in case, which collide on Windows and macOS), entries outside the single
 `igorlm-<ver>/` top folder (archive.py's layout, stripped here), and more than `max_total`
 uncompressed bytes (declared or actually read). Files are written 0755 (executable entries) or
@@ -19,10 +19,10 @@ import hashlib
 import os
 import shutil
 import stat
-import tempfile
 import unicodedata
 import zipfile
 
+from igorlm.hostos import files as hostfiles
 from igorlm.release import channel as ch
 from igorlm.release import layout as lo
 from igorlm.release import manifest as mf
@@ -57,8 +57,12 @@ def _check_name(info: zipfile.ZipInfo, prefix: str) -> str | None:
     """The entry's path below `prefix/` (None for the top folder itself); StageError when the
     name or the entry type is unsafe."""
     name = info.filename
-    if "\\" in name or "\0" in name:
-        raise _unsafe(name, "a backslash or NUL in the name")
+    # The name as the archive spells it. zipfile hands out `filename` already cut at a NUL,
+    # and on Windows with every backslash turned into "/": judged by that, a name Linux
+    # refuses would unpack on Windows, and a NUL would never be seen anywhere.
+    written = info.orig_filename
+    if "\\" in written or "\0" in written:
+        raise _unsafe(written, "a backslash or NUL in the name")
     if name.startswith("/") or (len(name) > 1 and name[1] == ":"):
         raise _unsafe(name, "an absolute path or a drive letter (C:)")
     parts = name.rstrip("/").split("/")
@@ -212,12 +216,14 @@ def download(cfg: ch.ChannelConfig, url: str, archive: mf.Archive, dest_dir: str
 
 def _place(lay: lo.Layout, extracted: str, version: str) -> str:
     """Move a verified extraction to versions/<version> (an older copy that is not current is
-    replaced: a re-run after a failed build starts clean)."""
+    replaced: a re-run after a failed build starts clean). The move is hostfiles.replace, as
+    adopt's is: on Windows a scanner that still holds one of the files just written is
+    waited out instead of failing the update."""
     target = lay.version_dir(version)
     if os.path.lexists(target):
         _discard(target)
     os.makedirs(lay.versions, exist_ok=True)
-    os.rename(extracted, target)
+    hostfiles.replace(extracted, target)
     return target
 
 
@@ -228,7 +234,7 @@ def stage_version(lay: lo.Layout, cfg: ch.ChannelConfig, m: mf.Manifest, manifes
     if lo.current_version(lay) == m.version:
         raise StageError("current", f"{m.version} is the running version; it is not staged again")
     os.makedirs(lay.staging, exist_ok=True)
-    work = tempfile.mkdtemp(prefix=f"{m.version}.", dir=lay.staging)
+    work = hostfiles.create_temp_dir(lay.staging, prefix=f"{m.version}.")
     try:
         url = ch.resolve_url(manifest_url, m.archive.url)
         zip_path = download(cfg, url, m.archive, work, timeout)

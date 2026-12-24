@@ -49,6 +49,7 @@ sys.path.insert(0, os.path.join(ROOT, "tests"))
 import test_performance_refresh as prf  # noqa: E402  (stages HOME and IGORLM_* first)
 
 from igorlm import ledger_stats as ls  # noqa: E402
+from igorlm.hostos import procs as hostprocs  # noqa: E402
 from igorlm import performance as perf  # noqa: E402
 try:
     from igorlm import perf_job as pj  # noqa: E402
@@ -93,11 +94,7 @@ def finished(r, timeout=60):
 
 
 def gone(pid):
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return True
-    return False
+    return not hostprocs.alive(pid)
 
 
 def job_file(d):
