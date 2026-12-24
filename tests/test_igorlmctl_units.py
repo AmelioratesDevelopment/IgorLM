@@ -376,6 +376,34 @@ def u8_start_and_restart_wait_until_the_daemon_listens():
     assert 'verb != "stop"' in src and "wait_for_endpoint()" in src, src
 
 
+def u9_status_and_register_use_the_editor_extensions_own_claude_program():
+    """With no `claude` on PATH and a Claude Code editor extension that ships its own copy
+    of the program, `igorlmctl status` asks that program and `igorlmctl register` registers
+    through it (claude_config.claude_program, the installer's rule). The PATH is sealed; the
+    stand-in is this suite's recorder, in the extension's folder."""
+    from igorlm import claude_config
+    with tempfile.TemporaryDirectory(prefix="igorlm-units-") as tmp:
+        home = os.path.join(tmp, "home")
+        folder = os.path.join(home, ".vscode", "extensions",
+                              "anthropic.claude-code-9.9.9-test", *claude_config.BUNDLED_PROGRAM)
+        os.makedirs(folder)
+        standin.program(folder, "claude", RECORDER)
+        env = ctl_fixture.env(home, ctl_fixture.sealed_path(tmp))
+
+        def run(*args):
+            return subprocess.run(ctl_fixture.argv(ROOT, *args), capture_output=True, text=True,
+                                  encoding="utf-8", timeout=120, stdin=subprocess.DEVNULL,
+                                  env=env, cwd=home)
+
+        r = run("status")
+        assert f"  claude    : registered ({URL})" in r.stdout, r.stdout + r.stderr
+        r = run("register")
+        assert r.returncode == 0 and "registered with Claude Code" in r.stdout, \
+            r.stdout + r.stderr
+        assert recorded(folder, "claude")[-1] == [
+            "mcp", "add", "--transport", "http", "-s", "user", "igorlm", URL]
+
+
 TESTS = [u1_status_prints_the_managers_words_and_the_registration,
          u2_start_stop_restart_act_on_the_daemon_unit_and_show_the_status,
          u3_logs_follows_the_units_journal,
@@ -385,7 +413,8 @@ TESTS = [u1_status_prints_the_managers_words_and_the_registration,
          u_tasks_the_whole_life_of_a_unit_through_igorlmctl,
          u6_a_state_file_being_replaced_still_reads_as_a_record,
          u7_without_a_claude_command_the_status_reads_claude_codes_own_file,
-         u8_start_and_restart_wait_until_the_daemon_listens]
+         u8_start_and_restart_wait_until_the_daemon_listens,
+         u9_status_and_register_use_the_editor_extensions_own_claude_program]
 
 if __name__ == "__main__":
     fx.run(TESTS)

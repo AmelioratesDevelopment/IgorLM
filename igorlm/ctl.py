@@ -559,8 +559,10 @@ def balancer_up():
 
 
 def claude_cli():
-    """The `claude` command on PATH, or None."""
-    return hosttools.on_path("claude")
+    """The `claude` command: the one on PATH, else the copy a Claude Code editor extension
+    ships (claude_config.claude_program, the installer's rule), else None."""
+    from igorlm import claude_config
+    return claude_config.claude_program(launchers.home())
 
 
 def registration():

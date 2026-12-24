@@ -176,6 +176,57 @@ HOOKS = (
 
 
 # ---- files -----------------------------------------------------------------------------------
+# Where an editor keeps the Claude Code extension under the user's home, and where the
+# extension keeps its own copy of the `claude` program (measured 2026-12-23 with the VS Code
+# extension 2.1.353 and 2.1.357 on Windows: resources\\native-binary\\claude.exe, which
+# answers `--version` and `mcp get` as the command-line install does).
+EXTENSION_ROOTS = (".vscode", ".vscode-insiders", ".vscode-server", ".cursor", ".windsurf")
+EXTENSION_GLOB = os.path.join("extensions", "anthropic.claude-code-*")
+BUNDLED_PROGRAM = ("resources", "native-binary")
+CLAUDE = "claude"
+
+
+def _version_key(folder):
+    """The numbers in an extension folder's name, to order versions (2.1.100 after 2.1.99)."""
+    return [int(n) for n in re.findall(r"\d+", os.path.basename(folder))]
+
+
+def claude_extensions(home):
+    """The folders of the Claude Code editor extensions under `home`, newest version first
+    within each editor, editors in EXTENSION_ROOTS order."""
+    import glob
+    found = []
+    for root in EXTENSION_ROOTS:
+        found += sorted(glob.glob(os.path.join(home, root, EXTENSION_GLOB)),
+                        key=_version_key, reverse=True)
+    return found
+
+
+def bundled_claude(extension):
+    """The `claude` program an editor extension ships, or None when it ships none this
+    system can start."""
+    from igorlm.hostos import tools as hosttools
+    return hosttools.program(os.path.join(extension, *BUNDLED_PROGRAM), CLAUDE)
+
+
+def claude_program(home, env=None):
+    """The `claude` program to ask and to register with: the one on PATH, else the copy the
+    newest Claude Code editor extension under `home` ships, else None. Where Claude Code is
+    installed as an extension only there is no `claude` on PATH, and the installer could not
+    register IgorLM's server (found on the first real Windows install, 2026-12-20: the user
+    was left to add it by hand through /mcp). The extension's own program is the same
+    command and writes the same configuration."""
+    from igorlm.hostos import tools as hosttools
+    on_path = hosttools.on_path(CLAUDE, env)
+    if on_path:
+        return on_path
+    for extension in claude_extensions(home):
+        bundled = bundled_claude(extension)
+        if bundled:
+            return bundled
+    return None
+
+
 def mcp_registered(home, name, url):
     """Whether <home>/.claude.json (where Claude Code keeps user-scope MCP servers) names the
     server `name` at `url`. Read only: that file is Claude Code's own and nothing here writes

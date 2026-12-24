@@ -192,8 +192,8 @@ FLOOR_CODE = "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)"
 # Where a Claude Code that is installed as an editor extension only keeps itself: no `claude`
 # program is on PATH then, and the extension reads the same ~/.claude/settings.json and
 # ~/.claude/CLAUDE.md as the CLI does (code.claude.com/docs/en/vs-code-settings).
-EXTENSION_ROOTS = (".vscode", ".vscode-insiders", ".vscode-server", ".cursor", ".windsurf")
-EXTENSION_GLOB = os.path.join("extensions", "anthropic.claude-code-*")
+EXTENSION_ROOTS = claude_config.EXTENSION_ROOTS
+EXTENSION_GLOB = claude_config.EXTENSION_GLOB
 SETUP_DOCS = "https://code.claude.com/docs/en/setup"
 _NO_PROXY = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -299,12 +299,10 @@ def python_new_enough(python):
 
 
 def claude_extension(home):
-    """The folder of a Claude Code editor extension under `home`, or None."""
-    for root in EXTENSION_ROOTS:
-        found = sorted(glob.glob(os.path.join(home, root, EXTENSION_GLOB)))
-        if found:
-            return found[-1]
-    return None
+    """The folder of the newest Claude Code editor extension under `home`, or None
+    (claude_config.claude_extensions, where the editors' folders are named)."""
+    found = claude_config.claude_extensions(home)
+    return found[0] if found else None
 
 
 def mcp_registered(home):
@@ -524,9 +522,17 @@ class Installer:
         settings = os.path.join(self.home, ".claude", "settings.json")
         self.claude = hosttools.on_path("claude")
         self.extension = None if self.claude else claude_extension(self.home)
+        bundled = None if self.claude else claude_config.claude_program(self.home)
         if self.claude:
             self.have_claude = True
             self.ok("claude CLI")
+        elif bundled:
+            # Installed as an editor extension only, which ships its own `claude` program:
+            # the same command, so step 9 registers through it as it does through one on
+            # PATH (claude_config.claude_program).
+            self.have_claude, self.claude = True, bundled
+            self.ok(f"Claude Code (editor extension: {self.extension}; its own claude "
+                    "program is used, there is none on PATH)")
         elif self.flags.refresh and os.path.isfile(settings):
             # A refresh runs from the updater, whose PATH may not hold the claude CLI; the
             # settings file says Claude Code is used here, and its hooks must keep naming

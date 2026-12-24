@@ -135,11 +135,14 @@ Nothing asks for an administrator. What differs from Linux is only where things 
 - settings, state and the engine config are in the same places under your profile as on Linux
   (`%USERPROFILE%\.claude`, `.config\igorlm`, `.local\state\igorlm`).
 
-With Claude Code installed as the VS Code extension only there is no `claude` command for
-the installer to run, so step 9 cannot register the MCP server itself and says so. Add it
-once in the Claude Code panel: type `/mcp`, choose **Add server**, name `igorlm`, transport
-HTTP, URL `http://127.0.0.1:1236/mcp`, scope User. The gate hooks and the doctrine are
-installed either way (the extension reads the same `settings.json` and `CLAUDE.md`).
+With Claude Code installed as the VS Code extension only there is no `claude` command on
+PATH. The extension ships its own copy of that program, and the installer registers the MCP
+server through it (step 1 says which program it found). Where an editor's extension ships
+none, step 9 says so and you add the server once in the Claude Code panel: type `/mcp`,
+choose **Add server**, name `igorlm`, transport HTTP, URL `http://127.0.0.1:1236/mcp`, scope
+User. The gate hooks and the doctrine are installed either way (the extension reads the same
+`settings.json` and `CLAUDE.md`), and the gates let every call through until the server is
+registered.
 
 ## Honest by design
 

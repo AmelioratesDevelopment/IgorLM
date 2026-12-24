@@ -987,7 +987,53 @@ def d3_have_model_sees_a_local_variant_and_never_a_peer_copy():
     assert "already downloaded" in text, "an 'already downloaded' answer is named as such"
 
 
+CLAUDE_RECORDER = r'''
+import json, os, sys
+here = os.path.dirname(os.path.abspath(__file__))
+with open(os.path.join(here, "claude.log"), "a", encoding="utf-8") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\n")
+if sys.argv[1:3] == ["mcp", "get"]:
+    print("No MCP server named igorlm")
+    sys.exit(1)
+'''
+
+
+def step9_registers_through_the_editor_extensions_own_claude_program():
+    """Claude Code installed as an editor extension only has no `claude` on PATH; the first
+    real Windows install (2026-12-20) left the MCP registration to the user for that reason.
+    The extension ships its own copy of the program, and the installer uses it: step 1 says
+    so, and step 9 asks it whether the server is registered and adds it. The stand-in is a
+    recorder in the extension's own folder (the PATH is sealed: no claude, real or stand-in);
+    the two steps are the real ones, run on their own (installer_steps)."""
+    import ctl_fixture
+    with tempfile.TemporaryDirectory() as tmp:
+        home = os.path.join(tmp, "home")
+        folder = os.path.join(home, ".vscode", "extensions",
+                              "anthropic.claude-code-9.9.9-test", *claude_config.BUNDLED_PROGRAM)
+        os.makedirs(folder)
+        program = standin.program(folder, "claude", CLAUDE_RECORDER)
+        sealed = {"PATH": ctl_fixture.sealed_path(tmp)}
+        rc, out = installer_steps.run(["find_claude", "step_9"], home, have_claude=False,
+                                      env=sealed)
+        assert rc == 0 and "MISSING=0" in out, out
+        assert "its own claude program is used" in out and os.path.isfile(program), out
+        assert "registered with Claude Code (user scope" in out, out
+        assert "yours to add" not in out, out
+        with open(os.path.join(folder, "claude.log"), encoding="utf-8") as f:
+            calls = [json.loads(line) for line in f]
+        assert calls[0] == ["mcp", "get", installer.MCP_NAME], calls
+        assert calls[-1] == ["mcp", "add", "--transport", "http", "-s", "user",
+                             installer.MCP_NAME, installer.MCP_URL], calls
+        dry, out = installer_steps.run(["find_claude", "step_9"], home, check=True,
+                                       have_claude=False, env=sealed)
+        assert dry == 0 and "would" in out and "mcp add" in out, out
+        with open(os.path.join(folder, "claude.log"), encoding="utf-8") as f:
+            assert [json.loads(line)[:2] for line in f][len(calls):] == [["mcp", "get"]], \
+                "a dry run asks and adds nothing"
+
+
 TESTS = [check_mode_changes_nothing_and_exits_zero, installer_declares_the_python_floor,
+         step9_registers_through_the_editor_extensions_own_claude_program,
          installer_states_no_count_of_the_tools,
          port_conflict_message_names_the_tools_that_ask_no_chat_model,
          missing_claude_cli_is_not_a_hard_prerequisite,

@@ -989,7 +989,41 @@ def s4_the_two_libs_carry_the_same_launcher():
             assert not used, f"{os.path.basename(lib)} still runs {tool}: {used}"
 
 
-TESTS = [h1_the_table_lists_the_five_hooks,
+def c1_the_claude_program_is_the_one_on_path_else_the_extensions_own():
+    """claude_program(home): `claude` on PATH, else the copy the newest Claude Code editor
+    extension under the home ships, else None. On a machine with the extension only (the
+    first real Windows install, 2026-12-20) there is no `claude` on PATH, and the installer
+    left the MCP registration to the user; the extension's own program is the same command.
+    Versions are ordered by their numbers (2.1.100 is newer than 2.1.99), an extension that
+    ships no program is passed over, and a folder is not a program."""
+    import standin
+    with tempfile.TemporaryDirectory() as tmp:
+        home, bin_dir = os.path.join(tmp, "home"), os.path.join(tmp, "bin")
+        os.makedirs(home)
+        os.makedirs(bin_dir)
+        nowhere = {"PATH": os.path.join(tmp, "empty")}
+        assert cc.claude_program(home, nowhere) is None
+        made = {}
+        for version in ("2.1.99", "2.1.100", "2.1.101"):
+            ext = os.path.join(home, ".vscode", "extensions",
+                               f"anthropic.claude-code-{version}-linux-x64")
+            folder = os.path.join(ext, *cc.BUNDLED_PROGRAM)
+            os.makedirs(folder)
+            if version != "2.1.101":            # the newest one ships no program
+                made[version] = standin.program(folder, "claude", "print('bundled')\n")
+        os.makedirs(os.path.join(home, ".vscode", "extensions",
+                                 "anthropic.claude-code-2.1.101-linux-x64",
+                                 *cc.BUNDLED_PROGRAM, "claude"), exist_ok=True)
+        assert [os.path.basename(e).split("-")[2] for e in cc.claude_extensions(home)] == \
+            ["2.1.101", "2.1.100", "2.1.99"], cc.claude_extensions(home)
+        found = cc.claude_program(home, nowhere)
+        assert found == made["2.1.100"], (found, made)
+        on_path = standin.program(bin_dir, "claude", "print('on path')\n")
+        assert cc.claude_program(home, {"PATH": bin_dir}) == on_path, "PATH comes first"
+
+
+TESTS = [c1_the_claude_program_is_the_one_on_path_else_the_extensions_own,
+         h1_the_table_lists_the_five_hooks,
          h2_what_is_registered_is_launch_pys_statement,
          h3_a_registered_entry_starts_its_script,
          h4_a_hook_is_registered_once_and_backed_up_once,
