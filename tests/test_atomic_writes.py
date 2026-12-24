@@ -25,6 +25,7 @@ Run: python3 tests/test_atomic_writes.py
 """
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -188,7 +189,57 @@ def the_first_backends_toml_in_a_refusing_directory_is_an_error_line_at_once():
     in_a_refusing_directory(check)
 
 
+_REPLACER = """
+import json, os, sys
+sys.path.insert(0, sys.argv[1])
+from igorlm.hostos import files as hostfiles
+path, stop = sys.argv[2], sys.argv[3]
+n = 0
+while not os.path.exists(stop):
+    n += 1
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"n": n, "pad": "x" * 200}, f)
+    hostfiles.replace(tmp, path)
+"""
+
+
+def a_file_replaced_in_a_loop_by_another_process_is_never_read_as_missing():
+    """The reading side of an atomic write. A child process replaces a small JSON file in a
+    tight loop (hostfiles.replace, as every writer does) while this process reads it 5,000
+    times through hostfiles.read_replaced: every read returns a whole document.
+
+    Measured here (Windows 11, Python 3.13, two runs of 5,000 reads each): a plain
+    open(path, "rb") in the same loop was refused with PermissionError 7 and 9 times (about
+    0.15%), and through read_replaced 0 times in both. On Linux a plain open is never
+    refused, and the loop also reads whole documents."""
+    reads = 5000
+    with tempfile.TemporaryDirectory() as d:
+        path, stop = os.path.join(d, "state.json"), os.path.join(d, "stop")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"n": 0}, f)
+        child = subprocess.Popen([sys.executable, "-c", _REPLACER, ROOT, path, stop])
+        try:
+            last = 0
+            for _ in range(reads):
+                doc = json.loads(hostfiles.read_replaced(path))
+                assert doc["n"] >= last, doc
+                last = doc["n"]
+        finally:
+            with open(stop, "w"):
+                pass
+            child.wait(timeout=PROMPT_S)
+        assert last > 0, "the other process never replaced the file"
+    try:
+        hostfiles.read_replaced(os.path.join(d, "absent"))
+    except FileNotFoundError:
+        pass
+    else:
+        raise AssertionError("a missing file was read")
+
+
 TESTS = [a_setting_is_written_while_another_process_reads_it,
+         a_file_replaced_in_a_loop_by_another_process_is_never_read_as_missing,
          the_catalog_defaults_file_is_written_while_another_process_reads_it,
          the_holdout_stamp_is_replaced_while_another_process_reads_it,
          the_release_state_is_written_and_set_aside_while_another_process_reads_it,

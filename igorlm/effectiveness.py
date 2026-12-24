@@ -49,6 +49,7 @@ from igorlm import ledger_stats as ls
 from igorlm import scan_cadence
 from igorlm import statefile as sf
 from igorlm import transcripts as tx
+from igorlm.hostos import files as hostfiles
 from igorlm.hostos import paths as hostpaths
 from igorlm.hostos import spelling
 
@@ -1476,8 +1477,7 @@ def status_path(index_path=None):
 def scan_status(index_path=None):
     """The background scan's record: last_attempt, last_success, last_error, results."""
     try:
-        with open(status_path(index_path), encoding="utf-8") as f:
-            st = json.load(f)
+        st = json.loads(hostfiles.read_replaced(status_path(index_path)).decode("utf-8"))
     except (OSError, ValueError):
         return {}
     return st if isinstance(st, dict) else {}

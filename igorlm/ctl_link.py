@@ -43,6 +43,7 @@ import json  # noqa: E402
 # The host half of the entry (CTL_NAME, NOT_A_LINK, home, link_text, claims). The installer's
 # host module, igorlm/hostos/install.py, gives the same names: where it is in the tree, it is
 # the one to import here.
+from igorlm.hostos import files as hostfiles  # noqa: E402
 from igorlm.hostos import launchers as hostinstall  # noqa: E402
 
 TAIL = os.path.join("bin", "igorlmctl")           # what an IgorLM entry's target ends in
@@ -90,8 +91,7 @@ def pointer_root(home=None):
     when there is none or it cannot be read."""
     path = os.path.join(home or hostinstall.home(), ".local", "state", "igorlm", "install.json")
     try:
-        with open(path, encoding="utf-8") as f:
-            root = json.load(f).get("root")
+        root = json.loads(hostfiles.read_replaced(path).decode("utf-8")).get("root")
     except (OSError, ValueError, AttributeError):
         return ""
     return root if isinstance(root, str) else ""

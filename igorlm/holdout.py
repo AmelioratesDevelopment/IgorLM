@@ -98,8 +98,7 @@ def _read_stamp(path):
     """The stamp's fields, start/end/stamped_end as floats, or None when it is missing or
     unreadable. A stamp from before stamped_end existed has its end as the stamped one."""
     try:
-        with open(path) as f:
-            kept = json.load(f)
+        kept = json.loads(hostfiles.read_replaced(path).decode("utf-8"))
         kept["start"], kept["end"] = float(kept["start"]), float(kept["end"])
         kept["stamped_end"] = float(kept.get("stamped_end", kept["end"]))
         return kept

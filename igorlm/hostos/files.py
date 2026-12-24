@@ -2,6 +2,8 @@
 
   private(fd, mode)     chmod an open file to `mode` where permission bits mean something
   replace(src, dst)     os.replace that outlasts a reader holding `dst` open for a moment
+  read_replaced(path)   the bytes of a file another process may be replacing right now
+  retry_refused(read)   the same retry for a reader that opens the file its own way
   create_temp(directory, prefix, suffix)
                         tempfile.mkstemp in `directory`, which fails at once where the
                         directory refuses the file
@@ -22,6 +24,16 @@ Replacing. On Linux os.replace always succeeds over a file someone is reading. O
 fails with PermissionError while another process has the destination open without delete
 sharing, which is how Python opens files. IgorLM's readers hold a state file for milliseconds,
 so `replace` tries again for a short, bounded time before it lets the error through.
+
+Reading what is replaced. The other side of the same rule: a reader that opens a state file at
+the very instant a writer replaces it is refused on Windows (PermissionError, a sharing
+violation; measured: 27 of 5,319 reads of a file replaced in a loop), where on Linux a
+replaced file is never refused. Most readers take any OSError for "there is no record", so for
+that instant the record would read as absent. `read_replaced` is the one way to get the bytes
+of such a file: on Windows a PermissionError on the open is tried again READ_TRIES times,
+READ_RETRY_S apart, before it is raised; FileNotFoundError and every other error are raised at
+once; on Linux it is a plain read. The caller keeps its own meaning of missing, unreadable and
+malformed.
 
 Temporary files. Every atomic write starts with a uniquely named file beside its target.
 tempfile.mkstemp does that on Linux and fails at once in a directory that refuses writes. On
@@ -55,6 +67,7 @@ from igorlm.hostos import WINDOWS
 MODES_ENFORCED = not WINDOWS
 REPLACE_WAIT_S = 2.0            # how long replace() keeps trying on Windows
 REPLACE_POLL_S = 0.02
+READ_TRIES, READ_RETRY_S = 5, 0.01    # read_replaced(): a file caught while it is replaced
 # os.open on Windows opens in text mode unless this is given: os.write(fd, b"a\n") would store
 # "a\r\n". Every os.open of a file IgorLM writes bytes to carries it.
 O_BINARY = getattr(os, "O_BINARY", 0)
@@ -115,6 +128,29 @@ def replace(src, dst, wait_s=REPLACE_WAIT_S):
             if time.monotonic() >= deadline:
                 raise
             time.sleep(REPLACE_POLL_S)
+
+
+def retry_refused(read):
+    """read(), a call that opens a file another process may be replacing and returns what it
+    got. On Windows a PermissionError is retried (READ_TRIES tries, READ_RETRY_S apart) and
+    then raised; any other error is raised at once. On Linux it is a single call. For a
+    reader that opens the file its own way (read_replaced is the plain one)."""
+    for attempt in range(READ_TRIES if WINDOWS else 1):
+        try:
+            return read()
+        except PermissionError:
+            if not WINDOWS or attempt + 1 >= READ_TRIES:
+                raise
+            time.sleep(READ_RETRY_S)
+
+
+def read_replaced(path):
+    """The bytes of `path`, a file another process may be replacing at this moment (see
+    "Reading what is replaced" above and retry_refused). Raises OSError."""
+    def read():
+        with open(path, "rb") as f:
+            return f.read()
+    return retry_refused(read)
 
 
 def _unused_name(directory, prefix, suffix, create):

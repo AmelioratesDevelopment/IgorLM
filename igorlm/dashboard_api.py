@@ -100,6 +100,7 @@ from igorlm import routing_mode
 from igorlm import service_control
 from igorlm import update_job
 from igorlm import update_source
+from igorlm.hostos import files as hostfiles
 from igorlm.release import layout
 
 RESTART_DELAY_S = 0.5          # the 202 is flushed before the unit's stop reaches us (Task 2.3)
@@ -190,10 +191,11 @@ def report_data(path: str) -> tuple[dict, float] | None:
     """The report's data file at `path` (a JSON object) and its mtime, or None when it is
     absent, unreadable, not UTF-8 JSON or not an object. The mtime is the open file's, so it
     belongs to the content read (the build replaces the file atomically)."""
-    try:
+    def read():
         with open(path, encoding="utf-8") as f:
-            doc = json.load(f)
-            mtime = os.fstat(f.fileno()).st_mtime
+            return json.load(f), os.fstat(f.fileno()).st_mtime
+    try:
+        doc, mtime = hostfiles.retry_refused(read)
     except (OSError, ValueError):               # ValueError: bad JSON, or bytes not UTF-8
         return None
     return (doc, mtime) if isinstance(doc, dict) else None

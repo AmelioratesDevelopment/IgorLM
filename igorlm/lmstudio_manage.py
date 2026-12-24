@@ -35,6 +35,7 @@ from typing import Any, NamedTuple
 from igorlm import lmstudio_app
 from igorlm import lmstudio_runtimes
 from igorlm import statefile
+from igorlm.hostos import files as hostfiles
 
 CHECK_ARGV = ("lms", "runtime", "get", "--list")
 CHECK_FILE, CHECK_MODE = "lmstudio-runtime-check.json", 0o600
@@ -153,8 +154,7 @@ def read_check(state_dir: str) -> dict | None:
     """The last check {"ok_at", "checked_at", "families", "error"}, validated field by field,
     or None when there is none or it is not a check."""
     try:
-        with open(_path(state_dir), encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(_path(state_dir)).decode("utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(doc, dict) or not isinstance(doc.get("families"), list):

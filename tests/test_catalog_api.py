@@ -836,11 +836,16 @@ def ec15_hashing_a_large_file_does_not_block_the_event_loop():
             json.dump({"schema": 1, "entries": [entry]}, f)
         runner.start(CHAT_ID)
         answered, worst = 0, 0.0
-        while runner.job() and runner.job()["state"] in ("checking", "verifying"):
+        # One read per turn: the worker re-saves the job file at every step, so two reads
+        # of runner.job() may give two different answers.
+        while True:
+            job = runner.job()
+            if not job or job["state"] not in ("checking", "verifying"):
+                break
             t0 = time.monotonic()
             status, _h, _b = request("GET", "/settings/api/state")
             worst = max(worst, time.monotonic() - t0)
-            if runner.job()["state"] == "verifying":
+            if job["state"] == "verifying":
                 answered += status == 200
         assert runner.wait(60) and runner.job()["state"] == "verified", runner.job()
         assert answered >= 1, "a GET was answered while the verify ran"

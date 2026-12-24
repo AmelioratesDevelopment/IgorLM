@@ -414,7 +414,9 @@ def _read_capped(path: str, uid: Any) -> bytes:
         LeaseError: why it may not be read.
         OSError: it could not be opened (FileNotFoundError: none).
     """
-    with os.fdopen(hostpaths.open_nofollow(path), "rb") as f:
+    # The lease file is replaced atomically by its writer: a refused open is tried again.
+    fd = hostfiles.retry_refused(lambda: hostpaths.open_nofollow(path))
+    with os.fdopen(fd, "rb") as f:
         if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
             raise LeaseError("not a regular file")
         refused = owner_problem(hostpaths.opened_owner(f.fileno()), uid)

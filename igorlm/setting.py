@@ -21,6 +21,8 @@ Stdlib only: the gates and `igorlmctl` import it on the system python3.
 """
 import os
 
+from igorlm.hostos import files as hostfiles
+
 
 def int_between(low, high):
     """A `parse` for an integer setting: the text as an int in [low, high], else ValueError.
@@ -88,10 +90,9 @@ class Setting:
         path = self.path
         directory = os.path.dirname(path)
         os.makedirs(directory, exist_ok=True)
-        # Imported here, not at the top: the gate hooks only ever read. The host layer's
-        # temporary file fails at once in a directory that refuses it (tempfile.mkstemp
-        # hangs there on Windows), and its replace outlasts a reader of the file.
-        from igorlm.hostos import files as hostfiles
+        # The host layer's temporary file fails at once in a directory that refuses it
+        # (tempfile.mkstemp hangs there on Windows), and its replace outlasts a reader of
+        # the file.
         fd, tmp = hostfiles.create_temp(directory, prefix=f".{os.path.basename(path)}.")
         try:
             with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
@@ -107,8 +108,7 @@ class Setting:
 
     def _read_file(self, notes):
         try:
-            with open(self.path, encoding="utf-8") as f:
-                return f.read().strip()
+            return hostfiles.read_replaced(self.path).decode("utf-8").strip()
         except FileNotFoundError:
             return ""
         except (OSError, UnicodeDecodeError) as e:

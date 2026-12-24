@@ -2619,8 +2619,7 @@ def _own_summary(rec):
 
 def _read_pidfile():
     try:
-        with open(_OWN_PIDFILE) as f:
-            return int(f.read().strip())
+        return int(hostfiles.read_replaced(_OWN_PIDFILE).decode("utf-8").strip())
     except (OSError, ValueError):
         return None
 
@@ -2629,8 +2628,7 @@ def _read_own_record():
     """The spawn record the engine's spawner wrote (_write_own_files), {} when there is
     none. A pre-fix record held only the argv digest; it reads as {"digest": it}."""
     try:
-        with open(_OWN_ARGSFILE) as f:
-            text = f.read().strip()
+        text = hostfiles.read_replaced(_OWN_ARGSFILE).decode("utf-8").strip()
     except OSError:
         return {}
     try:

@@ -59,6 +59,7 @@ from igorlm import briefing_log
 from igorlm import service_control
 from igorlm import statefile
 from igorlm import update_result as ur
+from igorlm.hostos import files as hostfiles
 from igorlm.hostos import launchers as hostlaunchers
 
 IDLE, RUNNING, DONE, REFUSED, FAILED = "idle", "running", "done", "refused", "failed"
@@ -345,8 +346,7 @@ def log_path(state_dir: str | None = None) -> str:
 def read_record(state_dir: str | None = None) -> dict | None:
     """The record, or None when it is absent, unreadable or not a JSON object."""
     try:
-        with open(record_path(state_dir), encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(record_path(state_dir)).decode("utf-8"))
     except (OSError, ValueError):
         return None
     return doc if isinstance(doc, dict) else None

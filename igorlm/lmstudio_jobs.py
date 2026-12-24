@@ -217,8 +217,7 @@ def _hold_path(state_dir: str, name: str = HOLD_FILE) -> str:
 
 def _read_hold(state_dir: str, name: str = HOLD_FILE) -> dict | None:
     try:
-        with open(_hold_path(state_dir, name), encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(_hold_path(state_dir, name)).decode("utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(doc, dict) or not isinstance(doc.get("until"), (int, float)) or \
@@ -1557,8 +1556,7 @@ class Runner:
 def read_record(state_dir: str) -> dict | None:
     """The persisted job (schema 1), or None when there is none or the file is unreadable."""
     try:
-        with open(os.path.join(state_dir, JOB_FILE), encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = json.loads(hostfiles.read_replaced(os.path.join(state_dir, JOB_FILE)).decode("utf-8"))
     except (OSError, ValueError):
         return None
     job = doc.get("job") if isinstance(doc, dict) and doc.get("schema") == SCHEMA else None

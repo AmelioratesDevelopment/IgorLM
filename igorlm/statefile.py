@@ -143,6 +143,13 @@ def save_text(path, text, mode=None, makedirs=True):
 
 
 # ---- opening -------------------------------------------------------------------------
+def _read_text(path):
+    """The UTF-8 text of a state file another process may be replacing right now
+    (hostfiles.read_replaced); raises OSError, and UnicodeDecodeError for bytes that are
+    not text, as open(path, encoding="utf-8").read() did."""
+    return hostfiles.read_replaced(path).decode("utf-8")
+
+
 def _parsed(raw):
     try:
         return json.loads(raw)
@@ -161,8 +168,7 @@ def _is_state(d, spec):
 def read_state(path, spec):
     """A readable, well-formed current-schema state at `path`, else None."""
     try:
-        with open(path, encoding="utf-8") as f:
-            d = _parsed(f.read())
+        d = _parsed(_read_text(path))
     except OSError:
         return None
     return d if _is_state(d, spec) and d.get("schema") == spec.schema else None
@@ -218,8 +224,7 @@ def open_state(path, spec, roots):
     -> empty, in memory; corrupt -> _recover; older schema -> one rebuild; NEWER schema ->
     never overwritten (in memory)."""
     try:
-        with open(path, encoding="utf-8") as f:
-            d = _parsed(f.read())
+        d = _parsed(_read_text(path))
     except FileNotFoundError:
         return spec.fresh(roots), None, True
     except OSError as e:
@@ -256,8 +261,7 @@ def probe_state(path, spec, roots):
     "missing" | "unreadable" | "corrupt" | "older schema" | "newer schema" | "other roots",
     "rebuilt": the index's `rebuilt` record or None}. The rebuild policy reads this."""
     try:
-        with open(path, encoding="utf-8") as f:
-            d = _parsed(f.read())
+        d = _parsed(_read_text(path))
     except FileNotFoundError:
         return {"status": "missing", "rebuilt": None}
     except OSError:
