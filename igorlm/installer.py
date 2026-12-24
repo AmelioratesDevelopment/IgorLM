@@ -192,6 +192,7 @@ VENV_TIMEOUT_S = 1800.0
 LMS_LIST_TIMEOUT_S = 120.0
 LMS_SERVER_START_TIMEOUT_S = 120.0   # `lms server start` itself (step 1)
 LMS_SERVER_WAIT_S = 15.0             # then this long for the server to answer
+LMSTUDIO_DOWNLOAD = "https://lmstudio.ai/download"
 DAEMON_WAIT_S = 30.0                 # layer 3: a daemon just started, until its port answers
 SELFCHECK_TIMEOUT_S = 330.0          # layer 3: igorlm.selfcheck's own limit is 300 s
 CTL_TIMEOUT_S = 300.0
@@ -389,11 +390,13 @@ class Installer:
         """A → line: something to know, or something a real run would do."""
         self._mark(YELLOW, "→", text)
 
-    def bad(self, text):
-        """A ✗ line: a step failed, or a hard prerequisite is missing (exit 1)."""
+    def bad(self, text, fix=None):
+        """A ✗ line: a step failed, or a hard prerequisite is missing (exit 1). `fix` is what
+        the closing lines list for it, a few words on what to do, where the line itself only
+        says what went wrong."""
         self._mark(RED, "✗", text)
         self.missing = True
-        self.failures.append(text)
+        self.failures.append(fix or text)
 
     def phase(self, number, title, note=""):
         """The banner that opens one of the install's three layers."""
@@ -691,12 +694,7 @@ class Installer:
             self.ok(f"LM Studio ({self.lms}; its server answers on {self.lmstudio})")
             return
         told = [ln.strip() for ln in said.replace("\r", "\n").splitlines() if ln.strip()]
-        self.bad(f"LM Studio's server did not start ({self.lms} server start"
-                 + (f": {told[-1]}" if told else "") + ")")
-        self.say("      Its lms command is here but LM Studio does not run. Open LM Studio once "
-                 "and let it finish its own setup;")
-        self.say("      if it is not installed any more (an uninstall leaves this lms behind), "
-                 "install it again from https://lmstudio.ai and open it once.")
+        self.lmstudio_missing(told[-1].rstrip(".") if told else "no answer")
 
     def balancer_python(self):
         """The balancer unit's interpreter must be Python 3.11 or newer."""
@@ -1058,16 +1056,51 @@ class Installer:
                 self.bad(f"lms get finished, but lms ls still lists no local copy of {key}: "
                          f"lms get '{url}' -y")
 
-    def lmstudio_missing(self):
-        """LM Studio is not here: say where to get it and what to run, and install nothing
-        (the owner's rule: IgorLM never installs LM Studio)."""
-        self.bad("LM Studio + lms CLI (https://lmstudio.ai; then: lms bootstrap)")
+    def lmstudio_app(self):
+        """The LM Studio program its own records name and that is still on this disk, else "".
+        (An LM Studio installed and never opened has no record yet: it reads as not found,
+        and what lmstudio_missing() says covers that.)"""
         try:
-            from igorlm import catalog
-            for line in catalog.install_guidance(None)["text"].splitlines():
-                self.say(f"      {line}")
-        except Exception:                      # the guidance is an extra; the line above stands
-            pass
+            from igorlm import lmstudio_locate
+            home = lmstudio_locate.locate_lmstudio()["home"]
+            installs = lmstudio_locate.lmstudio_installs(home)
+        except Exception:                      # an extra: without it the plain steps are shown
+            return ""
+        return installs[0].get("path", "") if installs else ""
+
+    def lmstudio_missing(self, start_said=""):
+        """LM Studio is not here, or is here and does not run: say which, and what to do as
+        numbered steps with its download page. Nothing is installed (the owner's rule: IgorLM
+        never installs LM Studio). `start_said` is `lms server start`'s last line when that
+        was tried and the server still does not answer."""
+        app = self.lmstudio_app()
+        if app:
+            self.bad("LM Studio is installed but is not running, and it did not start"
+                     + (f" (lms server start: {start_said})" if start_said else ""),
+                     fix="open LM Studio and wait until its window is up")
+            steps = [f"IgorLM runs its models through LM Studio ({app}).",
+                     "  1. Open LM Studio and wait until its window is up.",
+                     "  2. Run the same command again."]
+        else:
+            self.bad("LM Studio was not found on this machine",
+                     fix=f"install LM Studio from {LMSTUDIO_DOWNLOAD} and open it once")
+            steps = ["IgorLM runs its models through LM Studio, which it never installs for you.",
+                     f"  1. Download LM Studio: {LMSTUDIO_DOWNLOAD}",
+                     "  2. Install it (skip this if it is installed already), then open it once "
+                     "and wait until its window is up: its first start finishes its own setup.",
+                     "  3. Run the same command again."]
+            try:
+                from igorlm import catalog
+                headless = catalog.install_guidance(None).get("headless")
+            except Exception:                  # an extra; the steps above stand
+                headless = None
+            if headless:
+                steps.append(f"  No desktop on this machine? The headless install is: {headless}")
+            if hosttools.is_program(self.lms):
+                steps.append(f"  (Only what an earlier install left behind is here: {self.lms}"
+                             + (f", which says: {start_said}" if start_said else "") + ".)")
+        for line in steps:
+            self.say(f"      {line}")
 
     def step_5(self):
         """The first engine configuration, written once and never overwritten."""

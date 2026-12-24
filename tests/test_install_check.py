@@ -400,7 +400,7 @@ def rt04_the_full_check_keeps_the_claude_cli_soft():
         assert sum(ln.startswith(NO_CLI) for ln in _marked(step1, ARROW)) == 1, step1
         crosses = _marked(out, CROSS)
         assert not [ln for ln in crosses if "claude" in ln.lower()], crosses
-        lacks = (hostinstall.SESSION_MISSING.split(" (")[0], "LM Studio + lms CLI")
+        lacks = (hostinstall.SESSION_MISSING.split(" (")[0], "LM Studio was not found on this machine")
         assert sorted(ln.split(" (")[0] for ln in crosses) == sorted(lacks), crosses
         _claude_steps_are_skipped(out)
         assert os.listdir(home) == [], f"--check wrote into the home: {_files(home)}"
@@ -674,17 +674,20 @@ def layer1_lm_studio_is_asked_for_before_anything_is_changed():
     with tempfile.TemporaryDirectory() as home:
         rc, out = installer_steps.run(["step_1", "step_2"], home)
         assert "STOPPED=1" in out and "MISSING=1" in out, out[-1500:]
-        assert "LM Studio + lms CLI (https://lmstudio.ai" in out, out
+        assert "✗\x1b[0m LM Studio was not found on this machine" in out, out
+        assert "1. Download LM Studio: https://lmstudio.ai/download" in out, out
+        assert "open it once" in out and "3. Run the same command again." in out, out
+        assert "left behind" not in out, "there is no lms here at all"
         assert "missing hard prerequisites" in out, out
         assert "nothing was installed or changed" in out and "[2/11]" not in out, out
         assert os.listdir(home) == [], os.listdir(home)
         rc, out = installer_steps.run(["step_1", "step_4"], home, check=True)
-        assert "STOPPED" not in out and out.count("LM Studio + lms CLI") == 1, out
+        assert "STOPPED" not in out and out.count("LM Studio was not found") == 1, out
         assert "skipping model/API checks until lms is installed" in out, out
         for how in ({"env": {"IGORLM_SKIP_LMSTUDIO": "1"}}, {"refresh": True},
                     {"claude_only": True}):
             rc, out = installer_steps.run(["step_1"], home, **how)
-            assert "LM Studio + lms CLI" not in out, (how, out)
+            assert "LM Studio was not found" not in out, (how, out)
             assert ("LM Studio not asked for" in out) == ("env" in how), (how, out)
 
 
@@ -728,9 +731,10 @@ def layer3_nothing_is_asked_where_nothing_can_answer_and_the_last_lines_say_wher
         rc, out = installer_steps.run([["bad", "first"], "verify_engine"], home)
         assert "not verified: a step above did not complete" in out, out
         rc, out = installer_steps.run(
-            [["bad", "first"], ["bad", "second"], ["verdict", False]], home)
+            [["bad", "first"], ["bad", "it broke", "second: do this"], ["verdict", False]], home)
         tail = out[out.index("IgorLM is NOT ready yet"):]
-        assert tail.index("1. first") < tail.index("2. second"), tail
+        assert tail.index("1. first") < tail.index("2. second: do this"), tail
+        assert "it broke" not in tail, "a ✗ with a fix is listed by what to do"
         assert "run the same command again" in tail, tail
         rc, out = installer_steps.run([["phase", 2, "Installing"], ["verdict", True]], home)
         assert "2 of 3 · Installing" in out and "IgorLM is installed and working" in out, out

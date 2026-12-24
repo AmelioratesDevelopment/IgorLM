@@ -413,7 +413,9 @@ CHANGED_ON_PURPOSE: tuple[re.Pattern[str], ...] = (
     # changed, where it was step 4's to report: its ✗ line moved up, and a dry run that lacks
     # a hard prerequisite says it goes on anyway.
     re.compile(r"━━ \d of 3 · "),
-    re.compile(r"LM Studio \+ lms CLI \("),
+    re.compile(r"LM Studio \+ lms CLI \(|LM Studio was not found on this machine"),
+    re.compile(r"^      (IgorLM runs its models through LM Studio|  \d\. (Download LM Studio|"
+               r"Install it \(skip|Run the same command)|  No desktop on this machine)"),
     re.compile(r"check: continuing anyway — later steps may report less"),
 )
 
@@ -816,8 +818,12 @@ def rtm02_an_lm_studio_that_does_not_start_ends_the_run_before_anything_is_writt
     assert calls.split() == ["server", "start"], calls
     assert "[2/11]" not in r.stdout and written == "", r.stdout[-2000:]
     step1 = r.stdout[r.stdout.index("[1/11]"):]
-    assert "✗" in step1 and "LM Studio's server did not start" in step1, step1
-    assert "https://lmstudio.ai" in step1 and "Open LM Studio once" in step1, step1
+    assert "✗\x1b[0m LM Studio was not found on this machine" in step1, step1
+    assert "1. Download LM Studio: https://lmstudio.ai/download" in step1, step1
+    assert "open it once" in step1 and "3. Run the same command again." in step1, step1
+    assert "Only what an earlier install left behind is here" in step1, step1
+    assert "1. install LM Studio from https://lmstudio.ai/download and open it once" in step1, \
+        "the closing lines say what to do, not what failed"
     assert "missing hard prerequisites" in step1, step1
     assert "nothing was installed or changed" in step1, step1
     assert "IgorLM is NOT ready yet" in step1, step1

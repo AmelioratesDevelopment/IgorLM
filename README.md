@@ -111,8 +111,9 @@ The installer works in three layers and says which one it is in:
 - On Windows it asks before it installs a missing Git or Python with `winget`; it installs
   nothing else. On Ubuntu it installs no package: it names what is missing.
 - If the run ends naming something that stands in the way (LM Studio not installed, say), see
-  to it and paste the same line again. Every part is safe to run twice; a folder that already
-  holds IgorLM is never changed by it (`igorlmctl update` updates an install).
+  to it and paste the same line again. Every part is safe to run twice. A folder IgorLM is
+  installed from is never changed by it (`igorlmctl update` updates an install); one that was
+  only downloaded is brought up to date first.
 - This is an install from a git clone: the newest code, not a signed release. For a release
   zip, or to do each step yourself, read on.
 - To see what the installer would do first, set `IGORLM_GET_ARGS` to `--check` before the

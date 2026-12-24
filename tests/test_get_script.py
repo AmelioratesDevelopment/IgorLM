@@ -113,21 +113,56 @@ def t1_one_command_clones_the_code_and_starts_the_installer_with_its_flags():
     _each_shell(case)
 
 
-def t2_run_again_the_folder_is_left_as_it_is_and_the_installer_starts_again():
+def _newer(remote):
+    """One more commit on the remote's main, whose installers say tag=newer."""
+    for name, text in (("install.cmd", FAKE_CMD), ("install.sh", FAKE_SH)):
+        with open(os.path.join(remote, name), "w", encoding="ascii", newline="") as f:
+            f.write(text.replace("TAG", "newer"))
+    _git(remote, "commit", "-q", "-a", "-m", "newer")
+
+
+def t2_run_again_an_installed_folder_is_left_as_it_is_and_the_installer_starts_again():
+    """A folder IgorLM was installed from (it has its .venv) is never changed here, also when
+    the repository has newer code: `igorlmctl update` is what updates an install."""
     def case(name, shell, remote, tmp):
         target = os.path.join(tmp, "IgorLM")
         assert _run(shell, remote, target)[0] == 0
+        os.makedirs(os.path.join(target, ".venv"))
         mine = os.path.join(target, "mine.txt")
         with open(mine, "w", encoding="utf-8") as f:
             f.write("kept")
-        head = os.path.getmtime(os.path.join(target, ".git", "HEAD"))
+        _newer(remote)
         rc, out = _run(shell, remote, target, args="--refresh")
-        assert rc == 0 and "already in" in out, (name, rc, out)
-        assert "downloading" not in out, (name, out)
+        assert rc == 0 and "not changed here" in out, (name, rc, out)
+        assert "downloading" not in out and "getting the newest" not in out, (name, out)
         assert "FAKE-INSTALLER tag=main args=--refresh" in out, (name, out)
         assert os.path.isfile(mine), name
-        assert os.path.getmtime(os.path.join(target, ".git", "HEAD")) == head, name
     _each_shell(case)
+
+
+def t2b_a_folder_that_was_only_downloaded_gets_the_newest_code_first():
+    """An earlier run downloaded the code and the installer ended before its first change
+    (something it needs was missing): nothing is installed from the folder, so "run the same
+    command again" brings the newest code, with whatever was fixed since, and starts that
+    installer. A folder that cannot be brought up to date is used as it is."""
+    def case(name, shell, remote, tmp):
+        target = os.path.join(tmp, "IgorLM")
+        assert _run(shell, remote, target)[0] == 0
+        _newer(remote)
+        rc, out = _run(shell, remote, target)
+        assert rc == 0 and "getting the newest" in out, (name, rc, out)
+        assert "FAKE-INSTALLER tag=newer args=" in out, (name, out)
+        shutil.rmtree(remote, onerror=_writable)             # the repository is gone
+        rc, out = _run(shell, remote, target)
+        assert rc == 0 and "going on with what is there" in out, (name, rc, out)
+        assert "FAKE-INSTALLER tag=newer args=" in out, (name, out)
+    _each_shell(case)
+
+
+def _writable(function, path, _error):
+    """shutil.rmtree's handler for git's read-only object files on Windows."""
+    os.chmod(path, 0o700)
+    function(path)
 
 
 def t3_a_folder_that_is_not_igorlm_is_refused_and_left_alone():
@@ -157,7 +192,7 @@ def t5_the_installers_exit_code_is_the_commands_and_is_named():
     def case(name, shell, remote, tmp):
         rc, out = _run(shell, remote, os.path.join(tmp, "IgorLM"), args="--fail")
         assert rc == 7, (name, rc, out)
-        assert "exit code 7" in out and "run the same command again" in out, (name, out)
+        assert "exit code 7" in out and "not installed yet" in out, (name, out)
     _each_shell(case)
 
 
@@ -224,7 +259,8 @@ def t8_the_two_files_and_the_readme_name_the_same_things():
 
 
 TESTS = [t1_one_command_clones_the_code_and_starts_the_installer_with_its_flags,
-         t2_run_again_the_folder_is_left_as_it_is_and_the_installer_starts_again,
+         t2_run_again_an_installed_folder_is_left_as_it_is_and_the_installer_starts_again,
+         t2b_a_folder_that_was_only_downloaded_gets_the_newest_code_first,
          t3_a_folder_that_is_not_igorlm_is_refused_and_left_alone,
          t4_an_empty_folder_is_used_and_the_ref_names_the_branch,
          t5_the_installers_exit_code_is_the_commands_and_is_named,

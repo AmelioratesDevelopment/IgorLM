@@ -8,8 +8,9 @@
 #
 #   1. Git for Windows and Python 3.11 or newer: when one is missing it asks, then installs it
 #      with winget (Windows' own package manager). Nothing else is ever installed here.
-#   2. The code: `git clone` into %USERPROFILE%\IgorLM (a folder that already holds IgorLM is
-#      used as it is and never changed here: `igorlmctl update` is what updates it).
+#   2. The code: `git clone` into %USERPROFILE%\IgorLM. A folder that already holds an
+#      installed IgorLM is used as it is and never changed here (`igorlmctl update` is what
+#      updates it); one that an earlier run only downloaded is brought up to date first.
 #   3. The installer: that folder's install.cmd, which does the rest and says what it did.
 #
 # This file only gets the code and starts the installer. Everything an install does is in
@@ -112,7 +113,14 @@
 
     $installer = Join-Path $dir 'install.cmd'
     if (Test-Path -LiteralPath $installer) {
-        Say "IgorLM is already in $dir (not changed here: igorlmctl update is what updates it)."
+        if ((Test-Path -LiteralPath (Join-Path $dir '.git')) -and -not (Test-Path -LiteralPath (Join-Path $dir '.venv'))) {
+            # Downloaded by an earlier run that the installer ended before its first change.
+            Say "IgorLM's code is already in $dir and nothing is installed from it yet: getting the newest"
+            & git -C $dir pull --ff-only --quiet
+            if ($LASTEXITCODE -ne 0) { Say 'could not get the newest code (see above): going on with what is there' }
+        } else {
+            Say "IgorLM is already in $dir (not changed here: igorlmctl update is what updates it)."
+        }
     } elseif ((Test-Path -LiteralPath $dir) -and (Get-ChildItem -LiteralPath $dir -Force | Select-Object -First 1)) {
         Fail "$dir exists and is not IgorLM. Move it away, or name another folder in IGORLM_GET_DIR, and run the same command again."
         return
@@ -132,6 +140,6 @@
     Say "starting the installer: $installer $flags"
     & $installer @flags
     if ($LASTEXITCODE -ne 0) {
-        Say "the installer ended with exit code $LASTEXITCODE. Do what it names above, then run the same command again."
+        Say "IgorLM is not installed yet (the installer ended with exit code $LASTEXITCODE): what to do is above."
     }
 }

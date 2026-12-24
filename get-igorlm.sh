@@ -9,8 +9,9 @@
 # asks for root and installs no package: a missing git is named with the command that
 # installs it, and a missing or old Python by install.sh.
 #
-#   1. The code: `git clone` into ~/IgorLM (a folder that already holds IgorLM is used as it
-#      is and never changed here: `igorlmctl update` is what updates it).
+#   1. The code: `git clone` into ~/IgorLM. A folder that already holds an installed IgorLM
+#      is used as it is and never changed here (`igorlmctl update` is what updates it); one
+#      that an earlier run only downloaded is brought up to date first.
 #   2. The installer: that folder's install.sh, which does the rest and says what it did.
 #
 # This file only gets the code and starts the installer. Everything an install does is in
@@ -36,7 +37,14 @@ main() {
     fi
 
     if [ -f "$dir/install.sh" ]; then
-        say "IgorLM is already in $dir (not changed here: igorlmctl update is what updates it)."
+        if [ -e "$dir/.git" ] && [ ! -e "$dir/.venv" ]; then
+            # Downloaded by an earlier run that the installer ended before its first change.
+            say "IgorLM's code is already in $dir and nothing is installed from it yet: getting the newest"
+            git -C "$dir" pull --ff-only --quiet \
+                || say "could not get the newest code (see above): going on with what is there"
+        else
+            say "IgorLM is already in $dir (not changed here: igorlmctl update is what updates it)."
+        fi
     elif [ -e "$dir" ] && [ -n "$(ls -A "$dir" 2>/dev/null)" ]; then
         say "$dir exists and is not IgorLM. Move it away, or name another folder in IGORLM_GET_DIR, and run the same command again."
         return 1
@@ -55,7 +63,7 @@ main() {
     sh "$dir/install.sh" ${IGORLM_GET_ARGS:-}
     rc=$?
     if [ "$rc" -ne 0 ]; then
-        say "the installer ended with exit code $rc. Do what it names above, then run the same command again."
+        say "IgorLM is not installed yet (the installer ended with exit code $rc): what to do is above."
     fi
     return "$rc"
 }
