@@ -175,6 +175,46 @@ def rt_s3_screening_refusal_candidates_only_and_the_setting_on():
     assert CHAT_ID in partial, "it names the entry that installs its file"
 
 
+def rt_s3b_an_approved_entry_is_screened_where_it_has_no_test_record_yet():
+    """The owner's decision, 2026-12-23: an approved entry may be verified for `bench
+    --profile` on a machine whose OS and accelerator it has no passing test record for,
+    with the catalog-candidates Setting on. Without that a new system could never get its
+    first record (found on Windows: Verify refused "no passing test record for windows with
+    cuda", and screening refused "only a candidate"). Where the entry has passed, where the
+    machine is not known, and with the Setting off, it is refused as before."""
+    by_id = _shipped()
+    chat = by_id[CHAT_ID]
+    assert any(t["os"] == "linux" and t["result"] == "pass" for t in chat["tested"])
+    assert not any(t["os"] == "windows" for t in chat["tested"]), \
+        "this case needs an approved entry with no Windows record: pick another system"
+    windows, linux = _machine(os_name="windows"), _machine(os_name="linux")
+    assert catalog.untested_here(chat, windows) and not catalog.untested_here(chat, linux)
+    assert not catalog.untested_here(chat, None)
+    assert not catalog.untested_here(chat, _machine(kind="unknown", os_name="windows"))
+    assert catalog.screening_refusal(chat, True, machine=windows) is None
+    off = catalog.screening_refusal(chat, False, machine=windows)
+    assert off and "catalog-candidates" in off, off
+    passed = catalog.screening_refusal(chat, True, machine=linux)
+    assert passed and "only a candidate" in passed, passed
+    unknown = catalog.screening_refusal(chat, True, machine=None)
+    assert unknown and "only a candidate" in unknown, unknown
+    with tempfile.TemporaryDirectory() as models:
+        shown = set(by_id)
+        on = _decision_facts(models, machine=windows, candidates_on=True)
+        assert cp.install_decision(chat, on, shown, screening=True) is None
+        normal = cp.install_decision(chat, on, shown)
+        assert normal and normal.startswith("no passing test record for windows with cuda")
+        for facts in (_decision_facts(models, machine=windows, candidates_on=False),
+                      _decision_facts(models, machine=windows)):
+            why = cp.install_decision(chat, facts, shown, screening=True)
+            assert why and "catalog-candidates" in why, \
+                "an approved entry is always shown: the Setting itself decides"
+        too_small = _decision_facts(models, machine=_machine(os_name="windows", vram=8192),
+                                    candidates_on=True)
+        why = cp.install_decision(chat, too_small, shown, screening=True)
+        assert why and "MiB" in why, "screening skips only the test-record clause"
+
+
 # ---- RT-S4: the install route's decision --------------------------------------------------------
 def _decision_facts(models_dir, **over):
     facts = {"actions": {"ok": True, "reason": ""}, "maintenance": None,
@@ -595,6 +635,7 @@ def rt_08_the_install_moves_nothing_in_the_models_folder():
 TESTS = [rt_s1_screening_skips_only_the_test_record_clause,
          rt_s2_screening_keeps_runtime_vram_machine_and_accelerator,
          rt_s3_screening_refusal_candidates_only_and_the_setting_on,
+         rt_s3b_an_approved_entry_is_screened_where_it_has_no_test_record_yet,
          rt_s4_install_decision_with_screening,
          rt_s5_a_screening_job_verifies_marks_and_bench_sees_it_verified,
          rt_s6_the_mark_is_written_before_any_byte_is_verified,

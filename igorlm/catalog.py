@@ -869,18 +869,39 @@ def fit(entry_doc: dict, machine: Mapping | None, screening: bool = False) -> tu
     return runtime_verdict(entry_doc, machine.get("runtime")) or vram_verdict(entry_doc, acc)
 
 
+def untested_here(entry_doc: Mapping, machine: Mapping | None) -> bool:
+    """True iff `machine`'s OS and accelerator kind are known and `entry_doc` has no passing
+    test record for them (fit()'s "untested here"): the one case in which an approved entry
+    cannot be installed the normal way."""
+    os_name = (machine or {}).get("os")
+    kind = ((machine or {}).get("accelerator") or {}).get("kind")
+    if not os_name or kind in (None, "unknown"):
+        return False
+    return not _passes_here(entry_doc, os_name, kind)
+
+
 def screening_refusal(entry_doc: Mapping, candidates_on: bool,
-                      entries: Iterable[Mapping] | None = None) -> str | None:
+                      entries: Iterable[Mapping] | None = None,
+                      machine: Mapping | None = None) -> str | None:
     """Why `entry_doc` may not be installed for screening (None: it may): only while the
-    catalog-candidates Setting is on (D-C7), only a candidate (an approved entry installs
-    normally) and never a measurement-only entry (OD-13 (a): never approvable, and its file
-    is another entry's, which a normal or screening install of that entry brings; the
-    refusal names those entries from `entries`, the loaded catalog when None)."""
+    catalog-candidates Setting is on (D-C7), and only an entry that cannot be installed the
+    normal way: a candidate, or an approved entry on a `machine` whose OS and accelerator it
+    has no passing test record for (the owner's decision, 2026-12-23: an approved entry is
+    installed only where it passed, and it can only pass where a tester may verify and
+    measure it, so without this a new system could never get its first record. Windows was
+    that system). An approved entry that passed on this machine's kind installs normally and
+    is refused here, as before, and so is one whose machine is not known. Never a
+    measurement-only entry (OD-13 (a): never approvable, and its file is another entry's,
+    which a normal or screening install of that entry brings; the refusal names those entries
+    from `entries`, the loaded catalog when None)."""
     if not candidates_on:
         return (f"a screening install needs the catalog-candidates Setting on "
                 f"({CANDIDATES_ENV}=on or <state>/{CANDIDATES_FILE} reading \"on\")")
-    if entry_doc.get("status") != "candidate":
-        return (f"{entry_doc['id']} is {entry_doc.get('status')}: only a candidate entry is "
+    status = entry_doc.get("status")
+    if status == "approved" and untested_here(entry_doc, machine):
+        return None
+    if status != "candidate":
+        return (f"{entry_doc['id']} is {status}: only a candidate entry is "
                 f"installed for screening (an approved entry installs normally where it has "
                 f"a passing test record)")
     if entry_doc.get("measurement_only"):

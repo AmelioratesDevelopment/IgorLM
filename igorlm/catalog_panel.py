@@ -176,8 +176,16 @@ def install_decision(entry_doc: Mapping, facts: Mapping, shown: set,
     `shown` exactly while the catalog-candidates Setting is on), then the gate and the same
     install_refusal() over fit(screening=True), which skips only the test-record clause."""
     if screening:
-        why = catalog.screening_refusal(entry_doc, entry_doc["id"] in shown,
-                                        facts.get("entries"))
+        # A candidate is in `shown` exactly while the Setting is on. An approved entry is
+        # always shown, so where one may be screened at all (this machine's kind has no test
+        # record for it yet) the Setting itself is asked: facts["candidates_on"], absent
+        # reads as off. Everywhere else the answer is what it was: an approved entry is
+        # told it installs normally, whatever the Setting says.
+        first_record = (entry_doc.get("status") == "approved"
+                        and catalog.untested_here(entry_doc, facts.get("machine")))
+        on = bool(facts.get("candidates_on")) if first_record else entry_doc["id"] in shown
+        why = catalog.screening_refusal(entry_doc, on, facts.get("entries"),
+                                        facts.get("machine"))
         if why:
             return why
     actions = facts.get("actions") or {}
@@ -970,9 +978,10 @@ class Panel:
         install_decision() over facts read now (`screening`: a screening install). A running
         job is the caller's check (the Runner it holds)."""
         entries, _problems = catalog.load()
-        shown = {e["id"] for e in catalog.visible(entries, self._candidates()["on"])}
-        return install_decision(entry_doc, dict(self.facts(), entries=entries), shown,
-                                screening=screening)
+        on = self._candidates()["on"]
+        shown = {e["id"] for e in catalog.visible(entries, on)}
+        return install_decision(entry_doc, dict(self.facts(), entries=entries,
+                                                candidates_on=on), shown, screening=screening)
 
     def badges(self) -> list[tuple[dict, bool]] | None:
         """build_state()'s FR-14 index, or None (no badges at all) when the catalog is invalid:

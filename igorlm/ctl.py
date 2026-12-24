@@ -117,8 +117,9 @@ list; nothing is run), and a verb listed with no arguments refuses any (exit 2):
                            the Model catalog through the daemon: each entry's state and
                            Install (Verify when the file is already on disk); install
                            downloads through LM Studio if needed and checks the sha256 (it
-                           never loads the model); --screening does the same for a
-                           candidate with no test record for this machine yet, only for
+                           never loads the model); --screening does the same for an
+                           entry with no test record for this machine yet (a candidate,
+                           or an approved entry on a system it has not passed on), only for
                            bench --profile (catalog-candidates Setting on; never offered
                            for the model list or Load now); stop = stop watching a download
                            (LM Studio keeps downloading); dismiss clears a finished job
