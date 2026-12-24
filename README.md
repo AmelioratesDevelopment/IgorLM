@@ -13,11 +13,36 @@ cited by file and line where the source is a text file.</p>
 real output: Claude asks a question about a 3,000-line file, IgorLM answers with two cited line
 ranges, and the file itself stays out of Claude's context."></p>
 
-<p align="center"><a href="#install">Install</a> · <a href="#how-it-works">How it works</a> ·
+<p align="center"><a href="#quick-start">Quick start</a> · <a href="#how-it-works">How it works</a> ·
 <a href="#what-it-doesnt-promise">What it doesn't promise</a></p>
 
 IgorLM is an independent project, not affiliated with any television show, film or their
 owners, nor with LM Studio, Anthropic or any similarly named project.
+
+## Quick start
+
+You need an NVIDIA GPU with 16 GB or more and Claude Code. Paste one line.
+
+Windows 11, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/AmelioratesDevelopment/IgorLM/main/get-igorlm.ps1 | iex
+```
+
+Ubuntu, in a terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/AmelioratesDevelopment/IgorLM/main/get-igorlm.sh | sh
+```
+
+It checks the machine first and changes nothing until everything it needs is there. It asks
+before it installs anything (Git or Python on Windows, LM Studio's engine when no LM Studio is
+found), then installs IgorLM, asks it one real question to prove it works, connects Claude
+Code and opens IgorLM's dashboard. Start a new Claude Code session afterwards and the tools
+are there as `mcp__igorlm__*`.
+
+To remove it again: `igorlmctl uninstall --all`. [Install](#install) has the details, the
+step-by-step route and what each part does.
 
 ## The problem
 
