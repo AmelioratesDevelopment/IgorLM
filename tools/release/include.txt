@@ -29,5 +29,7 @@ CONTRIBUTING.md
 -tools/
 -run-tests.sh
 -run-tests.cmd
+-get-igorlm.sh
+-get-igorlm.ps1
 -TODO.md
 -requirements-bench.txt

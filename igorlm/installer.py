@@ -72,6 +72,9 @@ Environment:
                    172032 unless IGORLM_CHAT_CTX is given
   IGORLM_NVIDIA_SMI=PATH   the nvidia-smi step 4 reads the card with (default: nvidia-smi on
                    PATH; read-only `--query-gpu=name,memory.total`)
+  IGORLM_SKIP_LMSTUDIO=1   this machine runs no LM Studio of its own (its engines, named in
+                   backends.toml, are other machines): step 1 does not require one and step 4
+                   is skipped. Without it LM Studio is a hard prerequisite of an install
   IGORLM_LMS=PATH  the `lms` steps 4-5 run (default: ~/.lmstudio/bin/lms, lms.exe on Windows;
                    never one that is only on PATH)
   IGORLM_INSTALL_LMSTUDIO=URL   the LM Studio base URL steps 4-5 talk to (default
@@ -165,6 +168,7 @@ from igorlm.hostos import install as hostinstall               # noqa: E402
 from igorlm.hostos import launchers                            # noqa: E402
 from igorlm.hostos import ports as hostports                   # noqa: E402
 from igorlm.hostos import shell as hostshell                   # noqa: E402
+from igorlm.hostos import terminal as hostterminal             # noqa: E402
 from igorlm.hostos import tools as hosttools                   # noqa: E402
 from igorlm.release import layout                              # noqa: E402
 from igorlm.release import tree as release_tree                # noqa: E402
@@ -179,11 +183,17 @@ MCP_URL = "http://127.0.0.1:1236/mcp"
 MCP_NAME = "igorlm"
 RULE = "──────────────────────────────────────────────────────────"
 GREEN, YELLOW, RED = "32", "33", "31"
+HEADING, GOOD, WRONG = "1;36", "1;32", "1;31"     # a layer's banner, the two closing verdicts
+LAYERS = 3
 INTERRUPTED, TERMINATED = 130, 143
 UP_TIMEOUT_S = 2.0
 PROBE_TIMEOUT_S = 60.0          # an interpreter asked for its version
 VENV_TIMEOUT_S = 1800.0
 LMS_LIST_TIMEOUT_S = 120.0
+LMS_SERVER_START_TIMEOUT_S = 120.0   # `lms server start` itself (step 1)
+LMS_SERVER_WAIT_S = 15.0             # then this long for the server to answer
+DAEMON_WAIT_S = 30.0                 # layer 3: a daemon just started, until its port answers
+SELFCHECK_TIMEOUT_S = 330.0          # layer 3: igorlm.selfcheck's own limit is 300 s
 CTL_TIMEOUT_S = 300.0
 CLAUDE_TIMEOUT_S = 120.0
 LOCAL_COPY = ("yes", "no", "unknown")
@@ -336,6 +346,7 @@ class Installer:
         self.units_written = False
         self.register_by_hand = False
         self.skip_services = os.environ.get("IGORLM_SKIP_SERVICES", "0") == "1"
+        self.skip_lmstudio = os.environ.get("IGORLM_SKIP_LMSTUDIO", "0") == "1"
         self.backups = os.path.join(self.home, ".local", "state", "igorlm", "backups")
         # This run's copy of settings.json, taken before step 10's first edit of it.
         self.settings_copy = ""
@@ -356,6 +367,11 @@ class Installer:
         self.chat_download, self.card_line, self.card_status = "~14 GB", "", "todo"
         # Step 4's `lms ls` fact for the chat model, handed to step 5 (FR-13).
         self.chat_local_copy = "unknown"
+        # What the closing lines list: every ✗ of the run, and what is left for the user.
+        self.failures, self.yours = [], []
+        # The three layers are for a person at a terminal: --refresh and --claude-only are
+        # started by other programs (the updater, igorlmctl), which keep the plain step list.
+        self.layered = not (flags.refresh or flags.claude_only)
 
     # ---- reporting ------------------------------------------------------------------------
     def say(self, line=""):
@@ -377,6 +393,15 @@ class Installer:
         """A ✗ line: a step failed, or a hard prerequisite is missing (exit 1)."""
         self._mark(RED, "✗", text)
         self.missing = True
+        self.failures.append(text)
+
+    def phase(self, number, title, note=""):
+        """The banner that opens one of the install's three layers."""
+        if not self.layered:
+            return
+        self.say()
+        self.say(f"\033[{HEADING}m━━ {number} of {LAYERS} · {title} ━━\033[0m"
+                 + (f"  {note}" if note else ""))
 
     def collision(self, text):
         """bad()'s red ✗ without `missing`: a pre-existing-install collision (steps 3/6/7/8)
@@ -420,11 +445,26 @@ class Installer:
 
     # ---- the steps ------------------------------------------------------------------------
     def run(self):
-        """Every step in order; the exit code."""
+        """The install's three layers in order, and the exit code.
+
+          1  Check this machine: step 1. It changes nothing, and a real run that lacks a hard
+             prerequisite ends there, so a machine is never left half installed for the want
+             of something that could have been asked first.
+          2  Install: steps 2-8, IgorLM itself.
+          3  Verify, then connect: what was installed is asked one real question the way
+             Claude Code will ask (igorlm.selfcheck), and only then do steps 9-11 point
+             Claude Code at it; what they wrote is read back.
+
+        A dry run reports every step under the first two banners and verifies nothing."""
+        f = self.flags
         self.say(f"── IgorLM install ({self.repo}) ────────────────────────────────")
-        if self.flags.check:
+        if f.check:
             self.say("[check] dry run — nothing below will be written")
+        self.phase(1, "Checking this machine", "nothing is changed in this part")
         self.step_1()
+        if self.layered and not f.check:
+            self.say("  everything IgorLM needs is here")
+        self.phase(2, "What an install would do" if f.check else "Installing")
         if self.flags.claude_only:
             # --claude-only (igorlmctl integration settings): skip the daemon half.
             self.say("steps 2-8b skipped (--claude-only: the Claude Code steps only)")
@@ -447,11 +487,114 @@ class Installer:
             self.reload_after_refresh()
         self.decide_wiring()
         self.step_8c()
+        verifying = self.layered and not f.check
+        if verifying:
+            self.phase(3, "Verifying that it works, then connecting Claude Code")
+            self.verify_engine()
+        self.claude_steps()
+        self.settings_switch()
+        if verifying:
+            self.verify_claude()
+        return self.closing()
+
+    def verify_engine(self):
+        """Layer three, before Claude Code is connected: is IgorLM there and does it answer?
+        The two services are asked, then igorlm.selfcheck puts one real question through the
+        daemon's MCP endpoint, which takes the daemon, the balancer, LM Studio and the loaded
+        chat model to answer. A ✗ here keeps steps 9-11 from running (claude_steps).
+
+        Nothing is asked where nothing can answer, and that is said: after a failed step,
+        with IGORLM_SKIP_SERVICES or IGORLM_SKIP_LMSTUDIO, or with no chat model on this
+        machine yet (--skip-models)."""
+        if self.missing:
+            self.todo("not verified: a step above did not complete (its ✗ line says which)")
+            return
+        if self.skip_services:
+            self.todo("not verified (IGORLM_SKIP_SERVICES=1: no service was started here)")
+            return
+        if up(self.balancer_url + "/status"):
+            self.ok(f"the balancer answers on {self.balancer_url}")
+        else:
+            self.bad(f"the balancer does not answer on {self.balancer_url}")
+        port = urllib.parse.urlsplit(MCP_URL).port
+        deadline = time.monotonic() + DAEMON_WAIT_S
+        while not hostports.port_open(port) and time.monotonic() < deadline:
+            time.sleep(0.5)
+        if not hostports.port_open(port):
+            self.bad(f"the daemon does not answer on {MCP_URL}")
+            return
+        self.ok(f"the daemon answers on {MCP_URL}")
+        if self.skip_lmstudio:
+            self.todo("no question asked (IGORLM_SKIP_LMSTUDIO=1: the engines are elsewhere)")
+            return
+        if not self.have_model(self.chat_model):
+            self.todo(f"no question asked: the chat model {self.chat_model} is not on this "
+                      "machine yet" + (" (--skip-models)" if self.flags.skip_models else ""))
+            return
+        self.todo(f"asking {self.chat_model} one real question through IgorLM, the way Claude "
+                  "Code will (the first answer can take a minute while the model loads)")
+        answer = self.selfcheck()
+        if answer.get("ok"):
+            self.ok(f"it answered correctly in {answer.get('seconds', 0):g} s "
+                    f"({answer.get('tools', 0)} tools on offer)")
+        else:
+            self.bad(f"IgorLM did not answer the question: {answer.get('detail', 'no detail')}")
+
+    def selfcheck(self):
+        """igorlm.selfcheck's answer (a dict with "ok"), run on the venv's Python."""
+        python = release_tree.venv_python(self.repo)
+        try:
+            r = subprocess.run([python, "-X", "utf8", "-m", "igorlm.selfcheck", "--url", MCP_URL],
+                               cwd=self.repo, capture_output=True, text=True, encoding="utf-8",
+                               errors="replace", stdin=subprocess.DEVNULL,
+                               timeout=SELFCHECK_TIMEOUT_S)
+            lines = r.stdout.strip().splitlines()
+            answer = json.loads(lines[-1]) if lines else None
+        except (OSError, subprocess.SubprocessError, ValueError) as e:
+            return {"ok": False, "detail": f"the check could not run ({type(e).__name__}: {e})"}
+        if not isinstance(answer, dict):
+            said = (r.stderr.strip().splitlines() or ["it printed nothing"])[-1]
+            return {"ok": False, "detail": f"the check could not run ({said})"}
+        return answer
+
+    def verify_claude(self):
+        """Layer three, after steps 9-11: what they wrote is read back from Claude Code's own
+        files. Only what this run was asked to write, and only when it got that far."""
+        if self.missing or not self.have_claude or self.wiring != "settings":
+            return
+        if not self.flags.no_hook:
+            settings = os.path.join(self.home, ".claude", "settings.json")
+            hooks = claude_config.hook_table(self.repo)
+            absent = [h.name for h in hooks
+                      if not claude_config.has_hook(settings, h.event, h.argv)]
+            if absent:
+                self.bad(f"{settings} does not hold the {', '.join(absent)} hook"
+                         + ("s" if len(absent) > 1 else "") + " after step 10")
+            else:
+                self.ok(f"Claude Code has the {len(hooks)} hooks ({settings})")
+        if self.register_by_hand:
+            self.todo(f"the {MCP_NAME} server is yours to add in Claude Code (step 9)")
+        elif mcp_registered(self.home):
+            self.ok(f"Claude Code has the {MCP_NAME} server ({MCP_URL})")
+
+    def claude_steps(self):
+        """Steps 9-11, what makes Claude Code use IgorLM: the registration, the gates and
+        the doctrine. A first install or a plain re-run takes them only when every step
+        before them worked. The gates send every session's large reads to IgorLM, and a
+        session cannot tell that the IgorLM it is sent to has no engine: wiring it up after
+        a failed step leaves the user worse off than not installing (seen 2026-12-24).
+        Whatever an earlier run registered is left as it is. A dry run reports all three;
+        --refresh re-registers what names this tree whatever else happened, as it always
+        did (the updater decides what a failure there means)."""
+        if self.missing and not self.flags.check and not self.flags.refresh:
+            self.say("[9-11/11] Claude Code: registration, gate hooks and doctrine")
+            self.todo("skipped: a step above did not complete (its ✗ line says which). Claude "
+                      "Code is not pointed at an IgorLM that cannot answer; see to that step "
+                      "and run this again, and these three run then")
+            return
         self.step_9()
         self.step_10()
         self.step_11()
-        self.settings_switch()
-        return self.closing()
 
     def step_1(self):
         """Prerequisites. A dry run reports and never stops early; a real run refuses to go
@@ -484,6 +627,7 @@ class Installer:
                 self.todo(shell[1])
             else:
                 self.bad(shell[1])
+        self.lmstudio_prerequisite()
         self.find_claude()
         if hosttools.on_path("uv"):
             self.ok("uv")
@@ -498,9 +642,61 @@ class Installer:
         if self.missing:
             if not f.check:
                 self.say("missing hard prerequisites — install them and re-run")
+                self.say("nothing was installed or changed: every check above comes before "
+                         "the first change")
+                self.verdict(False)
                 raise Stop(1)
             self.todo("check: continuing anyway — later steps may report less than they "
                       "would with these installed")
+
+    def lmstudio_prerequisite(self):
+        """LM Studio, a hard prerequisite like the ones before it: asked for here, before
+        the first change, because every later step leans on it (step 4 downloads and loads
+        the models through it; steps 9-11 send Claude Code's work to it). Its `lms` command
+        must be there AND its server must answer. A real run starts the server when it does
+        not (`lms server start`: nothing of IgorLM's changes); a dry run says it would.
+
+        An `lms` whose server cannot be started is not an LM Studio: the app's uninstaller
+        leaves ~/.lmstudio and the `lms` in it behind. Seen on Windows, 2026-12-24, when
+        this was step 4's job and no reason to stop: the install went on past a failed
+        `lms server start` and two failed downloads, and registered Claude Code and its
+        gates with an engine that was not there.
+
+        Not asked for under --claude-only and --refresh (neither touches LM Studio), nor with
+        IGORLM_SKIP_LMSTUDIO=1 (this machine's engines are other machines)."""
+        f = self.flags
+        if f.claude_only or f.refresh:
+            return
+        if self.skip_lmstudio:
+            self.todo("LM Studio not asked for (IGORLM_SKIP_LMSTUDIO=1: this machine's engines "
+                      "are elsewhere)")
+            return
+        if not hosttools.is_program(self.lms):
+            self.lmstudio_missing()
+            return
+        models = self.lmstudio + "/v1/models"
+        if up(models):
+            self.ok(f"LM Studio ({self.lms}; its server answers on {self.lmstudio})")
+            return
+        if not self.act("lms server start (LM Studio's server does not answer on "
+                        f"{self.lmstudio})"):
+            return
+        rc, _out, said = self.lms_run("server", "start", timeout=LMS_SERVER_START_TIMEOUT_S)
+        # An `lms` that says it failed is believed at once; one that says it started is given
+        # a little while for the server to answer.
+        deadline = time.monotonic() + (LMS_SERVER_WAIT_S if rc == 0 else 0.0)
+        while not up(models) and time.monotonic() < deadline:
+            time.sleep(0.5)
+        if up(models):
+            self.ok(f"LM Studio ({self.lms}; its server answers on {self.lmstudio})")
+            return
+        told = [ln.strip() for ln in said.replace("\r", "\n").splitlines() if ln.strip()]
+        self.bad(f"LM Studio's server did not start ({self.lms} server start"
+                 + (f": {told[-1]}" if told else "") + ")")
+        self.say("      Its lms command is here but LM Studio does not run. Open LM Studio once "
+                 "and let it finish its own setup;")
+        self.say("      if it is not installed any more (an uninstall leaves this lms behind), "
+                 "install it again from https://lmstudio.ai and open it once.")
 
     def balancer_python(self):
         """The balancer unit's interpreter must be Python 3.11 or newer."""
@@ -571,7 +767,8 @@ class Installer:
         elif self.flags.refresh:
             self.bad(f"no working venv at {venv}: --refresh does not create a venv (the "
                      "release updater makes each version's venv before switching)")
-        elif self.act(f"create {venv} from requirements.txt"):
+        elif self.act(f"create {venv} from requirements.txt (a minute or two: it downloads "
+                      "IgorLM's Python packages)"):
             requirements = os.path.join(repo, "requirements.txt")
             uv = hosttools.on_path("uv")
             if uv:
@@ -661,6 +858,7 @@ class Installer:
             self.ok("~/.local/bin is on PATH")
         else:
             self.todo(f"~/.local/bin is not on PATH — {hostinstall.path_advice()}")
+            self.yours.append(f"put igorlmctl on PATH — {hostinstall.path_advice()}")
 
     def link_now(self, link):
         """What the entry at `link` names now, as step 3 compares it: a link's own text on a
@@ -749,6 +947,20 @@ class Installer:
             return 127, "", str(e)
         return r.returncode, r.stdout, r.stdout + r.stderr
 
+    def lms_download(self, url):
+        """(exit code, what it said) of `lms get URL --yes`. At a terminal LM Studio writes
+        to it itself, so a download of many gigabytes shows its own progress and is never
+        minutes of silence (then nothing it said is known here: ""); anywhere else its output
+        is collected, as lms_run does."""
+        if self.out is sys.stdout and hostterminal.interactive(sys.stdout):
+            try:
+                return subprocess.run([self.lms, "get", url, "--yes"],
+                                      stdin=subprocess.DEVNULL).returncode, ""
+            except (OSError, subprocess.SubprocessError) as e:
+                return 127, str(e)
+        rc, _out, said = self.lms_run("get", url, "--yes")
+        return rc, said
+
     def local_copy(self, key):
         """yes | no from this machine's `lms ls --json` rows (an LM Link peer's row never
         counts), unknown when lms gives no JSON listing. A local row of model key `key` is
@@ -790,8 +1002,13 @@ class Installer:
         if self.flags.refresh:
             self.todo("skipped (--refresh registers this tree; LM Studio is left as it is)")
             return
+        if self.skip_lmstudio:
+            self.todo("skipped (IGORLM_SKIP_LMSTUDIO=1: this machine's engines are elsewhere)")
+            return
         if not hosttools.is_program(self.lms):
-            self.lmstudio_missing()
+            # Step 1 said so, with where to get it (a dry run goes on to here; a real run
+            # stopped there).
+            self.todo("skipping model/API checks until lms is installed")
             return
         self.ok(f"lms CLI ({self.lms})")
         models = self.lmstudio + "/v1/models"
@@ -826,9 +1043,10 @@ class Installer:
         elif self.flags.skip_models:
             self.todo(f"model {key} missing (--skip-models): lms get '{url}' -y")
         elif self.act(f"download {key} ({size}): lms get {url}"):
-            rc, _out, said = self.lms_run("get", url, "--yes")
+            rc, said = self.lms_download(url)
             lines = said.splitlines()
-            self.say(lines[-1] if lines else "")
+            if lines:
+                self.say(lines[-1])
             if self.have_model(key):
                 self.ok(f"downloaded {key}")
             elif rc != 0:
@@ -850,7 +1068,6 @@ class Installer:
                 self.say(f"      {line}")
         except Exception:                      # the guidance is an extra; the line above stands
             pass
-        self.todo("skipping model/API checks until lms is installed")
 
     def step_5(self):
         """The first engine configuration, written once and never overwritten."""
@@ -1284,6 +1501,8 @@ class Installer:
                 self.ok("registered with Claude Code (user scope; read from ~/.claude.json)")
             else:
                 self.register_by_hand = True
+                self.yours.append(f"add the {MCP_NAME} MCP server in Claude Code: /mcp, Add "
+                                  f"server, transport HTTP, URL {MCP_URL}, scope User")
                 self.todo("no claude CLI on PATH, so the MCP server is yours to add (once): "
                           "in the Claude Code panel type /mcp, choose Add server, name "
                           f"{MCP_NAME}, transport HTTP, URL {MCP_URL}, scope User. Or install "
@@ -1508,6 +1727,7 @@ class Installer:
         if self.missing:
             self.say("install FAILED — one or more steps did not complete (see the ✗ lines "
                      "above)")
+            self.verdict(False)
             return 1
         if self.warnings:
             self.say("install finished WITH WARNINGS — some steps were skipped (see ⚠ above); "
@@ -1526,7 +1746,30 @@ class Installer:
         else:
             self.say("done. New Claude Code sessions get the igorlm tools, the doctrine, the "
                      "gate hooks and the subagent briefing automatically.")
+        self.verdict(True)
         return 0
+
+    def verdict(self, worked):
+        """The last lines a person reads: whether IgorLM is ready, each thing that did not
+        work (the run's ✗ lines, in order) and what is left for them to do."""
+        if not self.layered:
+            return
+        self.say()
+        if worked:
+            self.say(f"\033[{GOOD}m✔ IgorLM is installed and working.\033[0m")
+            if self.have_claude:
+                self.yours.append("start a NEW Claude Code session (restart the editor): the "
+                                  "tools are there as mcp__igorlm__*")
+        else:
+            self.say(f"\033[{WRONG}m✘ IgorLM is NOT ready yet.\033[0m What stands in the way:")
+            for number, text in enumerate(self.failures, 1):
+                self.say(f"   {number}. {text}")
+            self.say("  See to that, then run the same command again: every part is safe to "
+                     "run twice.")
+        if self.yours and worked:
+            self.say("  Yours to do:")
+            for number, text in enumerate(self.yours, 1):
+                self.say(f"   {number}. {text}")
 
 
 # ---- which tree, and a release's first install ------------------------------------------------

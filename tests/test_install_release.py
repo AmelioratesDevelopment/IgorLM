@@ -678,7 +678,7 @@ def _closed_port() -> int:
 
 
 def _steps_1_to_5(tmp: str, rows: list[dict], url: str,
-                  prepare: Callable[[str], None] | None = None
+                  prepare: Callable[[str], None] | None = None, **more: str
                   ) -> tuple[subprocess.CompletedProcess, str, str]:
     """A REAL install.sh run of <app>/current (not --check: step 5 writes) that ends after step 5.
     `prepare(home)` runs first. Returns (result, the written backends.toml or "", the fake lms's
@@ -707,12 +707,13 @@ def _steps_1_to_5(tmp: str, rows: list[dict], url: str,
     open(log, "w").close()
     env = rif.installer_env(home, IGORLM_APP_DIR=app, IGORLM_LMS=lms,
                             IGORLM_INSTALL_STOP_AFTER="5", IGORLM_INSTALL_LMSTUDIO=url,
-                            IGORLM_CHAT_MODEL=RTM02_MODEL, IGORLM_CHAT_CTX=RTM02_CTX)
+                            IGORLM_CHAT_MODEL=RTM02_MODEL, IGORLM_CHAT_CTX=RTM02_CTX, **more)
     r = subprocess.run([*rif.installer_argv(os.path.join(current, "install.sh")),
                         "--skip-models"], capture_output=True, text=True, encoding="utf-8",
                        timeout=300, env=env, stdin=subprocess.DEVNULL)
     assert "[6/11]" not in r.stdout, "the run went past step 5"
-    assert "venv present with deps" in _step(r.stdout, 2), _step(r.stdout, 2)
+    if "[2/11]" in r.stdout:                    # a run that step 1 ended has no step 2
+        assert "venv present with deps" in _step(r.stdout, 2), _step(r.stdout, 2)
     config = os.path.join(home, ".config", "igorlm", "backends.toml")
     written = _read(config) if os.path.exists(config) else ""
     return r, written, _read(log)
@@ -775,18 +776,45 @@ def rtm02_lm_link_only_says_the_model_is_not_here_needs_phase_d() -> None:
 
 
 def rtm02_unreachable_still_writes_and_says_start_it_needs_phase_d() -> None:
-    """Exit 3: LM Studio does not answer: the same config is written, as a todo."""
+    """Exit 3: LM Studio does not answer, on a machine that was told its engines are
+    elsewhere (IGORLM_SKIP_LMSTUDIO=1; without that the run ends in step 1, the case below):
+    the same config is written, as a todo, and `lms` is never asked to start a server."""
     with _sandbox() as tmp:
         url = f"http://127.0.0.1:{_closed_port()}"
         rows = [_lms_row(RTM02_MODEL, None)]
-        r, written, calls = _steps_1_to_5(os.path.realpath(tmp), rows, url)
+        r, written, calls = _steps_1_to_5(os.path.realpath(tmp), rows, url,
+                                          IGORLM_SKIP_LMSTUDIO="1")
     step5 = _step(r.stdout, 5)
-    assert "server start" in calls, calls
+    assert "server start" not in calls, calls
+    assert "LM Studio not asked for" in _step(r.stdout, 1), _step(r.stdout, 1)
     assert RTM02_MODEL in written and RTM02_CTX in written, written
     lines = step5.splitlines()
     outcome = [ln for ln in lines if "→" in ln and "first-config" not in ln]
     assert outcome and not any("✓" in ln or "✗" in ln for ln in lines), step5
     assert "before first use" not in step5, step5
+
+
+def rtm02_an_lm_studio_that_does_not_start_ends_the_run_before_anything_is_written() -> None:
+    """LM Studio's `lms` is there but its server does not answer and does not start (what
+    an uninstalled LM Studio leaves behind: ~/.lmstudio and its lms). That is a missing hard
+    prerequisite: the run asks `lms server start` once, says what to do, and ends in step 1
+    with exit 1: no step 2, no config, nothing in the home. On 2026-12-24 a real install
+    went on from here and registered Claude Code with an engine that was not there."""
+    with _sandbox() as tmp:
+        url = f"http://127.0.0.1:{_closed_port()}"
+        rows = [_lms_row(RTM02_MODEL, None)]
+        r, written, calls = _steps_1_to_5(os.path.realpath(tmp), rows, url)
+        left = sorted(os.listdir(os.path.join(os.path.realpath(tmp), "home")))
+    assert r.returncode == 1, (r.returncode, r.stdout[-2000:])
+    assert calls.split() == ["server", "start"], calls
+    assert "[2/11]" not in r.stdout and written == "", r.stdout[-2000:]
+    step1 = r.stdout[r.stdout.index("[1/11]"):]
+    assert "✗" in step1 and "LM Studio's server did not start" in step1, step1
+    assert "https://lmstudio.ai" in step1 and "Open LM Studio once" in step1, step1
+    assert "missing hard prerequisites" in step1, step1
+    assert "nothing was installed or changed" in step1, step1
+    assert "IgorLM is NOT ready yet" in step1, step1
+    assert left == [], left
 
 
 def rtm02_an_error_is_a_failure_and_writes_nothing() -> None:
@@ -831,4 +859,5 @@ if __name__ == "__main__":
             rtm02_local_copy_writes_the_chat_model_needs_phase_d,
             rtm02_lm_link_only_says_the_model_is_not_here_needs_phase_d,
             rtm02_unreachable_still_writes_and_says_start_it_needs_phase_d,
+            rtm02_an_lm_studio_that_does_not_start_ends_the_run_before_anything_is_written,
             rtm02_an_error_is_a_failure_and_writes_nothing])

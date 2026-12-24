@@ -11,7 +11,8 @@ as a fact, because finding it out is step 1's job and not what the test is about
 
 `steps` are method names, or [name, argument...] lists; `flags` are igorlm.installer.Flags
 fields. After the steps the process prints MISSING=0|1 and WARNINGS=0|1: what the installer's
-closing summary reads.
+closing summary reads. A step that ends the run (installer.Stop: a refusal, a missing hard
+prerequisite) prints STOPPED=<exit code> first, and the steps after it do not run.
 """
 import json
 import os
@@ -32,9 +33,12 @@ run = installer.Installer(asked["repo"], installer.Flags(**asked["flags"]))
 run.have_claude = asked["have_claude"]
 if asked["wiring"]:
     run.wiring = asked["wiring"]
-for step in asked["steps"]:
-    name, *args = [step] if isinstance(step, str) else step
-    getattr(run, name)(*args)
+try:
+    for step in asked["steps"]:
+        name, *args = [step] if isinstance(step, str) else step
+        getattr(run, name)(*args)
+except installer.Stop as stop:
+    print(f"STOPPED={stop.code}")
 print(f"MISSING={int(run.missing)}")
 print(f"WARNINGS={int(run.warnings)}")
 """

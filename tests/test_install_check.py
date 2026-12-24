@@ -664,6 +664,82 @@ def step10_keeps_one_copy_of_settings_json_the_file_as_it_was_before_the_run():
         assert os.listdir(bdir) == copies
 
 
+# ---- the three layers: check, install, verify then connect -----------------------------
+def layer1_lm_studio_is_asked_for_before_anything_is_changed():
+    """LM Studio is a hard prerequisite of step 1, like Python and the service manager. With
+    no `lms` (this suite's safe default) a real run names it with where to get it and ends
+    there, exit 1, before the first change; a dry run reports it once and goes on;
+    IGORLM_SKIP_LMSTUDIO=1 (engines on other machines), --refresh and --claude-only do not
+    ask."""
+    with tempfile.TemporaryDirectory() as home:
+        rc, out = installer_steps.run(["step_1", "step_2"], home)
+        assert "STOPPED=1" in out and "MISSING=1" in out, out[-1500:]
+        assert "LM Studio + lms CLI (https://lmstudio.ai" in out, out
+        assert "missing hard prerequisites" in out, out
+        assert "nothing was installed or changed" in out and "[2/11]" not in out, out
+        assert os.listdir(home) == [], os.listdir(home)
+        rc, out = installer_steps.run(["step_1", "step_4"], home, check=True)
+        assert "STOPPED" not in out and out.count("LM Studio + lms CLI") == 1, out
+        assert "skipping model/API checks until lms is installed" in out, out
+        for how in ({"env": {"IGORLM_SKIP_LMSTUDIO": "1"}}, {"refresh": True},
+                    {"claude_only": True}):
+            rc, out = installer_steps.run(["step_1"], home, **how)
+            assert "LM Studio + lms CLI" not in out, (how, out)
+            assert ("LM Studio not asked for" in out) == ("env" in how), (how, out)
+
+
+def layer3_claude_code_is_not_connected_after_a_step_that_failed():
+    """Steps 9-11 point Claude Code at IgorLM: the registration, the gates, the doctrine. A
+    real run takes them only when every step before them worked (on 2026-12-24 a first
+    install went on past a dead LM Studio and left every session gated to an engine that was
+    not there). After a ✗: one line that says so, and neither file is written. Without one,
+    all three run. A dry run reports all three whatever came before."""
+    with tempfile.TemporaryDirectory() as home:
+        failed = [["bad", "the engine did not come up"], "claude_steps"]
+        rc, out = installer_steps.run(failed, home)
+        assert rc == 0 and "MISSING=1" in out, out[-1500:]
+        assert "[9-11/11]" in out and "skipped: a step above did not complete" in out, out
+        assert "[10/11]" not in out and "[11/11]" not in out, out
+        assert not os.path.exists(os.path.join(home, ".claude")), os.listdir(home)
+        rc, out = installer_steps.run(failed, home, check=True)
+        assert all(f"[{n}/11]" in out for n in (9, 10, 11)), out
+        assert not os.path.exists(os.path.join(home, ".claude")), os.listdir(home)
+        rc, out = installer_steps.run(["claude_steps"], home)
+        assert rc == 0 and "MISSING=0" in out, out[-1500:]
+        assert all(f"[{n}/11]" in out for n in (9, 10, 11)) and "skipped: a step" not in out, out
+        settings = os.path.join(home, ".claude", "settings.json")
+        assert all(claude_config.has_hook(settings, h.event, h.argv)
+                   for h in claude_config.hook_table(ROOT)), out
+        # What was written is read back (layer three's second half).
+        rc, out = installer_steps.run(["verify_claude"], home)
+        assert f"Claude Code has the {len(claude_config.hook_table(ROOT))} hooks" in out, out
+        os.remove(settings)
+        rc, out = installer_steps.run(["verify_claude"], home)
+        assert "MISSING=1" in out and "does not hold the" in out, out
+
+
+def layer3_nothing_is_asked_where_nothing_can_answer_and_the_last_lines_say_where_it_stands():
+    """verify_engine says why it asks nothing (a failed step; no service started), and the
+    closing verdict lists every ✗ of the run in order, or says it works and what is left
+    for the user. --refresh and --claude-only, which programs run, print neither."""
+    with tempfile.TemporaryDirectory() as home:
+        rc, out = installer_steps.run(["verify_engine"], home)
+        assert "not verified (IGORLM_SKIP_SERVICES=1" in out and "MISSING=0" in out, out
+        rc, out = installer_steps.run([["bad", "first"], "verify_engine"], home)
+        assert "not verified: a step above did not complete" in out, out
+        rc, out = installer_steps.run(
+            [["bad", "first"], ["bad", "second"], ["verdict", False]], home)
+        tail = out[out.index("IgorLM is NOT ready yet"):]
+        assert tail.index("1. first") < tail.index("2. second"), tail
+        assert "run the same command again" in tail, tail
+        rc, out = installer_steps.run([["phase", 2, "Installing"], ["verdict", True]], home)
+        assert "2 of 3 · Installing" in out and "IgorLM is installed and working" in out, out
+        assert "start a NEW Claude Code session" in out, out
+        rc, out = installer_steps.run([["phase", 2, "Installing"], ["verdict", True]], home,
+                                      refresh=True)
+        assert "of 3" not in out and "installed and working" not in out, out
+
+
 # ---- the report refresh timer (feature_headless_report_refresh: FR-7, FR-8, step 8b) -------
 # `--check` runs against a throwaway HOME with IGORLM_SKIP_SERVICES=1 and a display/ssh
 # environment pinned per case (the installer decides headless from the caller's own shell, so
@@ -1073,6 +1149,9 @@ TESTS = [check_mode_changes_nothing_and_exits_zero, installer_declares_the_pytho
          step11_writes_refreshes_and_leaves_the_block_as_the_installer_always_did,
          it1_check_reports_the_briefing_hook_and_writes_nothing,
          step10_keeps_one_copy_of_settings_json_the_file_as_it_was_before_the_run,
+         layer1_lm_studio_is_asked_for_before_anything_is_changed,
+         layer3_claude_code_is_not_connected_after_a_step_that_failed,
+         layer3_nothing_is_asked_where_nothing_can_answer_and_the_last_lines_say_where_it_stands,
          check_would_write_the_report_timer_on_a_headless_host,
          check_report_timer_opt_outs_and_desktop_hosts,
          report_timer_units_are_valid_and_the_service_outruns_the_timer_never,
