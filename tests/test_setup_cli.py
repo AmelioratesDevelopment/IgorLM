@@ -326,11 +326,30 @@ def task22_igorlmctl_dispatches_setup():
             assert [c["id"] for c in json.loads(r.stdout)["checks"]] == WANT_IDS
         else:                       # this checkout has no venv yet: said plainly, not a crash
             assert r.returncode == 1 and "LM Studio setup: not checked" in r.stdout, r
-            assert "./install.sh" in r.stdout, r.stdout
+            assert ("./install.cmd" if WINDOWS else "./install.sh") in r.stdout, r.stdout
         assert files_under(home) == []
 
 
-TESTS = [t_s13_an_empty_home_exits_1_with_this_systems_guidance_and_one_file,
+def t_a_tree_without_its_venv_names_the_installer_that_starts_here():
+    """`setup` in a tree with no venv tells the person to run the installer by the name that
+    starts it on this system: ./install.sh, or ./install.cmd where that file is the launcher."""
+    import contextlib
+    import io
+    from igorlm import ctl
+    with tempfile.TemporaryDirectory() as tmp:
+        launcher = os.path.join(tmp, "install.cmd" if WINDOWS else "install.sh")
+        with open(launcher, "w", encoding="utf-8", newline="\n") as f:
+            f.write("exit 0\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = ctl.do_setup(ctl.Tree(here=tmp, home=tmp), [])
+    want = "./install.cmd" if WINDOWS else "./install.sh"
+    assert rc == 1 and f"run {want} first." in out.getvalue(), out.getvalue()
+    assert WINDOWS or "run ./install.sh first." in out.getvalue()
+
+
+TESTS = [t_a_tree_without_its_venv_names_the_installer_that_starts_here,
+         t_s13_an_empty_home_exits_1_with_this_systems_guidance_and_one_file,
          t_s13_json_is_the_same_checklist_and_no_write_writes_nothing,
          t_s13_summary_lists_only_what_wants_attention, d_s9_there_is_no_yes_and_fix_is_one_shape,
          task22_igorlmctl_dispatches_setup,

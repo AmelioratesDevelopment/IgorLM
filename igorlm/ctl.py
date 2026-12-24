@@ -1268,7 +1268,7 @@ def do_setup(tree, words):
     daemon is down, and that needs the daemon's venv."""
     if not hosttools.is_program(tree.python):
         log(f"LM Studio setup: not checked. IgorLM's Python environment ({tree.python}) is "
-            f"not installed yet; run ./{INSTALLER} first.")
+            f"not installed yet; run {installer_name(tree)} first.")
         return 1
     return run([tree.python, "-m", "igorlm.setup_check", *words], cwd=tree.repo)
 
