@@ -75,6 +75,12 @@ Environment:
   IGORLM_SKIP_LMSTUDIO=1   this machine runs no LM Studio of its own (its engines, named in
                    backends.toml, are other machines): step 1 does not require one and step 4
                    is skipped. Without it LM Studio is a hard prerequisite of an install
+  IGORLM_LMSTUDIO_HEADLESS=ask|yes|no   what step 1 does when LM Studio is not found: ask
+                   (default) offers, at a terminal, to install LM Studio's headless engine
+                   (llmster) with LM Studio's own one-line installer, and installs it on a
+                   yes; yes installs it without asking; no never does (the steps to install
+                   it yourself are shown). IGORLM_LMSTUDIO_INSTALLER is that installer's
+                   command (default: LM Studio's own; tests)
   IGORLM_LMS=PATH  the `lms` steps 4-5 run (default: ~/.lmstudio/bin/lms, lms.exe on Windows;
                    never one that is only on PATH)
   IGORLM_INSTALL_LMSTUDIO=URL   the LM Studio base URL steps 4-5 talk to (default
@@ -193,6 +199,8 @@ LMS_LIST_TIMEOUT_S = 120.0
 LMS_SERVER_START_TIMEOUT_S = 120.0   # `lms server start` itself (step 1)
 LMS_SERVER_WAIT_S = 15.0             # then this long for the server to answer
 LMSTUDIO_DOWNLOAD = "https://lmstudio.ai/download"
+LMSTUDIO_INSTALL_TIMEOUT_S = 3600.0  # LM Studio's own installer: a download of its engine
+LMS_DAEMON_TIMEOUT_S = 120.0         # `lms daemon up`, what starts a headless LM Studio
 DAEMON_WAIT_S = 30.0                 # layer 3: a daemon just started, until its port answers
 SELFCHECK_TIMEOUT_S = 330.0          # layer 3: igorlm.selfcheck's own limit is 300 s
 CTL_TIMEOUT_S = 300.0
@@ -657,7 +665,12 @@ class Installer:
         the first change, because every later step leans on it (step 4 downloads and loads
         the models through it; steps 9-11 send Claude Code's work to it). Its `lms` command
         must be there AND its server must answer. A real run starts the server when it does
-        not (`lms server start`: nothing of IgorLM's changes); a dry run says it would.
+        not (nothing of IgorLM's changes); a dry run says it would.
+
+        Not found at all: a real run offers LM Studio's own headless install (llmster,
+        install_llmster) and goes on when that brought one that answers. Declined, not at a
+        terminal, or failed: lmstudio_missing() says what to do, and the run ends in step 1.
+        An LM Studio that IS installed and does not start is never installed over.
 
         An `lms` whose server cannot be started is not an LM Studio: the app's uninstaller
         leaves ~/.lmstudio and the `lms` in it behind. Seen on Windows, 2026-12-24, when
@@ -674,27 +687,97 @@ class Installer:
             self.todo("LM Studio not asked for (IGORLM_SKIP_LMSTUDIO=1: this machine's engines "
                       "are elsewhere)")
             return
-        if not hosttools.is_program(self.lms):
+        models, said = self.lmstudio + "/v1/models", ""
+        answers = f"LM Studio ({self.lms}; its server answers on {self.lmstudio})"
+        if hosttools.is_program(self.lms):
+            if up(models):
+                self.ok(answers)
+                return
+            if not self.act("start LM Studio's server (lms server start: it does not answer "
+                            f"on {self.lmstudio})"):
+                return
+            said = self.lmstudio_start()
+            if up(models):
+                self.ok(answers)
+                return
+        elif f.check:
             self.lmstudio_missing()
+            self.todo("a real run offers to install LM Studio's headless engine "
+                      "(IGORLM_LMSTUDIO_HEADLESS=ask|yes|no)")
             return
-        models = self.lmstudio + "/v1/models"
-        if up(models):
-            self.ok(f"LM Studio ({self.lms}; its server answers on {self.lmstudio})")
-            return
-        if not self.act("lms server start (LM Studio's server does not answer on "
-                        f"{self.lmstudio})"):
-            return
+        if not self.lmstudio_install() and self.install_llmster():
+            said = self.lmstudio_start()
+            if up(models):
+                self.ok(answers)
+                return
+        self.lmstudio_missing(said)
+
+    def lmstudio_start(self):
+        """Start LM Studio's server and give it a while to answer; the last line `lms` said,
+        for the ✗ line when it does not. A headless LM Studio (llmster) is brought up first
+        (`lms daemon up`), as the daemon's own healer does."""
+        if self.lmstudio_install().get("kind") == "llmster":
+            self.lms_run("daemon", "up", timeout=LMS_DAEMON_TIMEOUT_S)
         rc, _out, said = self.lms_run("server", "start", timeout=LMS_SERVER_START_TIMEOUT_S)
         # An `lms` that says it failed is believed at once; one that says it started is given
         # a little while for the server to answer.
         deadline = time.monotonic() + (LMS_SERVER_WAIT_S if rc == 0 else 0.0)
-        while not up(models) and time.monotonic() < deadline:
+        while not up(self.lmstudio + "/v1/models") and time.monotonic() < deadline:
             time.sleep(0.5)
-        if up(models):
-            self.ok(f"LM Studio ({self.lms}; its server answers on {self.lmstudio})")
-            return
         told = [ln.strip() for ln in said.replace("\r", "\n").splitlines() if ln.strip()]
-        self.lmstudio_missing(told[-1].rstrip(".") if told else "no answer")
+        return told[-1].rstrip(".") if told else "no answer"
+
+    def install_llmster(self):
+        """Offer LM Studio's headless engine, llmster, and install it with LM Studio's own
+        one-line installer when the user says yes: True when it ran and left an `lms`.
+
+        This is the one piece of software the installer ever brings itself, and only on a
+        yes: asked at a terminal (IGORLM_LMSTUDIO_HEADLESS=ask, the default), taken as given
+        with =yes, never with =no. Nobody at the keyboard and no =yes: not installed, and
+        that is said. The installer is LM Studio's (catalog.install_guidance: the line their
+        site gives for this system), started in the shell it is written for with this
+        terminal as its own, so its progress and any question of its own reach the user."""
+        choice = os.environ.get("IGORLM_LMSTUDIO_HEADLESS", "ask").strip().lower()
+        line = os.environ.get("IGORLM_LMSTUDIO_INSTALLER")
+        if not line:
+            try:
+                from igorlm import catalog
+                line = catalog.install_guidance(None).get("headless")
+            except Exception:                  # no line for this system: nothing to offer
+                line = None
+        if not line or choice == "no":
+            return False
+        if choice != "yes":
+            if not (hostterminal.interactive(sys.stdin) and hostterminal.interactive(sys.stdout)):
+                self.todo("LM Studio was not found, and nobody is at a terminal to ask: its "
+                          "headless engine is not installed here (IGORLM_LMSTUDIO_HEADLESS=yes "
+                          "installs it without asking)")
+                return False
+            self.say()
+            self.say(f"  \033[{HEADING}mLM Studio was not found on this machine.\033[0m IgorLM "
+                     "runs its models through it.")
+            self.say("  It can install LM Studio's headless engine (llmster: no window, the same "
+                     "engine) now,")
+            self.say(f"  with LM Studio's own installer:  {line}")
+            self.say(f"  For the desktop app instead, answer n and get it from {LMSTUDIO_DOWNLOAD}")
+            try:
+                answer = input("  Install LM Studio's headless engine now? [Y/n] ")
+            except (EOFError, OSError):
+                answer = "n"
+            if answer.strip().lower() not in ("", "y", "yes"):
+                return False
+        self.todo(f"installing LM Studio's headless engine with its own installer: {line}")
+        try:
+            rc = subprocess.run(hostinstall.vendor_line(line),
+                                timeout=LMSTUDIO_INSTALL_TIMEOUT_S).returncode
+        except (OSError, subprocess.SubprocessError) as e:
+            self.todo(f"LM Studio's installer could not be run: {e}")
+            return False
+        if hosttools.is_program(self.lms):
+            self.ok(f"LM Studio's installer finished ({self.lms})")
+            return True
+        self.todo(f"LM Studio's installer ended with exit code {rc} and left no {self.lms}")
+        return False
 
     def balancer_python(self):
         """The balancer unit's interpreter must be Python 3.11 or newer."""
@@ -1056,24 +1139,25 @@ class Installer:
                 self.bad(f"lms get finished, but lms ls still lists no local copy of {key}: "
                          f"lms get '{url}' -y")
 
-    def lmstudio_app(self):
-        """The LM Studio program its own records name and that is still on this disk, else "".
-        (An LM Studio installed and never opened has no record yet: it reads as not found,
-        and what lmstudio_missing() says covers that.)"""
+    def lmstudio_install(self):
+        """The first LM Studio its own records name that is still on this disk, as
+        {"kind", "path", ...} (kind "llmster" for the headless engine), else {}. (An LM
+        Studio installed and never opened has no record yet: it reads as not found, and what
+        lmstudio_missing() says covers that.)"""
         try:
             from igorlm import lmstudio_locate
             home = lmstudio_locate.locate_lmstudio()["home"]
             installs = lmstudio_locate.lmstudio_installs(home)
         except Exception:                      # an extra: without it the plain steps are shown
-            return ""
-        return installs[0].get("path", "") if installs else ""
+            return {}
+        return installs[0] if installs else {}
 
     def lmstudio_missing(self, start_said=""):
         """LM Studio is not here, or is here and does not run: say which, and what to do as
         numbered steps with its download page. Nothing is installed (the owner's rule: IgorLM
         never installs LM Studio). `start_said` is `lms server start`'s last line when that
         was tried and the server still does not answer."""
-        app = self.lmstudio_app()
+        app = self.lmstudio_install().get("path", "")
         if app:
             self.bad("LM Studio is installed but is not running, and it did not start"
                      + (f" (lms server start: {start_said})" if start_said else ""),
@@ -1095,7 +1179,7 @@ class Installer:
             except Exception:                  # an extra; the steps above stand
                 headless = None
             if headless:
-                steps.append(f"  No desktop on this machine? The headless install is: {headless}")
+                steps.append(f"  Or the headless engine instead (no window): {headless}")
             if hosttools.is_program(self.lms):
                 steps.append(f"  (Only what an earlier install left behind is here: {self.lms}"
                              + (f", which says: {start_said}" if start_said else "") + ".)")

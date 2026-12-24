@@ -28,6 +28,10 @@ desktop's app entry) is igorlm/hostos/launchers.py; this module holds the rest:
                       and that verb's past
   EXECUTABLE_BITS     whether a script starts by its execute bit
   enable_ansi()       make this console draw the installer's colours
+  vendor_line(text)   the argument vector that runs `text`, a vendor's one-line "paste this
+                      to install" command, in the shell such lines are written for here:
+                      bash on Linux (`curl ... | bash`), PowerShell on Windows
+                      (`irm ... | iex`)
 
 Services. A unit is a file in ~/.config/systemd/user on Linux and a per-user scheduled task
 on Windows (igorlm/hostos/services.py). Both are made from the same systemd/*.service text,
@@ -315,6 +319,14 @@ if WINDOWS:
         return any(os.path.normcase(os.path.normpath(os.path.expandvars(p))) == want
                    for p in (env.get("PATH") or "").split(os.pathsep) if p)
 
+    def vendor_line(text):
+        """Run `text` in Windows PowerShell, which every Windows has (a line written for
+        PowerShell runs in PowerShell 7 too, but that one is a separate install)."""
+        shell = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32",
+                             "WindowsPowerShell", "v1.0", "powershell.exe")
+        return [shell if os.path.isfile(shell) else "powershell", "-NoProfile",
+                "-ExecutionPolicy", "Bypass", "-Command", text]
+
     def path_advice():
         """How the user puts ~/.local/bin on PATH (never done for them)."""
         return ("add it in PowerShell: [Environment]::SetEnvironmentVariable('Path', "
@@ -473,6 +485,10 @@ else:
         """Whether `directory` is one of PATH's folders, as text."""
         env = os.environ if env is None else env
         return directory in (env.get("PATH") or "").split(os.pathsep)
+
+    def vendor_line(text):
+        """Run `text` in bash."""
+        return ["bash", "-c", text]
 
     def path_advice():
         """How the user puts ~/.local/bin on PATH (never done for them)."""

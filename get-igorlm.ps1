@@ -3,11 +3,13 @@
 #
 #   irm https://raw.githubusercontent.com/AmelioratesDevelopment/IgorLM/main/get-igorlm.ps1 | iex
 #
-# Paste that line into PowerShell. It needs LM Studio installed and opened once, and Claude
-# Code; everything else it brings or asks to bring:
+# Paste that line into PowerShell. It needs Claude Code; everything else it brings or asks to
+# bring:
 #
 #   1. Git for Windows and Python 3.11 or newer: when one is missing it asks, then installs it
-#      with winget (Windows' own package manager). Nothing else is ever installed here.
+#      with winget (Windows' own package manager). Nothing else is ever installed here. (LM
+#      Studio is the installer's to ask about: when none is found it offers to install LM
+#      Studio's headless engine with LM Studio's own installer.)
 #   2. The code: `git clone` into %USERPROFILE%\IgorLM. A folder that already holds an
 #      installed IgorLM is used as it is and never changed here (`igorlmctl update` is what
 #      updates it); one that an earlier run only downloaded is brought up to date first.

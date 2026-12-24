@@ -77,6 +77,7 @@ from collections.abc import Callable
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bench_fixture as fx  # noqa: E402
+import installer_steps  # noqa: E402
 import release_install_fixture as rif  # noqa: E402
 import standin  # noqa: E402
 
@@ -415,7 +416,8 @@ CHANGED_ON_PURPOSE: tuple[re.Pattern[str], ...] = (
     re.compile(r"━━ \d of 3 · "),
     re.compile(r"LM Studio \+ lms CLI \(|LM Studio was not found on this machine"),
     re.compile(r"^      (IgorLM runs its models through LM Studio|  \d\. (Download LM Studio|"
-               r"Install it \(skip|Run the same command)|  No desktop on this machine)"),
+               r"Install it \(skip|Run the same command)|  Or the headless engine instead)"),
+    re.compile(r"a real run offers to install LM Studio's headless engine"),
     re.compile(r"check: continuing anyway — later steps may report less"),
 )
 
@@ -830,6 +832,81 @@ def rtm02_an_lm_studio_that_does_not_start_ends_the_run_before_anything_is_writt
     assert left == [], left
 
 
+# LM Studio's "installer" for the cases below: it copies a staged stand-in `lms` to where the
+# installer looks for one, or ends with exit 3 and installs nothing. Never LM Studio's own.
+FAKE_VENDOR = """
+import shutil, sys
+staged, target, mode = sys.argv[1:4]
+print("VENDOR-INSTALLER ran: " + mode)
+if mode == "fails":
+    sys.exit(3)
+shutil.copytree(staged, target)
+"""
+
+
+def _headless_step_1(tmp: str, url: str, mode: str, **env: str) -> tuple[str, str]:
+    """Step 1 of a real run in a throwaway home with no `lms`, LM Studio's installer replaced
+    by FAKE_VENDOR in `mode`, and LM Studio's API at `url`. Returns (output, the lms log)."""
+    home, staged, bin_dir = (os.path.join(tmp, n) for n in ("home", "staged", "lms-bin"))
+    os.makedirs(home)
+    os.makedirs(staged)
+    listing, log = os.path.join(tmp, "ls.json"), os.path.join(tmp, "lms.log")
+    with open(listing, "w") as f:
+        json.dump([], f)
+    open(log, "w").close()
+    name = os.path.basename(standin.program(staged, "lms", FAKE_LMS % {"listing": listing,
+                                                                        "log": log}))
+    vendor = os.path.join(tmp, "vendor.py")
+    with open(vendor, "w", encoding="utf-8") as f:
+        f.write(FAKE_VENDOR)
+    words = " ".join(f"'{w}'" for w in (sys.executable, vendor, staged, bin_dir, mode))
+    rc, out = installer_steps.run(
+        ["step_1"], home, env={"IGORLM_LMS": os.path.join(bin_dir, name),
+                               "IGORLM_INSTALL_LMSTUDIO": url,
+                               "IGORLM_LMSTUDIO_INSTALLER": ("& " if WINDOWS else "") + words,
+                               **env})
+    assert rc == 0, out[-2000:]
+    return out, _read(log)
+
+
+def headless_yes_installs_lm_studio_with_its_own_installer_and_the_run_goes_on() -> None:
+    """LM Studio is not found and the answer is yes (IGORLM_LMSTUDIO_HEADLESS=yes: the same
+    path a y at the prompt takes): LM Studio's installer is run in this system's shell, the
+    `lms` it leaves is asked to start the server, the server answers, and step 1 passes:
+    ✓, no ✗, not stopped. The one command then needs nothing else from the user."""
+    server, url = _serve()
+    try:
+        with _sandbox() as tmp:
+            out, calls = _headless_step_1(os.path.realpath(tmp), url, "works",
+                                          IGORLM_LMSTUDIO_HEADLESS="yes")
+    finally:
+        server.shutdown()
+    assert "VENDOR-INSTALLER ran: works" in out, out
+    assert "installing LM Studio's headless engine with its own installer" in out, out
+    assert "LM Studio's installer finished" in out, out
+    assert calls.split() == ["server", "start"], calls
+    assert "its server answers on " + url in out, out
+    assert "STOPPED" not in out and "MISSING=0" in out and "was not found" not in out, out
+
+
+def headless_no_and_nobody_to_ask_install_nothing_and_say_what_to_do() -> None:
+    """=no never runs the installer; =ask with nobody at a terminal (this suite's stdin is
+    nothing) does not either, and says why; an installer that fails leaves the run where it
+    was. Each ends in step 1 with the steps to install LM Studio, and nothing was run that
+    was not asked for."""
+    for choice, said in (("no", None), ("ask", "nobody is at a terminal to ask"),
+                         ("yes", "ended with exit code")):
+        with _sandbox() as tmp:
+            out, calls = _headless_step_1(os.path.realpath(tmp), f"http://127.0.0.1:"
+                                          f"{_closed_port()}", "fails",
+                                          IGORLM_LMSTUDIO_HEADLESS=choice)
+        assert ("VENDOR-INSTALLER ran" in out) == (choice == "yes"), (choice, out)
+        assert said is None or said in out, (choice, out)
+        assert calls == "", (choice, calls)
+        assert "STOPPED=1" in out and "LM Studio was not found on this machine" in out, out
+        assert "1. Download LM Studio: https://lmstudio.ai/download" in out, (choice, out)
+
+
 def rtm02_an_error_is_a_failure_and_writes_nothing() -> None:
     """Exit 1 (or a first-config that writes nothing): ✗, "nothing was written", no file, and
     the run exits 1. ~/.config/igorlm is a regular file here, so no config can be written;
@@ -873,4 +950,6 @@ if __name__ == "__main__":
             rtm02_lm_link_only_says_the_model_is_not_here_needs_phase_d,
             rtm02_unreachable_still_writes_and_says_start_it_needs_phase_d,
             rtm02_an_lm_studio_that_does_not_start_ends_the_run_before_anything_is_written,
+            headless_yes_installs_lm_studio_with_its_own_installer_and_the_run_goes_on,
+            headless_no_and_nobody_to_ask_install_nothing_and_say_what_to_do,
             rtm02_an_error_is_a_failure_and_writes_nothing])

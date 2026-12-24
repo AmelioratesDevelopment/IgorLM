@@ -5,9 +5,10 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/AmelioratesDevelopment/IgorLM/main/get-igorlm.sh | sh
 #
-# It needs LM Studio installed and opened once, Claude Code, git and Python >= 3.11. It never
-# asks for root and installs no package: a missing git is named with the command that
-# installs it, and a missing or old Python by install.sh.
+# It needs Claude Code, git and Python >= 3.11. It never asks for root and installs no
+# package: a missing git is named with the command that installs it, and a missing or old
+# Python by install.sh. LM Studio is the installer's to ask about: when none is found it
+# offers to install LM Studio's headless engine with LM Studio's own installer.
 #
 #   1. The code: `git clone` into ~/IgorLM. A folder that already holds an installed IgorLM
 #      is used as it is and never changed here (`igorlmctl update` is what updates it); one
@@ -58,9 +59,15 @@ main() {
     fi
 
     say "starting the installer: $dir/install.sh ${IGORLM_GET_ARGS:-}"
-    # The flags are words: split on spaces on purpose.
+    # The flags are words: split on spaces on purpose. Piped into sh, this script's own text
+    # is the standard input: the installer gets the terminal instead, where there is one, so
+    # that it can ask (it offers to install LM Studio's headless engine when none is found).
     # shellcheck disable=SC2086
-    sh "$dir/install.sh" ${IGORLM_GET_ARGS:-}
+    if [ ! -t 0 ] && [ -t 1 ] && (exec < /dev/tty) 2>/dev/null; then
+        sh "$dir/install.sh" ${IGORLM_GET_ARGS:-} < /dev/tty
+    else
+        sh "$dir/install.sh" ${IGORLM_GET_ARGS:-}
+    fi
     rc=$?
     if [ "$rc" -ne 0 ]; then
         say "IgorLM is not installed yet (the installer ended with exit code $rc): what to do is above."

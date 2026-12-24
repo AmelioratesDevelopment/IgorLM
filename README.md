@@ -79,8 +79,7 @@ IgorLM supports Ubuntu and Windows 11, with an NVIDIA GPU of 16 GB or more.
 
 ### One command
 
-Have [LM Studio](https://lmstudio.ai) installed and opened once, and Claude Code. Then paste
-one line. On Windows, in PowerShell:
+Have Claude Code. Then paste one line. On Windows, in PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/AmelioratesDevelopment/IgorLM/main/get-igorlm.ps1 | iex
@@ -100,16 +99,21 @@ and the tools are there as `mcp__igorlm__*`.
 The installer works in three layers and says which one it is in:
 
 1. **Checking this machine.** Everything IgorLM needs is asked for first: Python, the service
-   manager, Git Bash on Windows, and LM Studio with its server answering. Nothing is changed
-   in this part, and if something is missing the run ends here and names it.
+   manager, Git Bash on Windows, and [LM Studio](https://lmstudio.ai) with its server
+   answering. Nothing of IgorLM's is changed in this part, and if something is missing the
+   run ends here and names it. When no LM Studio is found it asks whether to install LM
+   Studio's headless engine (llmster: the same engine, no window) with LM Studio's own
+   installer; answer n to install the desktop app yourself and run the line again.
 2. **Installing.** IgorLM itself: its Python environment, the models, the two services.
 3. **Verifying that it works, then connecting Claude Code.** The installed IgorLM is asked
    one real question the way Claude Code will ask (`python -m igorlm.selfcheck`), and only
    after a right answer is Claude Code pointed at it. The last lines say whether IgorLM is
    ready and list anything left for you to do.
 
-- On Windows it asks before it installs a missing Git or Python with `winget`; it installs
-  nothing else. On Ubuntu it installs no package: it names what is missing.
+- It installs nothing without asking: on Windows a missing Git or Python (with `winget`),
+  and on both systems LM Studio's headless engine when no LM Studio is found. On Ubuntu a
+  missing git or Python is named, not installed. `IGORLM_LMSTUDIO_HEADLESS=yes` or `no`
+  answers the LM Studio question ahead of time.
 - If the run ends naming something that stands in the way (LM Studio not installed, say), see
   to it and paste the same line again. Every part is safe to run twice. A folder IgorLM is
   installed from is never changed by it (`igorlmctl update` updates an install); one that was
