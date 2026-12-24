@@ -99,6 +99,27 @@ In the commands below, `<venv>` is the private checkout's venv, `vX.Y.Z` the rel
    version. After the second public release, check a full update on a fresh account: download
    the previous zip, `./install.sh --skip-models`, `igorlmctl update`.
 
+## One zip, two systems
+
+The same signed zip installs on Linux and on Windows: there is no Windows build. What makes
+that true is checked before the tag, not after:
+
+- **The tests.** Every suite runs on Ubuntu and on Windows, on Python 3.11 and 3.13, for every
+  push (`.github/workflows/tests.yml`; `./run-tests.sh` and `run-tests.cmd` run the same
+  runner locally). Tag only a commit whose four jobs are green. The Windows jobs also run a
+  real update and rollback of a release install, offline (`tests/it_release_windows.py`).
+- **What the hosted machines cannot check**: they have no GPU and no LM Studio. Before a
+  release that changes how models are loaded or measured, run `igorlmctl bench --quick` on a
+  real machine of each system.
+- **Step 9 on Windows** is the same check with that system's launcher: on a release install
+  there, `igorlmctl update --dry-run`; on a fresh account, `install.cmd --skip-models`, then
+  `igorlmctl update`.
+- **Line endings.** `.gitattributes` keeps every file LF except `*.cmd` and `*.bat`, and the
+  archive step runs git with `core.autocrlf=false`, so a zip built on Windows is byte for
+  byte the zip built on Linux.
+- **The Claude Code plugin.** A cached plugin copy changes only when `claude-plugin`'s
+  `plugin.json` version changes: bump it in any release that changes `hooks.json`.
+
 ## Moving an existing install to the public releases
 
 A release install made from another channel switches with one command, and from then on sends
