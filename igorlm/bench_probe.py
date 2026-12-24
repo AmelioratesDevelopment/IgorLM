@@ -90,6 +90,7 @@ from igorlm import lmstudio_power
 from igorlm import model_profiles
 from igorlm import model_select
 from igorlm import version
+from igorlm.hostos import devices as hostdevices
 from igorlm.hostos import machine as hostmachine
 from igorlm.hostos import procs as hostprocs
 
@@ -556,6 +557,13 @@ class FootprintReader:
     runtime. `run(argv, timeout) -> (rc, output)` defaults to lmstudio.run_cmd (bounded,
     never raises).
 
+    A row whose memory nvidia-smi answers [N/A] (the Windows driver model gives none per
+    process) takes its MiB from `host_mib() -> {pid: MiB}` (default hostdevices.gpu_process_mib,
+    the system's own counter) when that has the pid; the call is made once per sample and only
+    when a row is [N/A]. details() "memory_source" says where the numbers came from:
+    "system counter" when any row was filled that way, "nvidia-smi" when rows were read and none
+    was, None when nothing was read.
+
     engine_gone() (bug_bench_host_ram_and_dead_session Task 1.2) says the chat engine exited:
     every engine pid the reader saw, and saw alive under `proc_root` (HOST: this machine's
     processes), is gone. A pid the source never showed (another pid namespace) never counts,
@@ -569,8 +577,11 @@ class FootprintReader:
 
     def __init__(self, smi: str | None,
                  run: Callable[[list[str], float], tuple[int, str]] | None = None,
-                 proc_root: str | None = HOST, model_path: str | None = None) -> None:
+                 proc_root: str | None = HOST, model_path: str | None = None,
+                 host_mib: Callable[[], Mapping[int, int]] | None = None) -> None:
         self._smi, self._run, self._proc = smi, run or lmstudio.run_cmd, proc_root
+        self._host_mib = host_mib or hostdevices.gpu_process_mib
+        self._from_host = self._from_smi = False
         self._model_path = model_path
         self.scope = ENGINE_SCOPE_MODEL if model_path else ENGINE_SCOPE_ALL
         self._lock = threading.Lock()
@@ -585,7 +596,23 @@ class FootprintReader:
         if self._smi is None:
             return None
         rc, out = self._run([self._smi, *COMPUTE_APPS_QUERY], lmstudio_power.VRAM_TIMEOUT_S)
-        return self.observe(parse_compute_apps(out) if rc == 0 else None)
+        return self.observe(self._filled(parse_compute_apps(out)) if rc == 0 else None)
+
+    def _filled(self, apps: ComputeApps) -> ComputeApps:
+        """`apps` with each [N/A] row's MiB from the host's reading where it has the pid."""
+        if any(p.mib is not None for p in apps.processes):
+            self._from_smi = True
+        if all(p.mib is not None for p in apps.processes):
+            return apps
+        try:
+            known = self._host_mib()
+        except Exception:                      # a host reading never fails a sample
+            known = {}
+        rows = tuple(p if p.mib is not None or p.pid not in known
+                     else p._replace(mib=known[p.pid]) for p in apps.processes)
+        if rows != apps.processes:
+            self._from_host = True
+        return apps._replace(processes=rows)
 
     def observe(self, apps: ComputeApps | None) -> int | None:
         """Keep one reading (None: the query failed) and return its engine footprint."""
@@ -657,7 +684,9 @@ class FootprintReader:
                     "processes": procs, "first_compute_mib": self._first_compute,
                     "lmstudio_other_peak_mib": self._role_peak[LMSTUDIO],
                     "foreign_peak_mib": self._role_peak[OTHER],
-                    "malformed_lines": self._malformed, "reads_failed": self._failed}
+                    "malformed_lines": self._malformed, "reads_failed": self._failed,
+                    "memory_source": ("system counter" if self._from_host else
+                                      "nvidia-smi" if self._from_smi else None)}
 
 
 def _max(a: int | None, b: int | None) -> int | None:

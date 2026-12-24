@@ -548,6 +548,47 @@ def tv2_the_sampler_keeps_the_absolute_footprint_peak_and_the_probe_block():
     assert block["malformed_lines"] == 0 and block["reads_failed"] == 0
 
 
+def tv3_an_na_row_takes_its_memory_from_the_host_reading():
+    """Windows nvidia-smi lists the engine with [N/A] memory; the footprint is then the
+    system's own number for that pid and the run records where it came from. The host reading
+    is a function the test passes (the real counter has no engine of this fake pid), and the
+    smi output is scripted text, as in every reader test here."""
+    na = f"4077377, {ENGINE}, [N/A]\n4084811, {NODE}, [N/A]\n"
+    asked = []
+
+    def host():
+        asked.append(1)
+        return {4077377: 14700, 999: 5}
+    reader = bp.FootprintReader("/fake/nvidia-smi", run=_scripted_run([(0, na)]), host_mib=host)
+    assert reader() == 14700 and len(asked) == 1, "one host call per sample"
+    assert reader.details()["memory_source"] == "system counter"
+    peaks = {p["pid"]: p["peak_mib"] for p in reader.details()["processes"]}
+    assert peaks == {4077377: 14700, 4084811: None}, peaks
+    # a numeric row: nothing changes and the host is never asked
+    asked.clear()
+    plain = bp.FootprintReader("/fake/nvidia-smi", run=_scripted_run([(0, APPS)]), host_mib=host)
+    assert plain() == 14806 and not asked
+    assert plain.details()["memory_source"] == "nvidia-smi"
+    # [N/A] and no host reading: None, as before
+    for none in ({}, {1: 2}):
+        r = bp.FootprintReader("/fake/nvidia-smi", run=_scripted_run([(0, na)]),
+                               host_mib=lambda none=none: none)
+        assert r() is None and r.details()["memory_source"] is None
+    boom = bp.FootprintReader("/fake/nvidia-smi", run=_scripted_run([(0, na)]),
+                              host_mib=lambda: 1 / 0)
+    assert boom() is None
+    # it reaches the run's footprint block
+    s = bp.Sampler({"vram_mib": lambda: 15000, "footprint_mib": reader})
+    s.sample_once()
+    block = bp.footprint_block(s.summary(), reader)
+    assert block["footprint_peak_mib"] == 14700 and block["memory_source"] == "system counter"
+
+
+def tv3_the_real_host_reading_is_the_default():
+    reader = bp.FootprintReader("/fake/nvidia-smi", run=_scripted_run([(0, "1, x, [N/A]\n")]))
+    assert reader() is None, "no process of that pid holds GPU memory here"
+
+
 def tv2_a_foreign_cuda_process_is_listed_apart():
     """EC-3: a foreign CUDA process is listed with its role so a reviewer can tell; it never
     lowers or raises the engine footprint."""
@@ -1006,6 +1047,8 @@ if __name__ == "__main__":
             tv1_the_compute_apps_parser,
             tv2_the_sampler_keeps_the_absolute_footprint_peak_and_the_probe_block,
             tv2_a_foreign_cuda_process_is_listed_apart,
+            tv3_an_na_row_takes_its_memory_from_the_host_reading,
+            tv3_the_real_host_reading_is_the_default,
             tv2_several_engines_are_counted_and_the_largest_names_the_runtime,
             ec1_no_nvidia_smi_gives_a_null_footprint_never_zero,
             tm1_the_reader_wired_to_nvidia_smi,

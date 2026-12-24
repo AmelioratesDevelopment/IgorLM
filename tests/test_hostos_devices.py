@@ -6,6 +6,8 @@ Pinned, on both systems against the real machine:
 
   * display_vendors() is a set of PCI vendor ids in sysfs's spelling ("0x10de"), the same on
     two reads, or None where the bus cannot be read; it never raises;
+  * gpu_process_mib() is a dict of int to int and never raises ({} on Linux), and its
+    instance-name rule (pid, summed over adapters, malformed skipped) over names a test gives;
   * install_card.nvidia_on_pci(), the one caller, says exactly whether NVIDIA's id is in it.
 
 And the Linux reader over a tree the test writes (pure file reads, so it runs on Windows
@@ -25,6 +27,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from igorlm import install_card  # noqa: E402
 from igorlm.hostos import devices  # noqa: E402
+from igorlm.hostos import WINDOWS  # noqa: E402
 
 VENDOR_ID = re.compile(r"0x[0-9a-f]{4}")
 
@@ -69,7 +72,33 @@ def t02_the_sysfs_reader_over_a_tree_the_test_writes():
         assert install_card.nvidia_on_pci(os.path.join(d, "absent")) is False
 
 
-TESTS = [t01_the_real_bus, t02_the_sysfs_reader_over_a_tree_the_test_writes]
+def t03_gpu_process_mib_is_a_dict_of_ints_and_never_raises():
+    got = devices.gpu_process_mib()
+    assert isinstance(got, dict), got
+    for pid, mib in got.items():
+        assert type(pid) is int and type(mib) is int and pid >= 0 and mib >= 0, (pid, mib)
+    if not WINDOWS:
+        assert got == {}, "Linux: nvidia-smi gives the number"
+
+
+def t04_the_instance_name_rule():
+    adapter = "_luid_0x00000000_0x0001%s_phys_0"
+    mib = 1024 * 1024
+    got = devices.process_mib([
+        ("pid_10200" + adapter % "aaaa", 3000 * mib + 5),
+        ("pid_10200" + adapter % "bbbb", 500 * mib),             # a second adapter: summed
+        ("pid_7" + adapter % "aaaa", 0),
+        ("pid_x" + adapter % "aaaa", 9 * mib),                   # malformed: skipped
+        ("garbage", 9 * mib), ("", 1), (None, 1),
+        ("pid_8" + adapter % "aaaa", -5),                        # negative: skipped
+        ("pid_9" + adapter % "aaaa", "12"),                      # not an integer: skipped
+    ])
+    assert got == {10200: 3500, 7: 0}, got
+    assert devices.process_mib([]) == {}
+
+
+TESTS = [t01_the_real_bus, t02_the_sysfs_reader_over_a_tree_the_test_writes,
+         t03_gpu_process_mib_is_a_dict_of_ints_and_never_raises, t04_the_instance_name_rule]
 
 if __name__ == "__main__":
     failed = 0
