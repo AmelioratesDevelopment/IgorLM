@@ -207,6 +207,8 @@ LMSTUDIO_INSTALL_TIMEOUT_S = 3600.0  # LM Studio's own installer: a download of 
 LMS_DAEMON_TIMEOUT_S = 120.0         # `lms daemon up`, what starts a headless LM Studio
 DAEMON_WAIT_S = 30.0                 # layer 3: a daemon just started, until its port answers
 SELFCHECK_TIMEOUT_S = 330.0          # layer 3: igorlm.selfcheck's own limit is 300 s
+VERIFY_TIMEOUT_S = 900.0             # layer 3: one model's files read and hashed
+VERIFY_POLL_S = 2.0
 CTL_TIMEOUT_S = 300.0
 CLAUDE_TIMEOUT_S = 120.0
 LOCAL_COPY = ("yes", "no", "unknown")
@@ -589,8 +591,62 @@ class Installer:
         if answer.get("ok"):
             self.ok(f"it answered correctly in {answer.get('seconds', 0):g} s "
                     f"({answer.get('tools', 0)} tools on offer)")
+            self.verify_models()
         else:
             self.bad(f"IgorLM did not answer the question: {answer.get('detail', 'no detail')}")
+
+    def verify_models(self):
+        """Layer three: the model files on this disk are the catalog's files. Every catalog
+        entry whose files are all here and not verified yet is verified now, one at a time:
+        the catalog's own Verify, asked of the daemon as `igorlmctl catalog install` asks it
+        (a sha256 read; nothing is downloaded and nothing is loaded). Setup then does not
+        open on a step left for the user.
+
+        Never a ✗: IgorLM answered a moment ago. A Verify that is refused, fails or outlasts
+        its time is said in a line, and Setup's own row has the button."""
+        try:
+            from igorlm import catalog_cli, settings_client
+            client = settings_client.Client()
+            listing = client.get(catalog_cli.CATALOG)
+        except Exception as e:                 # an extra: the install stands without it
+            self.todo(f"the model files were not verified ({type(e).__name__}: {e}): Setup "
+                      "has Verify")
+            return
+        if not listing.ok:
+            self.todo(f"the model files were not verified ({listing.error}): Setup has Verify")
+            return
+        for card in listing.data.get("entries") or ():
+            install = card.get("install") or {}
+            if install.get("label") != "Verify" or not install.get("enabled"):
+                continue
+            name = card.get("display_name") or card.get("id")
+            self.todo(f"verifying {name} against the catalog (reads its files, a minute or "
+                      "so; nothing is downloaded)")
+            started = client.post(catalog_cli.INSTALL, catalog_cli.install_body(card["id"],
+                                                                                False))
+            if not started.ok:
+                self.todo(f"{name} was not verified ({started.error}): Setup has Verify")
+                continue
+            job = self.verify_wait(client, card["id"])
+            if job.get("state") == "verified":
+                self.ok(f"{name}: its files are the catalog's (sha256)")
+            else:
+                self.todo(f"{name} was not verified: {catalog_cli.describe_job(job)}. Setup "
+                          "has Verify")
+
+    def verify_wait(self, client, entry):
+        """The catalog job for `entry` once it is no longer running (its last record), or
+        what it was when VERIFY_TIMEOUT_S ran out."""
+        from igorlm import catalog_cli
+        deadline, job = time.monotonic() + VERIFY_TIMEOUT_S, {}
+        while time.monotonic() < deadline:
+            answer = client.get(catalog_cli.CATALOG)
+            job = (answer.data.get("job") or {}) if answer.ok else {}
+            if job.get("entry") == entry and job.get("state") in (
+                    "verified", "failed", "interrupted"):
+                return job
+            time.sleep(VERIFY_POLL_S)
+        return job
 
     def selfcheck(self):
         """igorlm.selfcheck's answer (a dict with "ok"), run on the venv's Python."""

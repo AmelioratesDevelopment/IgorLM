@@ -200,12 +200,19 @@ list; nothing is run), and a verb listed with no arguments refuses any (exit 2):
                            assets/igorlm.desktop.in; it runs `igorlmctl open` (Linux: the
                            app-grid entry in ~/.local/share/applications; Windows: the
                            Start Menu shortcut IgorLM)
-  igorlmctl uninstall      stop + disable both units + unregister + remove the legacy tray
+  igorlmctl uninstall [--all | --keep] [--yes]
+                           stop + disable both units + unregister + remove the legacy tray
                            autostart entry + launcher + this checkout's five Claude Code hooks +
                            the install pointer + the report refresh timer + the
                            ~/.local/bin/igorlmctl link when it points into this install (a
-                           link to anything else, or a copy, is kept and named; see its own
-                           output for what it keeps)
+                           link to anything else, or a copy, is kept and named). What is left
+                           then is IgorLM's own: its state (the savings ledger, backups), its
+                           engine config, its block in ~/.claude/CLAUDE.md, the PATH entry for
+                           an emptied ~/.local/bin and, where the one-line installer put it
+                           there, the IgorLM folder itself. At a terminal it lists those and
+                           asks whether to remove them too; --all removes them (asking once;
+                           --yes does not ask), --keep keeps them without asking. LM Studio and
+                           its models are never removed: they are named with where they are
 
 """
 # The text above is the help: `igorlmctl --help` prints it whole (full_help), and `igorlmctl
@@ -1512,7 +1519,207 @@ def pointer_path(tree):
     return os.path.join(tree.home, ".local", "state", "igorlm", "install.json")
 
 
-def do_uninstall(tree):
+UNINSTALL_FLAGS = ("--all", "--keep", "--yes")
+FETCHED_MARK = (".git", "igorlm-fetched")       # the one-line installer's "I made this folder"
+KEEP_TREE_ENV = "IGORLM_KEEP_TREE"              # 1: never remove this tree (tests)
+SWEEP_DELAY_S, SWEEP_TRIES = 2.0, 60
+# The folder IgorLM runs from is removed by a process of its own, a moment after this command
+# and the launcher that started it have ended: a batch file that deletes itself says "The
+# batch file cannot be found", and Windows refuses to remove what a running program still
+# holds. It only waits and tries again; it asks nothing of any other process.
+SWEEP = """
+import os, shutil, stat, sys, time
+folder, log = sys.argv[1], sys.argv[2]
+def writable(function, path, _error):
+    os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+    function(path)
+time.sleep(float(sys.argv[3]))
+for _ in range(int(sys.argv[4])):
+    if os.path.isdir(folder):
+        shutil.rmtree(folder, onerror=writable)
+    if not os.path.exists(folder):
+        break
+    time.sleep(0.5)
+with open(log, "a", encoding="utf-8") as f:
+    f.write(("removed " if not os.path.exists(folder) else "could not remove all of ") + folder + "\\n")
+try:
+    os.remove(__file__)
+except OSError:
+    pass
+"""
+
+
+def uninstall_args(words):
+    """`uninstall` takes --all or --keep, and --yes, and nothing else."""
+    for word in words:
+        if word not in UNINSTALL_FLAGS:
+            refuse("uninstall", "takes --all, --keep and --yes only", word)
+    if "--all" in words and "--keep" in words:
+        refuse("uninstall", "takes --all or --keep, not both", "--keep")
+
+
+def own_folder(tree, fetched):
+    """The folder a clean uninstall may remove with everything in it, or None: a release
+    install's app directory in its default place (IgorLM's own, whatever is in it), and a
+    clone that the one-line installer made (`fetched`: its mark was in the folder). Any other
+    folder is the user's own checkout or download and is never removed."""
+    if os.environ.get(KEEP_TREE_ENV) == "1":
+        return None
+    if tree.kind == RELEASE_KIND:
+        app = os.path.dirname(os.path.dirname(tree.here))
+        return app if app == os.path.join(tree.home, *DEFAULT_APP) else None
+    return tree.here if fetched else None
+
+
+def leftovers(tree, fetched):
+    """What a plain uninstall leaves that is IgorLM's own, as (what it is, path, remover)
+    rows in the order they are removed; a remover returns a line to print."""
+    from igorlm import claude_config
+    from igorlm.hostos import install as hostinstall
+    rows = []
+    state = os.path.join(tree.home, ".local", "state", "igorlm")
+    config = os.path.join(tree.home, ".config", "igorlm")
+    doc = os.path.join(tree.home, ".claude", "CLAUDE.md")
+    folder = os.path.join(tree.home, ".local", "bin")
+
+    def remove_tree(path):
+        import shutil
+        shutil.rmtree(path, ignore_errors=True)
+        return (f"could not remove all of {path}" if os.path.exists(path) else f"removed {path}")
+
+    def remove_block():
+        rest = claude_config.doctrine_unmarked(doc)
+        if rest.strip():
+            claude_config.write_file(doc, rest)
+            return f"removed IgorLM's block from {doc} (the rest of the file is as it was)"
+        os.remove(doc)
+        return f"removed {doc} (it held IgorLM's block and nothing else)"
+
+    def remove_path_entry():
+        try:
+            os.rmdir(folder)
+        except OSError:
+            return f"kept {folder} (not removed)"
+        hostinstall.take_off_path(folder)
+        return f"removed the empty folder {folder}" + (
+            " and its entry in your PATH" if hostinstall.PATH_SETTABLE else "")
+
+    if os.path.isdir(state):
+        rows.append(("the savings ledger, the routing mode and the backups of your Claude "
+                     "Code files", state, lambda: remove_tree(state)))
+    if os.path.isdir(config):
+        rows.append(("the engine config (backends.toml)", config, lambda: remove_tree(config)))
+    try:
+        blocked = os.path.isfile(doc) and claude_config.doctrine_unmarked(doc) != open(
+            doc, "rb").read()
+    except OSError:
+        blocked = False
+    if blocked:
+        rows.append(("IgorLM's block in your Claude Code instructions", doc, remove_block))
+    try:
+        emptied = os.path.isdir(folder) and not os.listdir(folder)
+    except OSError:
+        emptied = False
+    if emptied:
+        rows.append(("the folder igorlmctl was in, empty now" + (
+            ", and its PATH entry" if hostinstall.PATH_SETTABLE else ""), folder,
+            remove_path_entry))
+    own = own_folder(tree, fetched)
+    if own:
+        rows.append(("IgorLM itself: its code and its Python environment", own,
+                     lambda: sweep_later(own)))
+    return rows
+
+
+def sweep_later(folder):
+    """Start the process that removes `folder` once this command has ended; the line that
+    says so."""
+    import tempfile
+    from igorlm.hostos import procs as hostprocs
+    script = os.path.join(tempfile.gettempdir(), f"igorlm-sweep-{os.getpid()}.py")
+    record = os.path.join(tempfile.gettempdir(), "igorlm-uninstall.log")
+    try:
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(SWEEP)
+        subprocess.Popen([sys.executable, script, folder, record, str(SWEEP_DELAY_S),
+                          str(SWEEP_TRIES)], cwd=tempfile.gettempdir(),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, **hostprocs.detached_kwargs())
+    except OSError as e:
+        return caution(f"could not start the removal of {folder} ({e}): delete it yourself")
+    return (f"removing {folder} in a moment, once this command has ended (leave that folder "
+            "first if your terminal is in it)")
+
+
+def lmstudio_left(tree):
+    """The line about LM Studio, which is never IgorLM's to remove: where it is and how much
+    is there, or nothing when none is found."""
+    try:
+        from igorlm import lmstudio_locate
+        home = lmstudio_locate.locate_lmstudio()["home"]
+    except Exception:
+        return None
+    if not home or not os.path.isdir(home):
+        return None
+    return (f"  LM Studio and its models are not IgorLM's and stay: {home} (delete that folder "
+            "yourself if nothing else of yours uses LM Studio)")
+
+
+def uninstall_rest(tree, words, fetched):
+    """After the registrations are gone: what is left that is IgorLM's own, and removing it
+    when the user says so (--all, or a yes at a terminal). Never without a yes: --all asks
+    once unless --yes is given, and with nobody at a terminal to ask it removes nothing."""
+    from igorlm.hostos import terminal as hostterminal
+    rows = leftovers(tree, fetched)
+    asked = sys.stdin is not None and hostterminal.interactive(sys.stdin) \
+        and hostterminal.interactive(sys.stdout)
+    want = "--all" in words
+    if rows and (want or (asked and "--keep" not in words)):
+        log("what is left is IgorLM's own:")
+        for what, path, _remover in rows:
+            log(f"  {path}")
+            log(f"      {what}")
+        if "--yes" not in words:
+            if not asked:
+                log(caution("--all needs a yes: run it at a terminal, or add --yes. Nothing "
+                            "more was removed"))
+                want = False
+            else:
+                try:
+                    answer = input("Remove these too, so that nothing of IgorLM is left? [y/N] ")
+                except (EOFError, OSError):
+                    answer = ""
+                want = answer.strip().lower() in ("y", "yes")
+    if rows and want:
+        for _what, path, remover in rows:
+            try:
+                log(remover())
+            except OSError as e:
+                log(caution(f"could not remove {path}: {e}"))
+        log("nothing of IgorLM is left on this machine"
+            + (" once that folder is gone" if own_folder(tree, fetched) else "") + ", except:")
+        if tree.kind != RELEASE_KIND and not own_folder(tree, fetched):
+            log(f"  {tree.here} is your own copy of the code (IgorLM did not download it): "
+                "it stays")
+    else:
+        log("left in place on purpose — remove by hand for a full wipe, or run igorlmctl "
+            "uninstall --all:")
+        log("  ~/.local/state/igorlm/      savings ledger + routing mode + Claude Code wiring "
+            "mode (a reinstall resumes)")
+        log("  ~/.config/igorlm/           your backends.toml")
+        uninstall_app_left(tree)
+        log("  ~/.claude/CLAUDE.md         the doctrine block between the IGORLM:BEGIN/END "
+            "markers")
+    line = lmstudio_left(tree)
+    if line:
+        log(line)
+    log("  the IgorLM Claude Code plugin, if installed: claude plugin uninstall igorlm@igorlm")
+    return 0
+
+
+def do_uninstall(tree, words=()):
+    uninstall_args(words)
+    fetched = os.path.isfile(os.path.join(tree.here, *FETCHED_MARK))
     from igorlm import service_control
     daemon, balancer = service_control.daemon_unit(), service_control.balancer_unit()
     entry = entry_path(tree)
@@ -1549,14 +1756,7 @@ def do_uninstall(tree):
     else:
         log(caution(f"could not remove the install pointer {pointer}"))
     log(f"uninstalled {daemon} + {balancer}")
-    log("left in place on purpose — remove by hand for a full wipe:")
-    log("  ~/.local/state/igorlm/      savings ledger + routing mode + Claude Code wiring mode "
-        "(a reinstall resumes)")
-    log("  ~/.config/igorlm/           your backends.toml")
-    uninstall_app_left(tree)
-    log("  ~/.claude/CLAUDE.md         the doctrine block between the IGORLM:BEGIN/END markers")
-    log("  the IgorLM Claude Code plugin, if installed: claude plugin uninstall igorlm@igorlm")
-    return 0
+    return uninstall_rest(tree, words, fetched)
 
 
 # ---- the units, from a terminal --------------------------------------------------------------
@@ -1704,7 +1904,7 @@ VERBS = {
     "integration": lambda tree, words: do_integration(tree, _first(words)),
     "launcher": _bare("launcher", do_launcher),
     "headless": _bare("headless", do_headless),
-    "uninstall": _bare("uninstall", do_uninstall),
+    "uninstall": lambda tree, words: do_uninstall(tree, words),
 }
 
 

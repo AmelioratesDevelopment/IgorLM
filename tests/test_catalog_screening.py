@@ -215,6 +215,28 @@ def rt_s3b_an_approved_entry_is_screened_where_it_has_no_test_record_yet():
         assert why and "MiB" in why, "screening skips only the test-record clause"
 
 
+def rt_s3c_a_verify_of_files_already_here_needs_no_test_record():
+    """The owner's decision, 2026-12-24: where every file of an approved entry is already on
+    disk, Verify (a sha256 read: no download, no load) is not refused for want of a test
+    record on this system. On Windows, which had none, Verify was refused and Setup's "the
+    approved chat model is downloaded and verified" could never be met. A download there is
+    still refused, and so is a Verify for any other reason (a card too small, a view-only
+    host)."""
+    chat = _shipped()[CHAT_ID]
+    allowed = {"ok": True, "reason": ""}
+    untested = catalog.fit(chat, _machine(os_name="windows"))
+    assert untested[0] == catalog.UNTESTED, untested
+    assert cp.install_refusal(chat, untested, allowed, None, files_present=True) is None
+    download = cp.install_refusal(chat, untested, allowed, None, files_present=False)
+    assert download and download.startswith("no passing test record for windows with cuda")
+    small = catalog.fit(chat, _machine(vram=8192))
+    assert small[0] == catalog.TOO_LITTLE_VRAM, small
+    assert cp.install_refusal(chat, small, allowed, None, files_present=True) == small[1]
+    view_only = {"ok": False, "reason": "view only here"}
+    assert cp.install_refusal(chat, untested, view_only, None,
+                              files_present=True) == "view only here"
+
+
 # ---- RT-S4: the install route's decision --------------------------------------------------------
 def _decision_facts(models_dir, **over):
     facts = {"actions": {"ok": True, "reason": ""}, "maintenance": None,
@@ -636,6 +658,7 @@ TESTS = [rt_s1_screening_skips_only_the_test_record_clause,
          rt_s2_screening_keeps_runtime_vram_machine_and_accelerator,
          rt_s3_screening_refusal_candidates_only_and_the_setting_on,
          rt_s3b_an_approved_entry_is_screened_where_it_has_no_test_record_yet,
+         rt_s3c_a_verify_of_files_already_here_needs_no_test_record,
          rt_s4_install_decision_with_screening,
          rt_s5_a_screening_job_verifies_marks_and_bench_sees_it_verified,
          rt_s6_the_mark_is_written_before_any_byte_is_verified,

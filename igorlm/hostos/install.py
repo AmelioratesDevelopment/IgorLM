@@ -20,9 +20,10 @@ desktop's app entry) is igorlm/hostos/launchers.py; this module holds the rest:
                       the installer's three questions about the installed app entry
   on_path(directory), path_advice()
                       whether ~/.local/bin is on PATH, and how the user puts it there
-  PATH_SETTABLE, user_path_has(directory), put_on_path(directory)
+  PATH_SETTABLE, user_path_has(directory), put_on_path(directory), take_off_path(directory)
                       whether this system keeps a PATH of the user's own that a program can
-                      add to, whether it lists `directory`, and adding it (asked first)
+                      add to, whether it lists `directory`, adding it (asked first) and
+                      taking it out again (a clean uninstall)
   ENTRY_NAME          what the app entry is called here: "app-grid launcher" (a .desktop
                       file) on Linux, "Start Menu entry" (a shortcut) on Windows
   LEGACY_TRAY         whether this system ever had the legacy tray (step 8a)
@@ -389,6 +390,30 @@ if WINDOWS:
                     0xFFFF, 0x001A, 0, "Environment", 0x0002, 1000, ctypes.byref(reached))
         return True
 
+    def take_off_path(directory, key=PATH_KEY):
+        """Take `directory` out of the user's own PATH, under whatever spelling it is listed:
+        True when it is not there afterwards. Every other entry stays as it is spelled, and
+        so does the value's kind. `key` is for tests."""
+        import winreg
+        value, kind = _user_path(key)
+        entries = value.split(";")
+        kept = [e for e in entries if not (e and _same_folder(e, directory))]
+        if len(kept) == len(entries):
+            return True
+        try:
+            with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, key, 0,
+                                    winreg.KEY_SET_VALUE) as handle:
+                winreg.SetValueEx(handle, "Path", 0, kind, ";".join(kept))
+        except OSError:
+            return False
+        if key == _REAL_PATH_KEY:
+            with contextlib.suppress(Exception):
+                import ctypes
+                reached = ctypes.c_size_t()
+                ctypes.windll.user32.SendMessageTimeoutW(
+                    0xFFFF, 0x001A, 0, "Environment", 0x0002, 1000, ctypes.byref(reached))
+        return True
+
     def vendor_env(env=None):
         """`env` (default: this process's) without PSModulePath: see the module's text."""
         env = os.environ if env is None else env
@@ -570,6 +595,10 @@ else:
     def put_on_path(directory, key=None):
         """False: nothing is written (a shell's start file is the user's own text)."""
         return False
+
+    def take_off_path(directory, key=None):
+        """True: there is no setting it could be in."""
+        return True
 
     def vendor_env(env=None):
         """`env` (default: this process's), as it is."""

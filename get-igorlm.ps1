@@ -135,6 +135,8 @@
             Fail "git clone of $repo failed (see above). Nothing was installed."
             return
         }
+        # This folder is this script's doing, so `igorlmctl uninstall --all` may remove it.
+        Set-Content -LiteralPath (Join-Path $dir '.git\igorlm-fetched') -Value 'get-igorlm' -Encoding ASCII
     }
 
     $flags = @()

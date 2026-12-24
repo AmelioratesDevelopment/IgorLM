@@ -41,7 +41,9 @@ variable a path is built from (on Windows %APPDATA% and %LOCALAPPDATA% too: the 
 entry and the release app directory are found through them, and a home that was moved only
 by HOME would leave them pointing at the real profile), IGORLM_SKIP_SERVICES=1 keeps the
 service manager and Claude Code's registration out, IGORLM_NO_OPEN=1 keeps the desktop out,
-and the unit names are ones no machine has. sealed_path() is the second line: with it a
+IGORLM_KEEP_TREE=1 keeps `uninstall --all` from removing the tree it runs from (this checkout,
+for most suites), the user's own PATH is a registry key that is nobody's (Windows), and the
+unit names are ones no machine has. sealed_path() is the second line: with it a
 regression that ignored the switch would still find no `systemctl`, `schtasks`, `claude`,
 `lms` or `curl` to run.
 
@@ -172,10 +174,13 @@ def env(home, path=None, **more):
     out.update(HOME=home, PATH=os.environ.get("PATH", "") if path is None else path,
                IGORLM_SKIP_SERVICES="1", IGORLM_NO_OPEN="1", PYTHONDONTWRITEBYTECODE="1",
                IGORLM_START_WAIT="0",        # start/restart show the status at once
+               IGORLM_KEEP_TREE="1",         # uninstall --all never removes the tree it runs from
                LC_ALL="C.UTF-8", **TEST_UNITS)
     if WINDOWS:
         out.update(USERPROFILE=home, APPDATA=os.path.join(home, "AppData", "Roaming"),
-                   LOCALAPPDATA=os.path.join(home, "AppData", "Local"), PYTHONUTF8="1")
+                   LOCALAPPDATA=os.path.join(home, "AppData", "Local"), PYTHONUTF8="1",
+                   # the "user's own PATH" is a registry key that is nobody's
+                   IGORLM_PATH_KEY=r"Software\IgorLM-test-ctl-fixture\Environment")
     for key, value in more.items():
         if value is None:
             out.pop(key, None)

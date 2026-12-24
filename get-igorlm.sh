@@ -56,6 +56,8 @@ main() {
             say "git clone of $repo failed (see above). Nothing was installed."
             return 1
         fi
+        # This folder is this script's doing, so `igorlmctl uninstall --all` may remove it.
+        echo get-igorlm > "$dir/.git/igorlm-fetched"
     fi
 
     say "starting the installer: $dir/install.sh ${IGORLM_GET_ARGS:-}"
