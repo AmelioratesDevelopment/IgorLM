@@ -1264,7 +1264,8 @@ class Installer:
         else:
             self.bad("LM Studio was not found on this machine",
                      fix=f"install LM Studio from {LMSTUDIO_DOWNLOAD} and open it once")
-            steps = ["IgorLM runs its models through LM Studio, which it never installs for you.",
+            steps = ["IgorLM runs its models through LM Studio, and it was not installed here. "
+                     "To get it:",
                      f"  1. Download LM Studio: {LMSTUDIO_DOWNLOAD}",
                      "  2. Install it (skip this if it is installed already), then open it once "
                      "and wait until its window is up: its first start finishes its own setup.",
