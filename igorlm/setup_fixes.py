@@ -184,9 +184,9 @@ _LINUX = {
 #        card with, is NVIDIA's own program in C:\Windows\System32, put there by the driver.
 #   S13  the models folder is the real folder LM Studio downloads to, and S13 measures the
 #        free space of the drive that holds it.
+#   S1a  (2026-12-20, the first real install on that machine, LM Studio 0.4.32) install.cmd
+#        run from a fresh clone wrote that file in its step 5, and the check then passed.
 # The drafts, and why each is still one:
-#   S1a  names an IgorLM installer for Windows, which does not exist yet. The path is the
-#        owner's decision: the same ~/.config/igorlm/backends.toml as on Linux.
 #   S3, S7, S8, S10, S12   say what to open or press in LM Studio's own window (or the Start
 #        menu), which was not opened: the machine's install could not be started.
 #   S5, S6, S9   offer an action that starts LM Studio or runs a state-changing lms command,
@@ -198,8 +198,8 @@ _LINUX = {
 #        decided.
 _WINDOWS = {
     "S0": Fix(GUIDE, _S0_TEXT),
-    "S1a": Fix(GUIDE, "Run the IgorLM installer from your IgorLM checkout: it writes "
-                      "%USERPROFILE%\\.config\\igorlm\\backends.toml.", verified=False),
+    "S1a": Fix(GUIDE, "Run install.cmd from your IgorLM folder: its step 5 writes "
+                      "%USERPROFILE%\\.config\\igorlm\\backends.toml."),
     "S1b": Fix(LINK, _NOT_MANAGED, verified=False, href="#models"),
     "S2": Fix(GUIDE, "Download LM Studio's installer from " + WINDOWS_DOWNLOAD + " and run "
                      "it, then open LM Studio once: you need to run it at least once before "

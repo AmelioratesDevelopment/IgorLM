@@ -132,7 +132,7 @@ WHERE_CLAIMS = ("elsewhere", "that machine", "another machine", "other machine",
 LOCAL_ROWS = ("S2", "S3", "S4", "S5", "S8", "S10", "S11", "S12", "S13", "S14", "S15")
 # The Windows fix rows checked on a real Windows machine (setup_fixes says what was checked);
 # every other Windows row, and every variant's, is a draft that is never shown.
-WINDOWS_VERIFIED = {"S0", "S2", "S4", "S11", "S13"}
+WINDOWS_VERIFIED = {"S0", "S1a", "S2", "S4", "S11", "S13"}
 NATIVE = "Windows" if WINDOWS else "Linux"     # the system running this suite: Panel's own
 RUNTIME = "llama.cpp-linux-x86_64-nvidia-cuda12-avx2"
 GIB = 1024 ** 3
@@ -1287,8 +1287,9 @@ def ec_s12_no_backends_toml_is_s1as_failure_not_view_only():
     assert by["S1a"]["status"] == "fail", by["S1a"]
     assert "./install.sh" in by["S1a"]["fix"]["text"], by["S1a"]["fix"]
     shown = {c["id"]: c for c in payload["setup"]["checks"]}["S1a"]["fix"]   # this system's
-    assert (shown is not None) == (NATIVE == "Linux"), \
-        "Windows' S1a row names an installer that does not exist yet: a draft, not shown"
+    assert shown is not None, "this system's own S1a row is shown: both name a real installer"
+    installer = "install.cmd" if NATIVE == "Windows" else "./install.sh"
+    assert installer in shown["text"], shown
     assert by["S1b"]["status"] == "n/a", by["S1b"]
     assert catalog.MANAGED_ELSEWHERE not in by["S1b"]["detail"], by["S1b"]
     fix = by["S6"]["fix"]
